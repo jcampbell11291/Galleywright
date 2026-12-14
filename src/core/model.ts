@@ -46,6 +46,7 @@ export interface ViewState {
   layout: 'single' | 'spread'
   zoom: number
   binder: boolean
+  typewriter: boolean
 }
 
 export interface SceneRef {
@@ -77,6 +78,25 @@ export interface GlossaryEntry {
   /** Other names the text may use, e.g. a nickname or surname alone. */
   aliases: string[]
   summary: string
+  notes: string
+  updated: string
+}
+
+/** A crime or mystery the book follows: who, what, the evidence and when it surfaces. */
+export interface CaseFile {
+  schema: number
+  id: string
+  title: string
+  status: 'open' | 'solved' | 'cold'
+  summary: string
+  victim: string
+  when: string
+  where: string
+  suspects: { id: string; entry: string; name: string; motive: string; alibi: string; status: 'suspect' | 'cleared' | 'culprit' }[]
+  evidence: { id: string; item: string; found: string; scene: string; notes: string }[]
+  clues: { id: string; text: string; kind: 'clue' | 'red herring'; planted: string; revealed: string }[]
+  questions: { id: string; text: string; answered: boolean }[]
+  timeline: { id: string; when: string; what: string; scene: string }[]
   notes: string
   updated: string
 }
@@ -118,6 +138,7 @@ export interface ProjectData {
   project: ProjectFile
   scenes: Record<string, SceneFile>
   entries: Record<string, GlossaryEntry>
+  cases: Record<string, CaseFile>
 }
 
 export const TRIMS: [string, string, number, number][] = [
@@ -174,7 +195,7 @@ export const DEFAULT_SETTINGS: BookSettings = {
   openerFolio: true
 }
 
-export const DEFAULT_VIEW: ViewState = { mode: 'both', layout: 'spread', zoom: 0, binder: true }
+export const DEFAULT_VIEW: ViewState = { mode: 'both', layout: 'spread', zoom: 0, binder: false, typewriter: false }
 
 export const newId = (): string => ulid()
 export const now = (): string => new Date().toISOString()
@@ -215,7 +236,7 @@ export function newProject(title = 'Untitled book', author = ''): ProjectData {
     created: now(),
     updated: now()
   }
-  return { project, scenes: { [scene.id]: scene }, entries: {} }
+  return { project, scenes: { [scene.id]: scene }, entries: {}, cases: {} }
 }
 
 /** IDs are ULIDs: 26 Crockford base-32 characters. The main process only accepts names of this shape. */
@@ -282,6 +303,65 @@ export function migrateEntry(raw: unknown, id: string): GlossaryEntry {
     summary: str(e.summary),
     notes: str(e.notes),
     updated: str(e.updated) || now()
+  }
+}
+
+export function newCase(title = 'New case'): CaseFile {
+  return {
+    schema: SCHEMA,
+    id: newId(),
+    title,
+    status: 'open',
+    summary: '',
+    victim: '',
+    when: '',
+    where: '',
+    suspects: [],
+    evidence: [],
+    clues: [],
+    questions: [],
+    timeline: [],
+    notes: '',
+    updated: now()
+  }
+}
+
+/** Clean a case read from disk: unknown fields dropped, missing ones filled. */
+export function migrateCase(raw: unknown, id: string): CaseFile {
+  const c = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+  const rows = <T>(v: unknown, f: (r: Record<string, unknown>) => T): T[] =>
+    Array.isArray(v) ? v.filter((r) => r && typeof r === 'object').map((r) => f(r as Record<string, unknown>)) : []
+  const rid = (r: Record<string, unknown>): string => (typeof r.id === 'string' && r.id ? r.id : newId())
+  return {
+    schema: SCHEMA,
+    id,
+    title: str(c.title) || 'Untitled case',
+    status: c.status === 'solved' || c.status === 'cold' ? c.status : 'open',
+    summary: str(c.summary),
+    victim: str(c.victim),
+    when: str(c.when),
+    where: str(c.where),
+    suspects: rows(c.suspects, (r) => ({
+      id: rid(r),
+      entry: str(r.entry),
+      name: str(r.name),
+      motive: str(r.motive),
+      alibi: str(r.alibi),
+      status: r.status === 'cleared' || r.status === 'culprit' ? r.status : 'suspect'
+    })),
+    evidence: rows(c.evidence, (r) => ({ id: rid(r), item: str(r.item), found: str(r.found), scene: str(r.scene), notes: str(r.notes) })),
+    clues: rows(c.clues, (r) => ({
+      id: rid(r),
+      text: str(r.text),
+      kind: r.kind === 'red herring' ? 'red herring' : 'clue',
+      planted: str(r.planted),
+      revealed: str(r.revealed)
+    })),
+    questions: rows(c.questions, (r) => ({ id: rid(r), text: str(r.text), answered: r.answered === true })),
+    timeline: rows(c.timeline, (r) => ({ id: rid(r), when: str(r.when), what: str(r.what), scene: str(r.scene) })),
+    notes: str(c.notes),
+    updated: str(c.updated) || now()
   }
 }
 

@@ -4,10 +4,11 @@
 //     project.json            title, settings, binder order
 //     manuscript/<id>.json    one file per scene
 //     research/<id>.json      glossary entries (characters, places, terms…)
+//     research/cases/<id>.json  case files
 //     trash/<id>.json         scenes and entries that were deleted
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { ID_RE, migrateEntry, migrateProject, migrateScene, type GlossaryEntry, type ProjectData, type ProjectFile, type SceneFile } from '../core/model'
+import { ID_RE, migrateCase, migrateEntry, migrateProject, migrateScene, type CaseFile, type GlossaryEntry, type ProjectData, type ProjectFile, type SceneFile } from '../core/model'
 import type { OpenedProject } from '../shared/api'
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -43,6 +44,11 @@ const entryFile = (root: string, id: string): string => {
   return path.join(root, 'research', id + '.json')
 }
 
+const caseFile = (root: string, id: string): string => {
+  if (!ID_RE.test(id)) throw new Error('Bad case id')
+  return path.join(root, 'research', 'cases', id + '.json')
+}
+
 export async function isProjectFolder(dir: string): Promise<boolean> {
   try {
     await fs.access(path.join(dir, 'project.json'))
@@ -56,6 +62,7 @@ export async function createProjectFolder(dir: string, data: ProjectData): Promi
   await fs.mkdir(path.join(dir, 'manuscript'), { recursive: true })
   for (const s of Object.values(data.scenes)) await writeScene(dir, s)
   for (const e of Object.values(data.entries || {})) await writeEntry(dir, e)
+  for (const c of Object.values(data.cases || {})) await writeCase(dir, c)
   await writeProject(dir, data.project)
 }
 
@@ -90,7 +97,23 @@ export async function readProjectFolder(dir: string): Promise<OpenedProject> {
       problems.push(`Glossary entry ${id} could not be read (${(e as Error).message})`)
     }
   }
-  return { path: dir, project, scenes, entries, problems }
+  const cases: Record<string, CaseFile> = {}
+  let caseNames: string[] = []
+  try {
+    caseNames = await fs.readdir(path.join(dir, 'research', 'cases'))
+  } catch {
+    /* no cases yet */
+  }
+  for (const n of caseNames) {
+    const id = n.replace(/\.json$/, '')
+    if (!ID_RE.test(id) || !n.endsWith('.json')) continue
+    try {
+      cases[id] = migrateCase(JSON.parse(await fs.readFile(caseFile(dir, id), 'utf8')), id)
+    } catch (e) {
+      problems.push(`Case ${id} could not be read (${(e as Error).message})`)
+    }
+  }
+  return { path: dir, project, scenes, entries, cases, problems }
 }
 
 export async function writeProject(dir: string, project: ProjectFile): Promise<void> {
@@ -108,6 +131,23 @@ export async function writeEntry(dir: string, entry: GlossaryEntry): Promise<voi
   const clean = migrateEntry(entry, entry.id)
   await fs.mkdir(path.join(dir, 'research'), { recursive: true })
   await writeAtomic(entryFile(dir, entry.id), JSON.stringify(clean, null, 1))
+}
+
+export async function writeCase(dir: string, c: CaseFile): Promise<void> {
+  const clean = migrateCase(c, c.id)
+  await fs.mkdir(path.join(dir, 'research', 'cases'), { recursive: true })
+  await writeAtomic(caseFile(dir, c.id), JSON.stringify(clean, null, 1))
+}
+
+export async function trashCase(dir: string, id: string): Promise<void> {
+  const from = caseFile(dir, id)
+  const trash = path.join(dir, 'trash')
+  await fs.mkdir(trash, { recursive: true })
+  try {
+    await fs.rename(from, path.join(trash, 'case-' + id + '.json'))
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+  }
 }
 
 export async function trashEntry(dir: string, id: string): Promise<void> {

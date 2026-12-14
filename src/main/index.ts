@@ -2,9 +2,9 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type MenuItemConstruc
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { APP_NAME, PROJECT_EXT, safeName, type GlossaryEntry, type ProjectData, type ProjectFile, type SceneFile } from '../core/model'
+import { APP_NAME, PROJECT_EXT, safeName, type CaseFile, type GlossaryEntry, type ProjectData, type ProjectFile, type SceneFile } from '../core/model'
 import type { MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
-import { createProjectFolder, isProjectFolder, readProjectFolder, trashEntry, trashScene, writeAtomic, writeEntry, writeProject, writeScene } from './store'
+import { createProjectFolder, isProjectFolder, readProjectFolder, trashCase, trashEntry, trashScene, writeAtomic, writeCase, writeEntry, writeProject, writeScene } from './store'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const preloadPath = path.join(here, '../preload/index.cjs')
@@ -152,7 +152,9 @@ function buildMenu(): void {
         { label: 'Write', accelerator: 'CmdOrCtrl+1', click: send('view-write') },
         { label: 'Write and pages', accelerator: 'CmdOrCtrl+2', click: send('view-both') },
         { label: 'Pages', accelerator: 'CmdOrCtrl+3', click: send('view-pages') },
-        { label: 'Chapters sidebar', accelerator: 'CmdOrCtrl+\\', click: send('toggle-binder') },
+        { label: 'Pin sidebar', accelerator: 'CmdOrCtrl+\\', click: send('toggle-binder') },
+        { label: 'Light or dark', accelerator: 'CmdOrCtrl+Shift+L', click: send('toggle-theme') },
+        { label: 'Typewriter scrolling', accelerator: 'CmdOrCtrl+Shift+T', click: send('typewriter') },
         { type: 'separator' },
         { role: 'resetZoom' },
         { role: 'zoomIn' },
@@ -275,6 +277,8 @@ function handlers(): void {
   ipcMain.handle('scene:trash', (_e, id: string) => trashScene(requireProject(), id))
   ipcMain.handle('entry:write', (_e, entry: GlossaryEntry) => writeEntry(requireProject(), entry))
   ipcMain.handle('entry:trash', (_e, id: string) => trashEntry(requireProject(), id))
+  ipcMain.handle('case:write', (_e, c: CaseFile) => writeCase(requireProject(), c))
+  ipcMain.handle('case:trash', (_e, id: string) => trashCase(requireProject(), id))
   ipcMain.handle('project:show', () => {
     if (projectDir) shell.showItemInFolder(path.join(projectDir, 'project.json'))
   })

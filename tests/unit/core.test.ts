@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
-import { chapterLabel, ID_RE, mentions, migrateEntry, migrateProject, migrateScene, newEntry, newProject, safeName, sceneWords, SCHEMA } from '../../src/core/model'
+import { chapterLabel, ID_RE, mentions, migrateCase, migrateEntry, migrateProject, migrateScene, newEntry, newProject, safeName, sceneWords, SCHEMA } from '../../src/core/model'
 import { fromText, htmlToBook, importV1, parseImport } from '../../src/core/import'
 import { bookBlocks } from '../../src/layout/blocks'
 import { buildDocx, buildText } from '../../src/export/docx'
@@ -76,6 +76,19 @@ describe('glossary', () => {
     expect(newProject().project.glossaries.map((g) => g.name)).toEqual(['Characters', 'Places', 'Terms'])
     expect(migrateProject({}).glossaries).toHaveLength(3)
     expect(migrateEntry({ name: 'X', aliases: [' a ', '', 3] }, 'id').aliases).toEqual(['a'])
+  })
+})
+
+describe('case files', () => {
+  it('cleans a case read from disk', () => {
+    const c = migrateCase({ title: '', status: 'weird', suspects: [{ name: 'X', status: 'culprit' }, null], clues: [{ kind: 'red herring' }] }, 'ID')
+    expect(c.title).toBe('Untitled case')
+    expect(c.status).toBe('open')
+    expect(c.suspects).toHaveLength(1)
+    expect(c.suspects[0].status).toBe('culprit')
+    expect(c.suspects[0].id).toBeTruthy()
+    expect(c.clues[0].kind).toBe('red herring')
+    expect(c.timeline).toEqual([])
   })
 })
 

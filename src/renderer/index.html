@@ -7,18 +7,14 @@
 <script type="module" src="./src/main.ts"></script>
 </head>
 <body>
-<header class="top">
- <span class="brand"><i aria-hidden="true"></i>Galleywright</span>
- <button id="bbinder" title="Show or hide the chapters sidebar (Ctrl+\)">Chapters</button>
- <div class="seg" role="group" aria-label="View">
-  <button id="vwrite" title="Ctrl+1">Write</button><button id="vboth" title="Ctrl+2">Both</button><button id="vpages" title="Ctrl+3">Pages</button>
+<header class="topbar" id="bar">
+ <div class="side">
+  <button id="bbinder" title="Pin or unpin the sidebar (Ctrl+\)" aria-label="Sidebar">☰</button>
+  <div class="seg" role="group" aria-label="View">
+   <button id="vwrite" title="Write (Ctrl+1)">Write</button><button id="vboth" title="Write and pages (Ctrl+2)">Both</button><button id="vpages" title="Pages (Ctrl+3)">Pages</button>
+  </div>
  </div>
- <span class="grow"></span>
- <span id="status" role="status"></span>
- <button id="bfile">File</button>
- <button id="bsetup" class="pri">Book setup</button>
-</header>
-<div class="tools" role="toolbar" aria-label="Formatting">
+ <div class="tools" role="toolbar" aria-label="Formatting">
  <select id="blk" aria-label="Paragraph style">
   <option value="p">Body text</option>
   <option value="h2">Section heading</option>
@@ -32,18 +28,24 @@
  <button data-mark="underline" title="Underline (Ctrl+U)"><u>U</u></button>
  <button data-mark="smallcaps" title="Small caps"><span class="sc">Aa</span></button>
  <span class="sep"></span>
- <button data-al="" title="Book alignment">Book</button>
- <button data-al="l" title="Align left">Left</button>
- <button data-al="c" title="Center">Center</button>
- <button data-al="r" title="Align right">Right</button>
+ <button data-al="" title="Book alignment" aria-label="Book alignment">¶</button>
+ <button data-al="l" title="Align left" aria-label="Align left">⇤</button>
+ <button data-al="c" title="Center" aria-label="Center">↔</button>
+ <button data-al="r" title="Align right" aria-label="Align right">⇥</button>
  <span class="sep"></span>
- <button id="isplit" title="Start a new scene at the cursor">Split scene</button>
+ <button id="isplit" title="Start a new scene at the cursor">Split</button>
  <button id="iglo" title="Add the selected name to the glossary (Ctrl+Shift+G)">+ Glossary</button>
  <button id="ipb" title="Insert a page break (Ctrl+Enter)">Page break</button>
  <span class="sep"></span>
- <button id="bundo" title="Undo (Ctrl+Z)">Undo</button>
- <button id="bredo" title="Redo (Ctrl+Y)">Redo</button>
+ <button id="bundo" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+ <button id="bredo" title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
 </div>
+ <div class="side right">
+  <button id="btheme" title="Light or dark (Ctrl+Shift+L)" aria-label="Light or dark">◐</button>
+  <button id="bfile">File</button>
+  <button id="bsetup">Book setup</button>
+ </div>
+</header>
 <main class="app" id="app">
  <aside class="binder" aria-label="Chapters and scenes">
   <div class="goal"><b id="gwords">0</b><small id="gsub">words</small><div class="bar"><i id="gbar"></i></div></div>
@@ -54,11 +56,14 @@
   <div class="ghead"><h3>Glossary</h3><button id="addlist" title="Add a list, such as Factions or Supernatural terms">+ List</button></div>
   <input id="gsearch" type="search" placeholder="Find a name" aria-label="Find in glossary">
   <ul id="gloss"></ul>
+  <div class="ghead"><h3>Cases</h3><button id="addcase" title="Add a case file">+ Case</button></div>
+  <ul id="cases"></ul>
   <p class="note">Names from the glossary are underlined in the text. Hover for the summary; Ctrl+click to open the entry.</p>
  </aside>
  <section class="writer" aria-label="Manuscript">
   <div class="sheet">
    <div class="chead">
+    <div class="cno" id="cno"></div>
     <div class="crow">
      <input id="ctitle" type="text" aria-label="Chapter title" placeholder="Chapter title" spellcheck="true">
      <label class="tick"><input type="checkbox" id="cnum"> Numbered</label>
@@ -78,6 +83,8 @@
   <div id="sizer"><div id="pages"></div></div>
  </section>
 </main>
+<footer class="foot" id="foot"><span id="wscene"></span><span id="status" role="status"></span><span id="wbook"></span></footer>
+<div id="edge" aria-hidden="true"></div>
 <div id="stage" aria-hidden="true"></div>
 
 <aside class="setup" id="setup" aria-label="Book setup">
@@ -113,6 +120,11 @@
  <h3>Appears in</h3>
  <div id="ementions" class="mentions"></div>
  <div class="badd" style="margin-top:18px"><button id="edel">Delete entry</button></div>
+</aside>
+
+<aside class="setup wide" id="casep" aria-label="Case file">
+ <div class="hd2"><input type="text" id="ctitle2" class="htitle" aria-label="Case name"><button id="xcase">Close</button></div>
+ <div id="caseform"></div>
 </aside>
 
 <div class="welcome" id="welcome" hidden>

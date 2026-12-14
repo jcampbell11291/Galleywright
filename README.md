@@ -32,6 +32,13 @@ anyway**.
 - **Glossary** of characters, places, terms and any lists you add (factions,
   spells, cases…). Names and aliases are underlined in the text; hover for the
   summary, Ctrl+click to open the entry, and see every scene that mentions it.
+- **Case files** for crime and mystery plots: victim, time and place,
+  suspects linked to your characters, evidence, clues and red herrings with
+  the scenes where each is planted and pays off (with a warning when a clue
+  pays off before it is planted), open questions and a timeline.
+- **Quiet writing**: the toolbar and word counts fade while you type and come
+  back when you move the mouse; the sidebar slides in from the left edge
+  unless you pin it; light and dark themes; typewriter scrolling.
 - **Import**: Book Writer v1 files (`.book.json`) open as new books; `.txt`,
   `.md` and `.html` drafts are added as chapters.
 - Works offline. Ten typefaces are bundled.
@@ -47,6 +54,7 @@ My Book.galley/
   project.json          title, settings, chapter and scene order
   manuscript/<id>.json  one file per scene (ProseMirror JSON)
   research/<id>.json    glossary entries
+  research/cases/<id>.json  case files
   trash/<id>.json       deleted scenes and entries, kept in case you want them back
 ```
 
@@ -88,7 +96,6 @@ paths come from native dialogs or the recent-books list.
 
 ## Roadmap
 
-- Case notes and a timeline for crime procedurals
 - Snapshots of a scene, with compare and restore
 - Notes and comments beside the text
 - Writing goals per day and session

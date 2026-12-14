@@ -9,6 +9,7 @@ import {
   FONTS,
   TRIMS,
   mentions,
+  newCase,
   newChapter,
   newId,
   newEntry,
@@ -19,6 +20,7 @@ import {
   sceneWords,
   type BookSettings,
   type ChapterEntry,
+  type CaseFile,
   type DocJSON,
   type GlossaryEntry,
   type ProjectData,
@@ -62,6 +64,7 @@ let view: EditorView | null = null
 const states = new Map<string, EditorState>()
 const dirtyScenes = new Set<string>()
 const dirtyEntries = new Set<string>()
+const dirtyCases = new Set<string>()
 let matcher: GlossaryMatcher = makeMatcher([])
 const gPlugin = glossaryPlugin(
   () => matcher,
@@ -279,8 +282,64 @@ function mountEditor(): void {
       }
       syncToolbar()
       followCaret()
+      if (tr.docChanged || tr.selectionSet) typewriter()
+      if (tr.docChanged) wordsFoot()
     }
   })
+}
+
+/* ---------- quiet writing ---------- */
+
+// The bar and footer fade while you type and come back when the mouse moves.
+$('#ed').addEventListener('keydown', (e) => {
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key.length === 1 || e.key === 'Enter' || e.key === 'Backspace')) document.body.classList.add('quiet')
+})
+let lastMouse = [0, 0]
+document.addEventListener('mousemove', (e) => {
+  if (Math.abs(e.clientX - lastMouse[0]) + Math.abs(e.clientY - lastMouse[1]) > 6) document.body.classList.remove('quiet')
+  lastMouse = [e.clientX, e.clientY]
+})
+// With the sidebar unpinned, it slides in when the mouse reaches the left edge.
+const binderEl = $('.binder')
+$('#edge').addEventListener('mouseenter', () => {
+  if (data && !P().view.binder) binderEl.classList.add('peek')
+})
+binderEl.addEventListener('mouseleave', () => binderEl.classList.remove('peek'))
+
+function typewriter(): void {
+  if (!view || !data || !P().view.typewriter) return
+  const w = $('.writer')
+  try {
+    const c = view.coordsAtPos(view.state.selection.head)
+    const r = w.getBoundingClientRect()
+    w.scrollTop += c.top - (r.top + r.height * 0.45)
+  } catch {
+    /* position not rendered yet */
+  }
+}
+
+function applyTheme(t: string | null): void {
+  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t
+  else delete document.documentElement.dataset.theme
+}
+function toggleTheme(): void {
+  const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches
+  const next = dark ? 'light' : 'dark'
+  localStorage.setItem('galley:theme', next)
+  applyTheme(next)
+}
+applyTheme(localStorage.getItem('galley:theme'))
+$('#btheme').onclick = toggleTheme
+
+function wordsFoot(): void {
+  if (!data) return
+  const sw = sceneWords(data.scenes[cur.scene])
+  const ch = chapterOf(cur.chapter)
+  const cw = ch ? ch.scenes.reduce((a, s) => a + sceneWords(data!.scenes[s.id]), 0) : 0
+  const total = Object.values(data.scenes).reduce((a, s) => a + sceneWords(s), 0)
+  $('#wscene').textContent = `${sw.toLocaleString()} words in this scene · ${cw.toLocaleString()} in the chapter`
+  const target = +P().target || 0
+  $('#wbook').textContent = `${total.toLocaleString()} words in the book${target ? ` · ${Math.round((total / target) * 100)}% of goal` : ''}`
 }
 
 function openScene(sceneId: string, block?: number): void {
@@ -314,6 +373,13 @@ function syncSceneHead(): void {
   $<HTMLInputElement>('#cnum').checked = ch.kind === 'chapter'
   const si = ch.scenes.findIndex((s) => s.id === sc.id)
   $('#sname').textContent = `Scene ${si + 1} of ${ch.scenes.length}`
+  let n = 0
+  for (const c of P().binder) {
+    if (c.kind === 'chapter') n++
+    if (c.id === ch.id) break
+  }
+  $('#cno').textContent = ch.kind === 'chapter' ? String(n) : ''
+  wordsFoot()
   const st = $<HTMLInputElement>('#stitle')
   if (document.activeElement !== st) st.value = sc.title
 }
@@ -338,6 +404,7 @@ $('#cnum').addEventListener('change', (e) => {
   ch.kind = (e.target as HTMLInputElement).checked ? 'chapter' : 'unnumbered'
   projectChanged()
   renderTree()
+  syncSceneHead()
   schedule(50)
 })
 $('#stitle').addEventListener('input', (e) => {
@@ -791,8 +858,7 @@ function openEntry(id: string): void {
   const e = data?.entries[id]
   if (!e) return
   curEntry = id
-  panel('setup', false)
-  panel('filep', false)
+  closePanels()
   panel('entryp', true)
   syncEntryLists()
   $('#ehead').textContent = e.name || 'New entry'
@@ -873,6 +939,210 @@ $('#edel').onclick = async (): Promise<void> => {
   await removeEntry(e.id)
   refreshMatcher()
   renderGlossary()
+}
+
+/* ---------- case files ---------- */
+
+let curCase = ''
+function sceneOptions(sel: string): string {
+  let n = 0
+  const opts = ['<option value="">—</option>']
+  for (const c of P().binder) {
+    const num = c.kind === 'chapter' ? ++n : 0
+    c.scenes.forEach((s, si) => {
+      const label = `${num ? num + '.' + (si + 1) : '·' + (si + 1)} ${c.title || 'Untitled'} – ${sceneLabel(data!.scenes[s.id], si)}`
+      opts.push(`<option value="${s.id}"${s.id === sel ? ' selected' : ''}>${esc(label.slice(0, 70))}</option>`)
+    })
+  }
+  return opts.join('')
+}
+/** Position of a scene in reading order, or -1. */
+function sceneOrder(id: string): number {
+  let i = 0
+  for (const c of P().binder) for (const s of c.scenes) {
+    if (s.id === id) return i
+    i++
+  }
+  return -1
+}
+const opt = (v: string, cur: string, label = v): string => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`
+
+function renderCases(): void {
+  if (!data) return
+  const list = Object.values(data.cases).sort((a, b) => a.title.localeCompare(b.title))
+  $('#cases').innerHTML = list.length
+    ? list
+        .map(
+          (c) =>
+            `<li><div class="row case${c.id === curCase ? ' cur' : ''}" data-case="${c.id}" tabindex="0"><span class="nm">${esc(c.title)}</span><span class="st">${c.status}</span><button class="del" data-cdel="${c.id}" title="Delete case" aria-label="Delete case">×</button></div></li>`
+        )
+        .join('')
+    : '<li class="note">No cases yet.</li>'
+}
+$('#cases').addEventListener('click', (ev) => {
+  const t = ev.target as HTMLElement
+  const del = t.closest('[data-cdel]') as HTMLElement | null
+  if (del) return void deleteCase(del.dataset.cdel!)
+  const r = t.closest('[data-case]') as HTMLElement | null
+  if (r) openCase(r.dataset.case!)
+})
+$('#addcase').onclick = (): void => void addCase()
+function addCase(): CaseFile | undefined {
+  if (!data) return
+  const c = newCase()
+  data.cases[c.id] = c
+  dirtyCases.add(c.id)
+  scheduleSave()
+  openCase(c.id)
+  $<HTMLInputElement>('#ctitle2').select()
+  return c
+}
+async function deleteCase(id: string): Promise<void> {
+  const c = data?.cases[id]
+  if (!c) return
+  if ((await ask(`Delete the case “${c.title}”? Its file moves to the book’s trash folder.`, 'Delete')) === null) return
+  await api.trashCase(id).catch(fail('Couldn’t move the case to trash'))
+  dirtyCases.delete(id)
+  delete data!.cases[id]
+  if (curCase === id) {
+    curCase = ''
+    panel('casep', false)
+  }
+  renderCases()
+}
+function openCase(id: string): void {
+  if (!data?.cases[id]) return
+  curCase = id
+  closePanels()
+  panel('casep', true)
+  renderCaseForm()
+  renderCases()
+}
+function renderCaseForm(): void {
+  const c = data?.cases[curCase]
+  if (!c) return
+  $<HTMLInputElement>('#ctitle2').value = c.title
+  const people = Object.values(data!.entries).sort((a, b) => a.name.localeCompare(b.name))
+  const ta = (f: string, v: string, rows = 3): string => `<textarea data-f="${f}" rows="${rows}">${esc(v)}</textarea>`
+  const inp = (f: string, v: string, ph = ''): string => `<input type="text" data-f="${f}" value="${esc(v)}" placeholder="${esc(ph)}">`
+  const x = (sec: string, i: number): string => `<button class="x" data-rm="${sec}" data-i="${i}" title="Remove" aria-label="Remove">×</button>`
+  const sec = (key: string, title: string, add: string, head: string, rows: string): string =>
+    `<div class="csec"><div class="sh"><h3>${title}</h3><button data-add="${key}">+ ${add}</button></div>${head}${rows}</div>`
+  const sus = c.suspects
+    .map(
+      (r, i) =>
+        `<div class="crow2 r-sus" data-sec="suspects" data-i="${i}"><select data-f="entry" aria-label="Character from the glossary">${opt('', r.entry, 'Not in glossary')}${people.map((p) => opt(p.id, r.entry, p.name)).join('')}</select>${inp('name', r.name, 'Name')}${inp('motive', r.motive, 'Motive')}<select data-f="status">${['suspect', 'cleared', 'culprit'].map((v) => opt(v, r.status)).join('')}</select>${x('suspects', i)}<div class="sub">${inp('alibi', r.alibi, 'Alibi')}</div></div>`
+    )
+    .join('')
+  const ev = c.evidence
+    .map(
+      (r, i) =>
+        `<div class="crow2 r-ev" data-sec="evidence" data-i="${i}">${inp('item', r.item, 'Item')}${inp('found', r.found, 'Where it was found')}<select data-f="scene" aria-label="Scene where it is found">${sceneOptions(r.scene)}</select>${x('evidence', i)}<div class="notes">${inp('notes', r.notes, 'Notes, lab results, chain of custody…')}</div></div>`
+    )
+    .join('')
+  const clues = c.clues
+    .map((r, i) => {
+      const p = sceneOrder(r.planted)
+      const v = sceneOrder(r.revealed)
+      const warn = r.planted && r.revealed && v < p ? '<div class="warn">Revealed before it is planted.</div>' : r.revealed && !r.planted ? '<div class="warn">Revealed but never planted: readers can’t play fair.</div>' : ''
+      return `<div class="crow2 r-clue" data-sec="clues" data-i="${i}">${inp('text', r.text, 'The clue')}<select data-f="kind">${opt('clue', r.kind, 'Clue')}${opt('red herring', r.kind, 'Red herring')}</select><select data-f="planted" aria-label="Scene where it is planted">${sceneOptions(r.planted)}</select><select data-f="revealed" aria-label="Scene where it pays off">${sceneOptions(r.revealed)}</select>${x('clues', i)}${warn}</div>`
+    })
+    .join('')
+  const qs = c.questions
+    .map(
+      (r, i) =>
+        `<div class="crow2 r-q" data-sec="questions" data-i="${i}"><input type="checkbox" data-f="answered"${r.answered ? ' checked' : ''} aria-label="Answered">${inp('text', r.text, 'What don’t we know yet?')}${x('questions', i)}</div>`
+    )
+    .join('')
+  const tl = c.timeline
+    .map(
+      (r, i) =>
+        `<div class="crow2 r-tl" data-sec="timeline" data-i="${i}">${inp('when', r.when, 'When')}${inp('what', r.what, 'What happened')}<select data-f="scene" aria-label="Scene">${sceneOptions(r.scene)}</select>${x('timeline', i)}</div>`
+    )
+    .join('')
+  $('#caseform').innerHTML =
+    `<div class="cgrid" data-sec=""><label>Status<select data-f="status">${['open', 'solved', 'cold'].map((v) => opt(v, c.status)).join('')}</select></label><label>Victim${inp('victim', c.victim)}</label><label>When${inp('when', c.when, 'e.g. Tuesday, 11:42 p.m.')}</label><label>Where${inp('where', c.where, 'e.g. Foggy Bottom station')}</label><label class="full">Summary${ta('summary', c.summary)}</label></div>` +
+    sec('suspects', 'Suspects', 'Suspect', '<div class="colh r-sus"><span>Character</span><span>Name</span><span>Motive</span><span>Status</span></div>', sus) +
+    sec('evidence', 'Evidence', 'Evidence', '<div class="colh r-ev"><span>Item</span><span>Found</span><span>Scene</span></div>', ev) +
+    sec('clues', 'Clues and red herrings', 'Clue', '<div class="colh r-clue"><span>Clue</span><span>Kind</span><span>Planted in</span><span>Pays off in</span></div>', clues) +
+    sec('questions', 'Open questions', 'Question', '', qs) +
+    sec('timeline', 'Timeline', 'Event', '<div class="colh r-tl"><span>When</span><span>What</span><span>Scene</span></div>', tl) +
+    `<div class="csec"><h3>Notes</h3><div class="cgrid" data-sec=""><label class="full">${ta('notes', c.notes, 8)}</label></div></div>`
+}
+function caseChanged(): void {
+  const c = data?.cases[curCase]
+  if (!c) return
+  c.updated = new Date().toISOString()
+  dirtyCases.add(c.id)
+  scheduleSave()
+}
+$('#ctitle2').addEventListener('input', (ev) => {
+  const c = data?.cases[curCase]
+  if (!c) return
+  c.title = (ev.target as HTMLInputElement).value
+  caseChanged()
+  renderCases()
+})
+function onCaseField(ev: Event): void {
+  const el = ev.target as HTMLInputElement
+  const f = el.dataset.f
+  const c = data?.cases[curCase]
+  if (!f || !c) return
+  const holder = el.closest('[data-sec]') as HTMLElement | null
+  const secName = holder?.dataset.sec || ''
+  const v: string | boolean = el.type === 'checkbox' ? el.checked : el.value
+  if (!secName) (c as unknown as Record<string, unknown>)[f] = v
+  else {
+    const rows = (c as unknown as Record<string, Record<string, unknown>[]>)[secName]
+    const row = rows?.[+holder!.dataset.i!]
+    if (!row) return
+    row[f] = v
+    // Picking a glossary character fills in the name.
+    if (secName === 'suspects' && f === 'entry' && v) {
+      row.name = data!.entries[v as string]?.name || row.name
+      ;(holder!.querySelector('[data-f="name"]') as HTMLInputElement).value = row.name as string
+    }
+  }
+  caseChanged()
+  if (f === 'status' && !secName) renderCases()
+  if (ev.type === 'change' && (f === 'planted' || f === 'revealed')) renderCaseForm()
+}
+$('#caseform').addEventListener('input', onCaseField)
+$('#caseform').addEventListener('change', (ev) => {
+  const el = ev.target as HTMLElement
+  if (el.tagName === 'SELECT' || (el as HTMLInputElement).type === 'checkbox') onCaseField(ev)
+})
+$('#caseform').addEventListener('click', (ev) => {
+  const t = ev.target as HTMLElement
+  const c = data?.cases[curCase]
+  if (!c) return
+  const add = t.closest('[data-add]') as HTMLElement | null
+  const id = newId()
+  if (add) {
+    const k = add.dataset.add!
+    if (k === 'suspects') c.suspects.push({ id, entry: '', name: '', motive: '', alibi: '', status: 'suspect' })
+    if (k === 'evidence') c.evidence.push({ id, item: '', found: '', scene: '', notes: '' })
+    if (k === 'clues') c.clues.push({ id, text: '', kind: 'clue', planted: '', revealed: '' })
+    if (k === 'questions') c.questions.push({ id, text: '', answered: false })
+    if (k === 'timeline') c.timeline.push({ id, when: '', what: '', scene: cur.scene })
+    caseChanged()
+    renderCaseForm()
+    const rows = $('#caseform').querySelectorAll(`[data-sec="${k}"]`)
+    ;(rows[rows.length - 1]?.querySelector('input[type=text], select') as HTMLElement | null)?.focus()
+    return
+  }
+  const rm = t.closest('[data-rm]') as HTMLElement | null
+  if (rm) {
+    const rows = (c as unknown as Record<string, unknown[]>)[rm.dataset.rm!]
+    rows.splice(+rm.dataset.i!, 1)
+    caseChanged()
+    renderCaseForm()
+  }
+})
+$('#xcase').onclick = (): void => {
+  panel('casep', false)
+  curCase = ''
+  renderCases()
 }
 
 /* ---------- pages ---------- */
@@ -1020,24 +1290,21 @@ $('#bbinder').onclick = (): void => (setBinder(!P().view.binder), projectChanged
 const panel = (id: string, on: boolean): void => {
   $('#' + id).classList.toggle('open', on)
 }
+const closePanels = (): void => ['setup', 'filep', 'entryp', 'casep'].forEach((p) => panel(p, false))
 $('#bsetup').onclick = (): void => {
-  panel('filep', false)
-  panel('entryp', false)
-  panel('setup', !$('#setup').classList.contains('open'))
+  const on = !$('#setup').classList.contains('open')
+  closePanels()
+  panel('setup', on)
 }
 $('#xsetup').onclick = (): void => panel('setup', false)
 $('#bfile').onclick = (): void => {
-  panel('setup', false)
-  panel('entryp', false)
-  panel('filep', !$('#filep').classList.contains('open'))
+  const on = !$('#filep').classList.contains('open')
+  closePanels()
+  panel('filep', on)
 }
 $('#xfile').onclick = (): void => panel('filep', false)
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    panel('setup', false)
-    panel('filep', false)
-    panel('entryp', false)
-  }
+  if (e.key === 'Escape') closePanels()
 })
 
 /* ---------- saving ---------- */
@@ -1058,21 +1325,24 @@ async function saveNow(): Promise<void> {
   if (!data) return
   if (saving) {
     await saving
-    if (dirtyProject || dirtyScenes.size || dirtyEntries.size) return saveNow()
+    if (dirtyProject || dirtyScenes.size || dirtyEntries.size || dirtyCases.size) return saveNow()
     return
   }
-  if (!dirtyProject && !dirtyScenes.size && !dirtyEntries.size) return
+  if (!dirtyProject && !dirtyScenes.size && !dirtyEntries.size && !dirtyCases.size) return
   saving = (async () => {
     const ids = [...dirtyScenes]
     dirtyScenes.clear()
     const eids = [...dirtyEntries]
     dirtyEntries.clear()
+    const cids = [...dirtyCases]
+    dirtyCases.clear()
     const proj = dirtyProject
     dirtyProject = false
     status('Saving…')
     try {
       for (const id of ids) if (data!.scenes[id]) await api.writeScene(data!.scenes[id])
       for (const id of eids) if (data!.entries[id]) await api.writeEntry(data!.entries[id])
+      for (const id of cids) if (data!.cases[id]) await api.writeCase(data!.cases[id])
       if (proj) {
         P().updated = new Date().toISOString()
         await api.writeProject(P())
@@ -1081,6 +1351,7 @@ async function saveNow(): Promise<void> {
     } catch (e) {
       ids.forEach((id) => dirtyScenes.add(id))
       eids.forEach((id) => dirtyEntries.add(id))
+      cids.forEach((id) => dirtyCases.add(id))
       if (proj) dirtyProject = true
       fail('Couldn’t save')(e)
       clearTimeout(saveT)
@@ -1098,12 +1369,13 @@ api.onFlush(() => saveNow())
 /* ---------- opening books ---------- */
 
 function load(o: OpenedProject): void {
-  data = { project: o.project, scenes: o.scenes, entries: o.entries || {} }
+  data = { project: o.project, scenes: o.scenes, entries: o.entries || {}, cases: o.cases || {} }
   bookPath = o.path
   states.clear()
   dirtyScenes.clear()
   dirtyEntries.clear()
-  panel('entryp', false)
+  dirtyCases.clear()
+  closePanels()
   refreshMatcher()
   dirtyProject = false
   // Drop binder entries whose scene files are missing, but say so.
@@ -1122,11 +1394,13 @@ function load(o: OpenedProject): void {
   applyVars()
   setMode(P().view.mode)
   setBinder(P().view.binder)
+  $('.writer').classList.toggle('typewriter', !!P().view.typewriter)
   const first = P().binder[0].scenes[0].id
   cur = { chapter: '', scene: '' }
   openScene(first)
   render()
   renderGlossary()
+  renderCases()
   loadFont(S().font, S().size).then(render)
   status('Opened ' + o.project.title)
   document.title = `${o.project.title} · ${APP_NAME}`
@@ -1273,7 +1547,7 @@ $('#xtxt').onclick = (): void => void exportText()
 /* ---------- menu ---------- */
 
 api.onMenu((a: MenuAction) => {
-  const needBook = !['new', 'open', 'import', 'about'].includes(a)
+  const needBook = !['new', 'open', 'import', 'about', 'toggle-theme'].includes(a)
   if (needBook && !data) return
   switch (a) {
     case 'new':
@@ -1308,6 +1582,13 @@ api.onMenu((a: MenuAction) => {
       return addScene()
     case 'add-entry':
       return void addFromSelection()
+    case 'toggle-theme':
+      return toggleTheme()
+    case 'typewriter':
+      P().view.typewriter = !P().view.typewriter
+      $('.writer').classList.toggle('typewriter', P().view.typewriter)
+      toast(P().view.typewriter ? 'Typewriter scrolling on: the line you type stays in the middle.' : 'Typewriter scrolling off.')
+      return projectChanged()
     case 'about':
       return void ask(
         `${APP_NAME} ${__APP_VERSION__}\n\nA free, open-source word processor for writing books. Licensed under the GNU General Public License v3 or later. Typefaces are under the SIL Open Font License.`,
@@ -1334,6 +1615,7 @@ void showWelcome()
   newBook,
   splitScene,
   addEntry: (list: string, name: string) => addEntry(list, name),
+  addCase: () => addCase(),
   openEntry: (id: string) => openEntry(id),
   addChapter,
   addScene,
