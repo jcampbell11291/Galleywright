@@ -41,7 +41,10 @@ export function bookBlocks(data: ProjectData, doc: Document = document): BookBlo
       if (!scene) return
       const pm = docFromJSON(scene.doc)
       pm.forEach((node, _off, i) => {
-        blocks.push(ser.serializeNode(node, { document: doc }) as HTMLElement)
+        const el = ser.serializeNode(node, { document: doc }) as HTMLElement
+        // Margin comments belong to the manuscript, not the printed book.
+        for (const cm of Array.from(el.querySelectorAll('span.cm'))) cm.replaceWith(...Array.from(cm.childNodes))
+        blocks.push(el)
         refs.push({ chapter: ch.id, scene: ref.id, index: i })
       })
     })

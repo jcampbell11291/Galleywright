@@ -93,6 +93,13 @@ export const schema = new Schema({
       parseDOM: [{ tag: 's' }, { tag: 'del' }, { tag: 'strike' }],
       toDOM: (): DOMOutputSpec => ['s', 0]
     },
+    comment: {
+      attrs: { id: {} },
+      inclusive: false,
+      excludes: '',
+      parseDOM: [{ tag: 'span.cm[data-c]', getAttrs: (el) => ({ id: (el as HTMLElement).dataset.c }) }],
+      toDOM: (m): DOMOutputSpec => ['span', { class: 'cm', 'data-c': m.attrs.id }, 0]
+    },
     smallcaps: {
       parseDOM: [{ tag: 'span.sc' }, { style: 'font-variant=small-caps' }],
       toDOM: (): DOMOutputSpec => ['span', { class: 'sc' }, 0]

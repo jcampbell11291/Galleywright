@@ -34,6 +34,7 @@
  <button data-al="r" title="Align right" aria-label="Align right">⇥</button>
  <span class="sep"></span>
  <button id="isplit" title="Start a new scene at the cursor">Split</button>
+ <button id="icom" title="Comment on the selected text (Ctrl+Alt+M)">Comment</button>
  <button id="iglo" title="Add the selected name to the glossary (Ctrl+Shift+G)">+ Glossary</button>
  <button id="ipb" title="Insert a page break (Ctrl+Enter)">Page break</button>
  <span class="sep"></span>
@@ -61,6 +62,7 @@
   <p class="note">Names from the glossary are underlined in the text. Hover for the summary; Ctrl+click to open the entry.</p>
  </aside>
  <section class="writer" aria-label="Manuscript">
+  <div class="wwrap">
   <div class="sheet">
    <div class="chead">
     <div class="cno" id="cno"></div>
@@ -72,6 +74,8 @@
     <div class="srow"><span id="sname">Scene 1</span><input id="stitle" type="text" aria-label="Scene title" placeholder="Scene title (for the sidebar only)"></div>
    </div>
    <div id="ed" lang="en"></div>
+  </div>
+  <div class="rail" id="rail" aria-label="Comments"></div>
   </div>
  </section>
  <section class="desk" aria-label="Page preview">

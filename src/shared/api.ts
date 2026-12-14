@@ -47,6 +47,7 @@ export type MenuAction =
   | 'add-entry'
   | 'toggle-theme'
   | 'typewriter'
+  | 'add-comment'
   | 'about'
 
 export interface GalleyApi {

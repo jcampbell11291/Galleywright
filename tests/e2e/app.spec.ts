@@ -137,6 +137,31 @@ test('keeps a case file with suspects, clues and a timeline', async () => {
   await page.keyboard.press('Escape')
 })
 
+test('adds a margin comment beside the passage and saves it with the scene', async () => {
+  await page.keyboard.press('Escape')
+  await page.click('#ed .ProseMirror p:nth-of-type(3)')
+  await page.keyboard.press('Home')
+  await page.keyboard.down('Shift')
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Control+ArrowRight')
+  await page.keyboard.up('Shift')
+  await page.click('#icom')
+  await page.keyboard.type('Is the rain warm everywhere in Harrow City?')
+  await expect(page.locator('#ed .ProseMirror .cm')).toHaveCount(1)
+  await expect(page.locator('#rail .ccard')).toHaveCount(1)
+  await T('saveNow')
+  const book = path.join(dir, 'The Ledger of Harrow City.galley')
+  const sid = await page.evaluate(() => (window as any).__galleyTest.state().cur.scene)
+  const scene = JSON.parse(readFileSync(path.join(book, 'manuscript', sid + '.json'), 'utf8'))
+  expect(scene.comments[0].text).toBe('Is the rain warm everywhere in Harrow City?')
+  expect(JSON.stringify(scene.doc)).toContain('"comment"')
+  // Comments never reach the printed page.
+  await T('render')
+  await expect(page.locator('#pages .cm')).toHaveCount(0)
+  await page.screenshot({ path: path.join(dir, 'comment.png') })
+  await page.click('#rail [data-done]')
+  await expect(page.locator('#ed .ProseMirror .cm')).toHaveCount(0)
+})
+
 test('exports PDF at the trim size and a Word file', async () => {
   await T('exportPdf')
   await T('exportDocx')

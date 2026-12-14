@@ -24,7 +24,8 @@ import {
   type DocJSON,
   type GlossaryEntry,
   type ProjectData,
-  type ProjectFile
+  type ProjectFile,
+  type SceneComment
 } from '../../core/model'
 import { parseImport } from '../../core/import'
 import {
@@ -283,10 +284,159 @@ function mountEditor(): void {
       syncToolbar()
       followCaret()
       if (tr.docChanged || tr.selectionSet) typewriter()
-      if (tr.docChanged) wordsFoot()
+      if (tr.docChanged) {
+        wordsFoot()
+        scheduleRail()
+      }
+      if (tr.selectionSet) activateFromCursor()
     }
   })
 }
+
+/* ---------- margin comments ---------- */
+
+let activeComment = ''
+const rail = $('#rail')
+const sceneNow = () => (data && cur.scene ? data.scenes[cur.scene] : undefined)
+
+/** First document position of each comment's anchor in the open scene. */
+function anchors(): Map<string, number> {
+  const out = new Map<string, number>()
+  if (!view) return out
+  view.state.doc.descendants((node, pos) => {
+    for (const m of node.marks) if (m.type === schema.marks.comment && !out.has(m.attrs.id)) out.set(m.attrs.id, pos)
+    return true
+  })
+  return out
+}
+
+function addComment(text = '', author: SceneComment['author'] = 'me', range?: { from: number; to: number }): SceneComment | undefined {
+  const sc = sceneNow()
+  if (!view || !sc) return
+  let { from, to } = range || view.state.selection
+  if (from === to) {
+    // No selection: comment on the word at the cursor, or the whole paragraph.
+    const $p = view.state.doc.resolve(from)
+    const text0 = $p.parent.textContent
+    if (!text0.trim()) return void toast('Select some text to comment on.')
+    const off = $p.parentOffset
+    let a = off
+    let b = off
+    while (a > 0 && /\S/.test(text0[a - 1])) a--
+    while (b < text0.length && /\S/.test(text0[b])) b++
+    if (a === b) {
+      a = 0
+      b = text0.length
+    }
+    from = $p.start() + a
+    to = $p.start() + b
+  }
+  const c: SceneComment = { id: newId(), text, author, created: new Date().toISOString() }
+  sc.comments.push(c)
+  view.dispatch(view.state.tr.addMark(from, to, schema.marks.comment.create({ id: c.id })))
+  activeComment = c.id
+  renderRail()
+  if (author === 'me') (rail.querySelector(`[data-cid="${c.id}"] textarea`) as HTMLTextAreaElement | null)?.focus()
+  return c
+}
+function removeComment(id: string): void {
+  const sc = sceneNow()
+  if (!view || !sc) return
+  sc.comments = sc.comments.filter((c) => c.id !== id)
+  const tr = view.state.tr.removeMark(0, view.state.doc.content.size, schema.marks.comment.create({ id }))
+  dirtyScenes.add(sc.id)
+  view.dispatch(tr)
+  scheduleSave()
+  renderRail()
+}
+
+let railT = 0
+const scheduleRail = (): void => {
+  clearTimeout(railT)
+  railT = window.setTimeout(renderRail, 120)
+}
+function renderRail(): void {
+  const sc = sceneNow()
+  rail.classList.toggle('has', !!sc?.comments.length)
+  if (!sc || !view || !sc.comments.length) {
+    rail.innerHTML = ''
+    return
+  }
+  const at = anchors()
+  const focused = (document.activeElement as HTMLElement | null)?.closest?.('.ccard')?.getAttribute('data-cid')
+  const cards = sc.comments.map((c) => {
+    const when = new Date(c.created).toLocaleDateString([], { month: 'short', day: 'numeric' })
+    return `<div class="ccard${c.id === activeComment ? ' active' : ''}${c.author === 'claude' ? ' claude' : ''}${at.has(c.id) ? '' : ' orphan'}" data-cid="${c.id}"><div class="who"><span>${c.author === 'claude' ? 'Claude' : 'You'}${at.has(c.id) ? '' : ' · text deleted'}</span><span>${when}</span></div><textarea rows="1" aria-label="Comment">${esc(c.text)}</textarea><div class="acts"><button data-done="${c.id}" title="Resolve and remove this comment">Done</button></div></div>`
+  })
+  // Keep the card being typed in, so its cursor isn't lost.
+  const shown = Array.from(rail.querySelectorAll<HTMLElement>('.ccard')).map((e) => e.dataset.cid).join()
+  if (!(focused && shown === sc.comments.map((c) => c.id).join())) rail.innerHTML = cards.join('')
+  for (const ta of Array.from(rail.querySelectorAll('textarea'))) {
+    ta.style.height = 'auto'
+    ta.style.height = ta.scrollHeight + 'px'
+  }
+  // Line each card up with its passage, pushing cards down so none overlap.
+  const top0 = rail.getBoundingClientRect().top
+  const placed = sc.comments
+    .filter((c) => at.has(c.id))
+    .map((c) => {
+      let y = 0
+      try {
+        y = view!.coordsAtPos(at.get(c.id)!).top - top0
+      } catch {
+        /* not rendered */
+      }
+      return { c, y }
+    })
+    .sort((a, b) => a.y - b.y)
+  let next = 0
+  for (const p of placed) {
+    const el = rail.querySelector<HTMLElement>(`[data-cid="${p.c.id}"]`)
+    if (!el) continue
+    const y = Math.max(p.y - 8, next)
+    el.style.top = y + 'px'
+    next = y + el.offsetHeight + 8
+  }
+  const orphanTop = next
+  let oy = orphanTop
+  for (const el of Array.from(rail.querySelectorAll<HTMLElement>('.ccard.orphan'))) {
+    el.style.position = 'absolute'
+    el.style.top = oy + 'px'
+    oy += el.offsetHeight + 8
+  }
+  rail.style.minHeight = oy + 'px'
+}
+rail.addEventListener('input', (ev) => {
+  const ta = ev.target as HTMLTextAreaElement
+  const id = (ta.closest('.ccard') as HTMLElement | null)?.dataset.cid
+  const sc = sceneNow()
+  const c = sc?.comments.find((x) => x.id === id)
+  if (!c || !sc) return
+  c.text = ta.value
+  ta.style.height = 'auto'
+  ta.style.height = ta.scrollHeight + 'px'
+  dirtyScenes.add(sc.id)
+  scheduleSave()
+})
+rail.addEventListener('click', (ev) => {
+  const t = ev.target as HTMLElement
+  const done = t.closest('[data-done]') as HTMLElement | null
+  if (done) return removeComment(done.dataset.done!)
+  const card = t.closest('.ccard') as HTMLElement | null
+  if (card) setActive(card.dataset.cid!)
+})
+function setActive(id: string): void {
+  if (activeComment === id) return
+  activeComment = id
+  for (const el of Array.from(rail.querySelectorAll<HTMLElement>('.ccard'))) el.classList.toggle('active', el.dataset.cid === id)
+}
+function activateFromCursor(): void {
+  if (!view) return
+  const m = view.state.selection.$from.marks().find((x) => x.type === schema.marks.comment)
+  if (m) setActive(m.attrs.id)
+}
+new ResizeObserver(() => scheduleRail()).observe($('.sheet'))
+$('#icom').onclick = (): void => void addComment()
 
 /* ---------- quiet writing ---------- */
 
@@ -356,6 +506,8 @@ function openScene(sceneId: string, block?: number): void {
   view.updateState(st)
   if (glossaryKey.getState(view.state)?.matcher !== matcher) view.dispatch(view.state.tr.setMeta(glossaryKey, matcher))
   syncSceneHead()
+  activeComment = ''
+  renderRail()
   if (block !== undefined) focusBlock(view, block)
   syncToolbar()
   treeCur()
@@ -1582,6 +1734,8 @@ api.onMenu((a: MenuAction) => {
       return addScene()
     case 'add-entry':
       return void addFromSelection()
+    case 'add-comment':
+      return void addComment()
     case 'toggle-theme':
       return toggleTheme()
     case 'typewriter':
@@ -1616,6 +1770,7 @@ void showWelcome()
   splitScene,
   addEntry: (list: string, name: string) => addEntry(list, name),
   addCase: () => addCase(),
+  addComment: (text: string) => addComment(text),
   openEntry: (id: string) => openEntry(id),
   addChapter,
   addScene,

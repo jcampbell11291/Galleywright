@@ -210,3 +210,20 @@ textarea{width:100%;font:15px/1.45 var(--ui);color:inherit;background:var(--bg);
 /* Fixed columns, so hiding one panel never shifts the others into its track. */
 .app>.binder{grid-column:1;grid-row:1}.app>.writer{grid-column:2;grid-row:1}.app>.desk{grid-column:3;grid-row:1}
 .topbar,.foot{flex:none}
+.wwrap{display:flex;justify-content:center;gap:18px;align-items:flex-start}
+.wwrap .sheet{margin:0;flex:0 1 auto}
+.rail{position:relative;width:250px;flex:none;align-self:stretch;display:none}
+.rail.has{display:block}
+.ccard{position:absolute;left:0;right:0;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:8px 10px;box-shadow:0 2px 10px rgba(0,0,0,.06);font-size:13px;transition:top .15s}
+.ccard.active{border-color:var(--acc);box-shadow:0 4px 16px rgba(0,0,0,.12)}
+.ccard.claude{border-left:3px solid #6b5fb5}
+.ccard .who{display:flex;justify-content:space-between;color:var(--mute);font-size:12px;margin-bottom:4px}
+.ccard textarea{border:0;padding:0;background:transparent;font:13px/1.4 var(--ui);min-height:20px;resize:none;overflow:hidden}
+.ccard textarea:focus{outline:none}
+.ccard .acts{display:flex;justify-content:flex-end;gap:4px;margin-top:4px}
+.ccard .acts button{min-height:26px;font-size:12px;padding:0 8px}
+.ccard.orphan{position:static;margin-top:8px;opacity:.8}
+#ed .ProseMirror .cm{background:color-mix(in srgb,var(--acc) 14%,transparent);border-bottom:1.5px solid color-mix(in srgb,var(--acc) 55%,transparent)}
+@media(max-width:1100px){.rail{width:190px}}
+.rail{width:clamp(150px,28%,250px)}
+.wwrap .sheet{padding-left:min(calc(var(--mo) * 1in),6%);padding-right:min(calc(var(--mo) * 1in),6%)}

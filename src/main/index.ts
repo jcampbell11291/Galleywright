@@ -143,7 +143,8 @@ function buildMenu(): void {
       submenu: [
         { label: 'Add chapter', accelerator: 'CmdOrCtrl+Shift+N', click: send('add-chapter') },
         { label: 'Add scene', accelerator: 'CmdOrCtrl+Shift+M', click: send('add-scene') },
-        { label: 'Add to glossary', accelerator: 'CmdOrCtrl+Shift+G', click: send('add-entry') }
+        { label: 'Add to glossary', accelerator: 'CmdOrCtrl+Shift+G', click: send('add-entry') },
+        { label: 'Comment', accelerator: 'CmdOrCtrl+Alt+M', click: send('add-comment') }
       ]
     },
     {

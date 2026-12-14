@@ -125,12 +125,22 @@ export interface DocJSON {
   text?: string
 }
 
+/** A margin comment. Its anchor is a "comment" mark with the same id in the scene text. */
+export interface SceneComment {
+  id: string
+  text: string
+  /** 'me' for the writer, 'claude' for notes Claude adds. */
+  author: 'me' | 'claude'
+  created: string
+}
+
 export interface SceneFile {
   schema: number
   id: string
   title: string
   status: 'draft' | 'revised' | 'final'
   doc: DocJSON
+  comments: SceneComment[]
   updated: string
 }
 
@@ -203,7 +213,7 @@ export const now = (): string => new Date().toISOString()
 export const emptyDoc = (): DocJSON => ({ type: 'doc', content: [{ type: 'paragraph' }] })
 
 export function newScene(title = '', doc: DocJSON = emptyDoc()): SceneFile {
-  return { schema: SCHEMA, id: newId(), title, status: 'draft', doc, updated: now() }
+  return { schema: SCHEMA, id: newId(), title, status: 'draft', doc, comments: [], updated: now() }
 }
 
 export function newChapter(title = 'New chapter', scenes: SceneFile[] = []): ChapterEntry {
@@ -287,6 +297,16 @@ export function migrateScene(raw: unknown, id: string): SceneFile {
     title: typeof s.title === 'string' ? s.title : '',
     status: s.status === 'revised' || s.status === 'final' ? s.status : 'draft',
     doc,
+    comments: Array.isArray(s.comments)
+      ? s.comments
+          .filter((c) => c && typeof c.id === 'string')
+          .map((c) => ({
+            id: c.id,
+            text: typeof c.text === 'string' ? c.text : '',
+            author: c.author === 'claude' ? 'claude' : 'me',
+            created: typeof c.created === 'string' ? c.created : now()
+          }))
+      : [],
     updated: typeof s.updated === 'string' ? s.updated : now()
   }
 }
