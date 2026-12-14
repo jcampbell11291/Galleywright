@@ -3,10 +3,11 @@
 //   My Book.galley/
 //     project.json            title, settings, binder order
 //     manuscript/<id>.json    one file per scene
-//     trash/<id>.json         scenes removed from the binder
+//     research/<id>.json      glossary entries (characters, places, terms…)
+//     trash/<id>.json         scenes and entries that were deleted
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { ID_RE, migrateProject, migrateScene, type ProjectData, type ProjectFile, type SceneFile } from '../core/model'
+import { ID_RE, migrateEntry, migrateProject, migrateScene, type GlossaryEntry, type ProjectData, type ProjectFile, type SceneFile } from '../core/model'
 import type { OpenedProject } from '../shared/api'
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -37,6 +38,11 @@ const sceneFile = (root: string, id: string): string => {
   return path.join(root, 'manuscript', id + '.json')
 }
 
+const entryFile = (root: string, id: string): string => {
+  if (!ID_RE.test(id)) throw new Error('Bad entry id')
+  return path.join(root, 'research', id + '.json')
+}
+
 export async function isProjectFolder(dir: string): Promise<boolean> {
   try {
     await fs.access(path.join(dir, 'project.json'))
@@ -49,6 +55,7 @@ export async function isProjectFolder(dir: string): Promise<boolean> {
 export async function createProjectFolder(dir: string, data: ProjectData): Promise<void> {
   await fs.mkdir(path.join(dir, 'manuscript'), { recursive: true })
   for (const s of Object.values(data.scenes)) await writeScene(dir, s)
+  for (const e of Object.values(data.entries || {})) await writeEntry(dir, e)
   await writeProject(dir, data.project)
 }
 
@@ -67,7 +74,23 @@ export async function readProjectFolder(dir: string): Promise<OpenedProject> {
       }
     }
   }
-  return { path: dir, project, scenes, problems }
+  const entries: Record<string, GlossaryEntry> = {}
+  let names: string[] = []
+  try {
+    names = await fs.readdir(path.join(dir, 'research'))
+  } catch {
+    /* no glossary yet */
+  }
+  for (const n of names) {
+    const id = n.replace(/\.json$/, '')
+    if (!ID_RE.test(id) || !n.endsWith('.json')) continue
+    try {
+      entries[id] = migrateEntry(JSON.parse(await fs.readFile(path.join(dir, 'research', n), 'utf8')), id)
+    } catch (e) {
+      problems.push(`Glossary entry ${id} could not be read (${(e as Error).message})`)
+    }
+  }
+  return { path: dir, project, scenes, entries, problems }
 }
 
 export async function writeProject(dir: string, project: ProjectFile): Promise<void> {
@@ -81,14 +104,27 @@ export async function writeScene(dir: string, scene: SceneFile): Promise<void> {
   await writeAtomic(sceneFile(dir, scene.id), JSON.stringify(clean, null, 1))
 }
 
-/** Scenes are moved to trash/ rather than deleted, so nothing typed is ever lost by a click. */
-export async function trashScene(dir: string, id: string): Promise<void> {
-  const from = sceneFile(dir, id)
-  const trash = path.join(dir, 'trash')
+export async function writeEntry(dir: string, entry: GlossaryEntry): Promise<void> {
+  const clean = migrateEntry(entry, entry.id)
+  await fs.mkdir(path.join(dir, 'research'), { recursive: true })
+  await writeAtomic(entryFile(dir, entry.id), JSON.stringify(clean, null, 1))
+}
+
+export async function trashEntry(dir: string, id: string): Promise<void> {
+  await moveToTrash(entryFile(dir, id), id)
+}
+
+async function moveToTrash(from: string, id: string): Promise<void> {
+  const trash = path.join(path.dirname(path.dirname(from)), 'trash')
   await fs.mkdir(trash, { recursive: true })
   try {
     await fs.rename(from, path.join(trash, id + '.json'))
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
   }
+}
+
+/** Scenes are moved to trash/ rather than deleted, so nothing typed is ever lost by a click. */
+export async function trashScene(dir: string, id: string): Promise<void> {
+  await moveToTrash(sceneFile(dir, id), id)
 }

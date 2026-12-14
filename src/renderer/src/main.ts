@@ -8,7 +8,10 @@ import {
   APP_NAME,
   FONTS,
   TRIMS,
+  mentions,
   newChapter,
+  newId,
+  newEntry,
   newProject,
   newScene,
   safeName,
@@ -17,6 +20,7 @@ import {
   type BookSettings,
   type ChapterEntry,
   type DocJSON,
+  type GlossaryEntry,
   type ProjectData,
   type ProjectFile
 } from '../../core/model'
@@ -37,6 +41,7 @@ import {
   type BlockKind
 } from '../../editor/editor'
 import type { BlockAlign } from '../../editor/schema'
+import { glossaryKey, glossaryPlugin, makeMatcher, type GlossaryMatcher } from '../../editor/glossary'
 import { bookBlocks, type BlockRef } from '../../layout/blocks'
 import { bookVars, paginate, type Page } from '../../layout/paginate'
 import { buildDocx, buildText } from '../../export/docx'
@@ -56,6 +61,12 @@ let cur = { chapter: '', scene: '' }
 let view: EditorView | null = null
 const states = new Map<string, EditorState>()
 const dirtyScenes = new Set<string>()
+const dirtyEntries = new Set<string>()
+let matcher: GlossaryMatcher = makeMatcher([])
+const gPlugin = glossaryPlugin(
+  () => matcher,
+  (id) => openEntry(id)
+)
 let dirtyProject = false
 let PAGES: Page[] = []
 let REFS: BlockRef[] = []
@@ -280,10 +291,11 @@ function openScene(sceneId: string, block?: number): void {
   cur = { chapter: ch.id, scene: sceneId }
   let st = states.get(sceneId)
   if (!st) {
-    st = makeState(data.scenes[sceneId].doc)
+    st = makeState(data.scenes[sceneId].doc, [gPlugin])
     states.set(sceneId, st)
   }
   view.updateState(st)
+  if (glossaryKey.getState(view.state)?.matcher !== matcher) view.dispatch(view.state.tr.setMeta(glossaryKey, matcher))
   syncSceneHead()
   if (block !== undefined) focusBlock(view, block)
   syncToolbar()
@@ -618,6 +630,251 @@ async function deleteChapter(cid: string): Promise<void> {
 $('#addch').onclick = addChapter
 $('#addsc').onclick = addScene
 
+/* ---------- glossary ---------- */
+
+let curEntry = ''
+const entriesIn = (list: string): GlossaryEntry[] =>
+  Object.values(data!.entries)
+    .filter((e) => e.list === list)
+    .sort((a, b) => a.name.localeCompare(b.name))
+
+function refreshMatcher(): void {
+  matcher = makeMatcher(data ? Object.values(data.entries) : [])
+  if (view && cur.scene) view.dispatch(view.state.tr.setMeta(glossaryKey, matcher))
+}
+let matcherT = 0
+const scheduleMatcher = (): void => {
+  clearTimeout(matcherT)
+  matcherT = window.setTimeout(refreshMatcher, 300)
+}
+
+function renderGlossary(): void {
+  if (!data) return
+  const q = $<HTMLInputElement>('#gsearch').value.trim().toLowerCase()
+  const hit = (e: GlossaryEntry): boolean =>
+    !q || [e.name, ...e.aliases, e.summary].some((x) => x.toLowerCase().includes(q))
+  // Entries whose list was removed fall back to the first list.
+  for (const e of Object.values(data.entries)) {
+    if (!P().glossaries.some((g) => g.id === e.list) && P().glossaries[0]) {
+      e.list = P().glossaries[0].id
+      dirtyEntries.add(e.id)
+    }
+  }
+  $('#gloss').innerHTML = P()
+    .glossaries.map((g) => {
+      const list = entriesIn(g.id)
+      const shown = list.filter(hit)
+      const isOpen = open['g' + g.id] !== false || !!q
+      return (
+        `<li><div class="row gl-list" data-g="${g.id}" tabindex="0"><button class="tw" data-gtw="${g.id}" aria-label="${isOpen ? 'Hide' : 'Show'} entries">${isOpen ? '▾' : '▸'}</button><span class="nm">${esc(g.name)}</span><span class="wc">${list.length}</span><button class="add" data-gadd="${g.id}" title="Add to ${esc(g.name)}" aria-label="Add to ${esc(g.name)}">+</button><button class="ren" data-gren="${g.id}" title="Rename list" aria-label="Rename list">✎</button><button class="del" data-gdel="${g.id}" title="Delete list" aria-label="Delete list">×</button></div>` +
+        (isOpen
+          ? shown
+              .map(
+                (e) =>
+                  `<div class="row gl-entry${e.id === curEntry ? ' cur' : ''}" data-e="${e.id}" tabindex="0"><span class="nm">${esc(e.name || 'Unnamed')}</span><span class="sum">${esc(e.summary)}</span></div>`
+              )
+              .join('')
+          : '') +
+        '</li>'
+      )
+    })
+    .join('')
+}
+$('#gsearch').addEventListener('input', renderGlossary)
+$('#gloss').addEventListener('click', (ev) => {
+  const t = ev.target as HTMLElement
+  const tw = t.closest('[data-gtw]') as HTMLElement | null
+  if (tw) {
+    const k = 'g' + tw.dataset.gtw
+    open[k] = open[k] === false
+    return renderGlossary()
+  }
+  const add = t.closest('[data-gadd]') as HTMLElement | null
+  if (add) return void addEntry(add.dataset.gadd!, '')
+  const ren = t.closest('[data-gren]') as HTMLElement | null
+  if (ren) return void renameList(ren.dataset.gren!)
+  const del = t.closest('[data-gdel]') as HTMLElement | null
+  if (del) return void deleteList(del.dataset.gdel!)
+  const row = t.closest('[data-e]') as HTMLElement | null
+  if (row) openEntry(row.dataset.e!)
+})
+$('#gloss').addEventListener('keydown', (e) => {
+  const t = e.target as HTMLElement
+  if ((e as KeyboardEvent).key === 'Enter' && t.classList.contains('row')) t.click()
+})
+
+function addEntry(list: string, name: string): GlossaryEntry | undefined {
+  if (!data) return
+  const e = newEntry(list || P().glossaries[0]?.id || '', name)
+  data.entries[e.id] = e
+  dirtyEntries.add(e.id)
+  scheduleSave()
+  open['g' + e.list] = true
+  refreshMatcher()
+  renderGlossary()
+  openEntry(e.id)
+  $<HTMLInputElement>(name ? '#esum' : '#ename').focus()
+  return e
+}
+async function addFromSelection(): Promise<void> {
+  if (!data) return
+  if (!P().glossaries.length) P().glossaries.push({ id: newId(), name: 'Characters' })
+  const sel = view ? view.state.doc.textBetween(view.state.selection.from, view.state.selection.to, ' ').trim() : ''
+  const name = sel.length <= 80 ? sel : ''
+  const existing = name && matcher.byName.get(name)
+  if (existing) return openEntry(existing.id)
+  addEntry(P().glossaries[0].id, name)
+}
+$('#iglo').onclick = (): void => void addFromSelection()
+
+async function renameList(id: string): Promise<void> {
+  const g = P().glossaries.find((x) => x.id === id)
+  if (!g) return
+  const name = await ask('Rename this list', 'Rename', { input: g.name, label: 'Name' })
+  if (!name?.trim()) return
+  g.name = name.trim()
+  projectChanged()
+  renderGlossary()
+  syncEntryLists()
+}
+$('#addlist').onclick = async (): Promise<void> => {
+  if (!data) return
+  const name = await ask('Add a list for anything you want to keep track of, such as factions, spells, cases or street names.', 'Add list', {
+    input: '',
+    label: 'Name'
+  })
+  if (!name?.trim()) return
+  P().glossaries.push({ id: newId(), name: name.trim() })
+  projectChanged()
+  renderGlossary()
+  syncEntryLists()
+}
+async function deleteList(id: string): Promise<void> {
+  const g = P().glossaries.find((x) => x.id === id)
+  if (!g) return
+  const list = entriesIn(id)
+  if (P().glossaries.length === 1 && list.length) return void toast('Add another list first: entries need a list to belong to.')
+  const ok = await ask(
+    list.length
+      ? `Delete the list “${g.name}” and its ${list.length} ${list.length === 1 ? 'entry' : 'entries'}? Their files move to the book’s trash folder.`
+      : `Delete the empty list “${g.name}”?`,
+    'Delete'
+  )
+  if (ok === null) return
+  P().glossaries = P().glossaries.filter((x) => x.id !== id)
+  for (const e of list) await removeEntry(e.id)
+  projectChanged()
+  refreshMatcher()
+  renderGlossary()
+  syncEntryLists()
+}
+async function removeEntry(id: string): Promise<void> {
+  await api.trashEntry(id).catch(fail('Couldn’t move the entry to trash'))
+  dirtyEntries.delete(id)
+  delete data!.entries[id]
+  if (curEntry === id) {
+    curEntry = ''
+    panel('entryp', false)
+  }
+}
+
+function syncEntryLists(): void {
+  if (!data) return
+  const sel = $<HTMLSelectElement>('#elist')
+  sel.innerHTML = P()
+    .glossaries.map((g) => `<option value="${g.id}">${esc(g.name)}</option>`)
+    .join('')
+  const e = data.entries[curEntry]
+  if (e) sel.value = e.list
+}
+function openEntry(id: string): void {
+  const e = data?.entries[id]
+  if (!e) return
+  curEntry = id
+  panel('setup', false)
+  panel('filep', false)
+  panel('entryp', true)
+  syncEntryLists()
+  $('#ehead').textContent = e.name || 'New entry'
+  $<HTMLInputElement>('#ename').value = e.name
+  $<HTMLInputElement>('#ealias').value = e.aliases.join(', ')
+  $<HTMLInputElement>('#esum').value = e.summary
+  $<HTMLTextAreaElement>('#enotes').value = e.notes
+  renderMentions()
+  renderGlossary()
+}
+function renderMentions(): void {
+  const e = data?.entries[curEntry]
+  const box = $('#ementions')
+  if (!e) return
+  const found = mentions(e, data!)
+  if (!found.length) {
+    box.innerHTML = `<p class="note">${e.name.trim() ? 'Not mentioned in the manuscript yet.' : 'Give the entry a name to find it in the text.'}</p>`
+    return
+  }
+  let n = 0
+  const numOf = new Map(P().binder.map((c) => [c.id, c.kind === 'chapter' ? ++n : 0]))
+  box.innerHTML = found
+    .map((f) => {
+      const si = f.chapter.scenes.findIndex((s) => s.id === f.scene)
+      const num = numOf.get(f.chapter.id)
+      const where = `${num ? num + '. ' : ''}${f.chapter.title || 'Untitled'} · scene ${si + 1}`
+      return `<button data-goto="${f.scene}">${esc(where)}<span>${f.count}×</span></button>`
+    })
+    .join('')
+}
+$('#ementions').addEventListener('click', (ev) => {
+  const b = (ev.target as HTMLElement).closest('[data-goto]') as HTMLElement | null
+  if (!b) return
+  if (app.classList.contains('pages')) setMode('both')
+  openScene(b.dataset.goto!, 0)
+})
+function entryEdited(fn: (e: GlossaryEntry) => void, rematch = false): void {
+  const e = data?.entries[curEntry]
+  if (!e) return
+  fn(e)
+  e.updated = new Date().toISOString()
+  dirtyEntries.add(e.id)
+  scheduleSave()
+  renderGlossary()
+  if (rematch) {
+    scheduleMatcher()
+    renderMentions()
+  }
+}
+$('#ename').addEventListener('input', (ev) => {
+  const v = (ev.target as HTMLInputElement).value
+  $('#ehead').textContent = v || 'New entry'
+  entryEdited((e) => (e.name = v), true)
+})
+$('#ealias').addEventListener('input', (ev) =>
+  entryEdited(
+    (e) =>
+      (e.aliases = (ev.target as HTMLInputElement).value
+        .split(',')
+        .map((a) => a.trim())
+        .filter(Boolean)),
+    true
+  )
+)
+$('#esum').addEventListener('input', (ev) => entryEdited((e) => (e.summary = (ev.target as HTMLInputElement).value), true))
+$('#enotes').addEventListener('input', (ev) => entryEdited((e) => (e.notes = (ev.target as HTMLTextAreaElement).value)))
+$('#elist').addEventListener('change', (ev) => entryEdited((e) => (e.list = (ev.target as HTMLSelectElement).value)))
+$('#xentry').onclick = (): void => {
+  panel('entryp', false)
+  curEntry = ''
+  renderGlossary()
+}
+$('#edel').onclick = async (): Promise<void> => {
+  const e = data?.entries[curEntry]
+  if (!e) return
+  const ok = await ask(`Delete “${e.name || 'this entry'}” from the glossary? Its file moves to the book’s trash folder.`, 'Delete')
+  if (ok === null) return
+  await removeEntry(e.id)
+  refreshMatcher()
+  renderGlossary()
+}
+
 /* ---------- pages ---------- */
 
 let timer = 0
@@ -633,6 +890,7 @@ function render(): void {
   PAGES = paginate({ blocks, settings: S(), title: P().title, author: P().author, stage })
   layout()
   renderTree()
+  if (curEntry) renderMentions()
   lastCur = null
   followCaret()
 }
@@ -764,11 +1022,13 @@ const panel = (id: string, on: boolean): void => {
 }
 $('#bsetup').onclick = (): void => {
   panel('filep', false)
+  panel('entryp', false)
   panel('setup', !$('#setup').classList.contains('open'))
 }
 $('#xsetup').onclick = (): void => panel('setup', false)
 $('#bfile').onclick = (): void => {
   panel('setup', false)
+  panel('entryp', false)
   panel('filep', !$('#filep').classList.contains('open'))
 }
 $('#xfile').onclick = (): void => panel('filep', false)
@@ -776,6 +1036,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     panel('setup', false)
     panel('filep', false)
+    panel('entryp', false)
   }
 })
 
@@ -797,18 +1058,21 @@ async function saveNow(): Promise<void> {
   if (!data) return
   if (saving) {
     await saving
-    if (dirtyProject || dirtyScenes.size) return saveNow()
+    if (dirtyProject || dirtyScenes.size || dirtyEntries.size) return saveNow()
     return
   }
-  if (!dirtyProject && !dirtyScenes.size) return
+  if (!dirtyProject && !dirtyScenes.size && !dirtyEntries.size) return
   saving = (async () => {
     const ids = [...dirtyScenes]
     dirtyScenes.clear()
+    const eids = [...dirtyEntries]
+    dirtyEntries.clear()
     const proj = dirtyProject
     dirtyProject = false
     status('Saving…')
     try {
       for (const id of ids) if (data!.scenes[id]) await api.writeScene(data!.scenes[id])
+      for (const id of eids) if (data!.entries[id]) await api.writeEntry(data!.entries[id])
       if (proj) {
         P().updated = new Date().toISOString()
         await api.writeProject(P())
@@ -816,6 +1080,7 @@ async function saveNow(): Promise<void> {
       status('Saved · ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
     } catch (e) {
       ids.forEach((id) => dirtyScenes.add(id))
+      eids.forEach((id) => dirtyEntries.add(id))
       if (proj) dirtyProject = true
       fail('Couldn’t save')(e)
       clearTimeout(saveT)
@@ -833,10 +1098,13 @@ api.onFlush(() => saveNow())
 /* ---------- opening books ---------- */
 
 function load(o: OpenedProject): void {
-  data = { project: o.project, scenes: o.scenes }
+  data = { project: o.project, scenes: o.scenes, entries: o.entries || {} }
   bookPath = o.path
   states.clear()
   dirtyScenes.clear()
+  dirtyEntries.clear()
+  panel('entryp', false)
+  refreshMatcher()
   dirtyProject = false
   // Drop binder entries whose scene files are missing, but say so.
   for (const c of P().binder) c.scenes = c.scenes.filter((s) => data!.scenes[s.id])
@@ -858,6 +1126,7 @@ function load(o: OpenedProject): void {
   cur = { chapter: '', scene: '' }
   openScene(first)
   render()
+  renderGlossary()
   loadFont(S().font, S().size).then(render)
   status('Opened ' + o.project.title)
   document.title = `${o.project.title} · ${APP_NAME}`
@@ -1037,6 +1306,8 @@ api.onMenu((a: MenuAction) => {
       return addChapter()
     case 'add-scene':
       return addScene()
+    case 'add-entry':
+      return void addFromSelection()
     case 'about':
       return void ask(
         `${APP_NAME} ${__APP_VERSION__}\n\nA free, open-source word processor for writing books. Licensed under the GNU General Public License v3 or later. Typefaces are under the SIL Open Font License.`,
@@ -1062,6 +1333,8 @@ void showWelcome()
   importDraft,
   newBook,
   splitScene,
+  addEntry: (list: string, name: string) => addEntry(list, name),
+  openEntry: (id: string) => openEntry(id),
   addChapter,
   addScene,
   openScene

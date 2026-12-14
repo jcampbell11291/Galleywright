@@ -50,8 +50,8 @@ select,input[type=text],input[type=number]{background:var(--bg);border:1px solid
 .row.scn .nm{color:var(--mute)}
 .row.scn.cur .nm,.row.scn.open .nm{color:var(--ink)}
 .row .tw{width:20px;min-width:20px;min-height:20px;padding:0;border-radius:4px;color:var(--mute)}
-.row .del{min-width:26px;min-height:26px;padding:0;color:var(--mute);visibility:hidden}
-.row:hover .del,.row:focus-within .del{visibility:visible}
+.row .del{min-width:26px;min-height:26px;padding:0;color:var(--mute);display:none}
+.row:hover .del,.row:focus-within .del{display:inline-block}
 .row.drop-before{box-shadow:inset 0 2px 0 var(--acc);border-radius:0}
 .row.drop-after{box-shadow:inset 0 -2px 0 var(--acc);border-radius:0}
 .row.drop-into{border:2px dashed var(--acc)}
@@ -69,7 +69,7 @@ select,input[type=text],input[type=number]{background:var(--bg);border:1px solid
 #cslug{font:15px var(--font),Georgia,serif;font-variant:all-small-caps;letter-spacing:.12em;color:var(--mute)}
 .srow{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute)}
 .srow input[type=text]{font-size:13px!important;min-height:28px;margin-left:0!important}
-#sname{white-space:nowrap;font-weight:600}
+#sname{white-space:nowrap;font-weight:600;margin-right:6px}
 .tick{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mute);white-space:nowrap;cursor:pointer}
 .tick input{width:16px;height:16px;accent-color:var(--acc)}
 #ed .ProseMirror{font-family:var(--font),Georgia,serif;font-size:var(--fs);line-height:var(--lh);outline:none;min-height:50vh;hyphens:auto;white-space:pre-wrap;word-wrap:break-word}
@@ -137,6 +137,24 @@ dialog{border:1px solid var(--line);border-radius:12px;background:var(--bg);colo
 dialog::backdrop{background:rgba(0,0,0,.4)}
 dialog label{display:flex;flex-direction:column;gap:6px;font-size:14px}
 dialog menu{display:flex;justify-content:flex-end;gap:8px;padding:0;margin:16px 0 0}
+.ghead{display:flex;align-items:center;justify-content:space-between;margin-top:8px}
+.ghead h3{margin:4px 6px 0}
+.ghead button{min-height:28px;font-size:13px;color:var(--mute)}
+#gsearch{width:100%;min-height:32px;font-size:14px;border:1px solid var(--line);border-radius:8px;padding:0 8px;background:var(--bg)}
+#gloss{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px}
+.row.gl-list .nm{font-weight:600}
+.row.gl-entry{padding-left:30px;font-size:14px}
+.row .add,.row .ren{min-width:26px;min-height:26px;padding:0;color:var(--mute);display:none}
+.row:hover .add,.row:hover .ren,.row:focus-within .add,.row:focus-within .ren{display:inline-block}
+.row .sum{color:var(--mute);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45%}
+#ed .ProseMirror .gl{text-decoration:underline dotted var(--acc);text-decoration-thickness:1.5px;text-underline-offset:3px}
+.f.v{grid-template-columns:1fr;gap:4px}
+.f.v span{color:var(--mute);font-size:13px}
+.f.v input,.f.v select{width:100%}
+textarea{width:100%;font:15px/1.45 var(--ui);color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;resize:vertical}
+.mentions{display:flex;flex-direction:column;gap:2px}
+.mentions button{text-align:left;justify-content:flex-start;display:flex;gap:8px;border:1px solid transparent;min-height:32px;font-size:14px}
+.mentions button span{color:var(--mute);margin-left:auto}
 @media(max-width:900px){
  .app,.app.write,.app.pages,.app.nobinder{grid-template-columns:0 minmax(0,1fr) 0}
  .app.pages,.app.nobinder.pages{grid-template-columns:0 0 minmax(0,1fr)}

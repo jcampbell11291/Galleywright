@@ -29,6 +29,9 @@ anyway**.
 - **Export**: PDF at the trim size with fonts embedded, matching the preview
   page for page; Word (.docx) with one section per chapter, mirrored margins,
   running heads and page numbers; plain text.
+- **Glossary** of characters, places, terms and any lists you add (factions,
+  spells, cases…). Names and aliases are underlined in the text; hover for the
+  summary, Ctrl+click to open the entry, and see every scene that mentions it.
 - **Import**: Book Writer v1 files (`.book.json`) open as new books; `.txt`,
   `.md` and `.html` drafts are added as chapters.
 - Works offline. Ten typefaces are bundled.
@@ -43,7 +46,8 @@ conflict in OneDrive or Google Drive touches one scene, not the whole book.
 My Book.galley/
   project.json          title, settings, chapter and scene order
   manuscript/<id>.json  one file per scene (ProseMirror JSON)
-  trash/<id>.json       deleted scenes, kept in case you want them back
+  research/<id>.json    glossary entries
+  trash/<id>.json       deleted scenes and entries, kept in case you want them back
 ```
 
 Saving is automatic, a moment after you stop typing, and every write goes to a
@@ -84,7 +88,6 @@ paths come from native dialogs or the recent-books list.
 
 ## Roadmap
 
-- Glossaries: characters, places and your own lists to reference while writing
 - Case notes and a timeline for crime procedurals
 - Snapshots of a scene, with compare and restore
 - Notes and comments beside the text

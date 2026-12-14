@@ -38,6 +38,7 @@
  <button data-al="r" title="Align right">Right</button>
  <span class="sep"></span>
  <button id="isplit" title="Start a new scene at the cursor">Split scene</button>
+ <button id="iglo" title="Add the selected name to the glossary (Ctrl+Shift+G)">+ Glossary</button>
  <button id="ipb" title="Insert a page break (Ctrl+Enter)">Page break</button>
  <span class="sep"></span>
  <button id="bundo" title="Undo (Ctrl+Z)">Undo</button>
@@ -50,6 +51,10 @@
   <ul id="tree"></ul>
   <div class="badd"><button id="addch">+ Chapter</button><button id="addsc">+ Scene</button></div>
   <p class="note">Drag chapters and scenes to reorder them. Drop a scene on a chapter to move it to the end of that chapter.</p>
+  <div class="ghead"><h3>Glossary</h3><button id="addlist" title="Add a list, such as Factions or Supernatural terms">+ List</button></div>
+  <input id="gsearch" type="search" placeholder="Find a name" aria-label="Find in glossary">
+  <ul id="gloss"></ul>
+  <p class="note">Names from the glossary are underlined in the text. Hover for the summary; Ctrl+click to open the entry.</p>
  </aside>
  <section class="writer" aria-label="Manuscript">
   <div class="sheet">
@@ -96,6 +101,18 @@
   <p class="note">Add chapters from a .txt or .md draft (# for chapters, *** for scene breaks) or an .html file to the end of this book. A Book Writer (.book.json) file opens as a new book.</p>
   <div class="badd"><button id="fimp">Import…</button></div>
  </div>
+</aside>
+
+<aside class="setup" id="entryp" aria-label="Glossary entry">
+ <div class="hd2"><h2 id="ehead">Entry</h2><button id="xentry">Close</button></div>
+ <label class="f v"><span>Name</span><input type="text" id="ename"></label>
+ <label class="f v"><span>Also called (separate with commas)</span><input type="text" id="ealias" placeholder="e.g. Quill, the detective"></label>
+ <label class="f v"><span>List</span><select id="elist"></select></label>
+ <label class="f v"><span>Summary (shown when you hover the name)</span><input type="text" id="esum"></label>
+ <label class="f v"><span>Notes</span><textarea id="enotes" rows="10"></textarea></label>
+ <h3>Appears in</h3>
+ <div id="ementions" class="mentions"></div>
+ <div class="badd" style="margin-top:18px"><button id="edel">Delete entry</button></div>
 </aside>
 
 <div class="welcome" id="welcome" hidden>

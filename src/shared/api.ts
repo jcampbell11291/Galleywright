@@ -1,7 +1,7 @@
 // The narrow bridge between the page and the main process. The page never gets
 // raw file-system access: every call names an action, and paths come from
 // native dialogs or the recent-books list kept by the main process.
-import type { ProjectData, ProjectFile, SceneFile } from '../core/model'
+import type { GlossaryEntry, ProjectData, ProjectFile, SceneFile } from '../core/model'
 
 export interface OpenedProject extends ProjectData {
   path: string
@@ -44,6 +44,7 @@ export type MenuAction =
   | 'toggle-binder'
   | 'add-chapter'
   | 'add-scene'
+  | 'add-entry'
   | 'about'
 
 export interface GalleyApi {
@@ -55,6 +56,8 @@ export interface GalleyApi {
   writeProject(project: ProjectFile): Promise<void>
   writeScene(scene: SceneFile): Promise<void>
   trashScene(id: string): Promise<void>
+  writeEntry(entry: GlossaryEntry): Promise<void>
+  trashEntry(id: string): Promise<void>
   showProjectFolder(): Promise<void>
   importFile(): Promise<{ name: string; text: string } | null>
   saveExport(defaultName: string, kind: 'docx' | 'txt' | 'pdf', data: Uint8Array | string): Promise<string | null>

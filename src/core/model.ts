@@ -62,6 +62,25 @@ export interface ChapterEntry {
   scenes: SceneRef[]
 }
 
+/** A user-defined reference list, e.g. Characters, Places, Supernatural terms. */
+export interface GlossaryList {
+  id: string
+  name: string
+}
+
+/** One glossary entry, stored as research/<id>.json. */
+export interface GlossaryEntry {
+  schema: number
+  id: string
+  list: string
+  name: string
+  /** Other names the text may use, e.g. a nickname or surname alone. */
+  aliases: string[]
+  summary: string
+  notes: string
+  updated: string
+}
+
 export interface ProjectFile {
   schema: number
   app: typeof APP_ID
@@ -72,6 +91,7 @@ export interface ProjectFile {
   settings: BookSettings
   view: ViewState
   binder: ChapterEntry[]
+  glossaries: GlossaryList[]
   created: string
   updated: string
 }
@@ -97,6 +117,7 @@ export interface SceneFile {
 export interface ProjectData {
   project: ProjectFile
   scenes: Record<string, SceneFile>
+  entries: Record<string, GlossaryEntry>
 }
 
 export const TRIMS: [string, string, number, number][] = [
@@ -168,6 +189,16 @@ export function newChapter(title = 'New chapter', scenes: SceneFile[] = []): Cha
   return { id: newId(), kind: 'chapter', title, slug: '', scenes: scenes.map((s) => ({ id: s.id })) }
 }
 
+export const defaultGlossaries = (): GlossaryList[] => [
+  { id: newId(), name: 'Characters' },
+  { id: newId(), name: 'Places' },
+  { id: newId(), name: 'Terms' }
+]
+
+export function newEntry(list: string, name = ''): GlossaryEntry {
+  return { schema: SCHEMA, id: newId(), list, name, aliases: [], summary: '', notes: '', updated: now() }
+}
+
 export function newProject(title = 'Untitled book', author = ''): ProjectData {
   const scene = newScene()
   const project: ProjectFile = {
@@ -180,10 +211,11 @@ export function newProject(title = 'Untitled book', author = ''): ProjectData {
     settings: { ...DEFAULT_SETTINGS },
     view: { ...DEFAULT_VIEW },
     binder: [newChapter('Chapter title', [scene])],
+    glossaries: defaultGlossaries(),
     created: now(),
     updated: now()
   }
-  return { project, scenes: { [scene.id]: scene } }
+  return { project, scenes: { [scene.id]: scene }, entries: {} }
 }
 
 /** IDs are ULIDs: 26 Crockford base-32 characters. The main process only accepts names of this shape. */
@@ -214,6 +246,9 @@ export function migrateProject(raw: unknown): ProjectFile {
         slug: typeof c.slug === 'string' ? c.slug : '',
         scenes: Array.isArray(c.scenes) ? c.scenes.filter((s) => s && ID_RE.test(String(s.id))).map((s) => ({ id: s.id })) : []
       })),
+    glossaries: Array.isArray(p.glossaries)
+      ? p.glossaries.filter((g) => g && typeof g.id === 'string' && typeof g.name === 'string').map((g) => ({ id: g.id, name: g.name }))
+      : defaultGlossaries(),
     created: typeof p.created === 'string' ? p.created : now(),
     updated: typeof p.updated === 'string' ? p.updated : now()
   }
@@ -233,6 +268,38 @@ export function migrateScene(raw: unknown, id: string): SceneFile {
     doc,
     updated: typeof s.updated === 'string' ? s.updated : now()
   }
+}
+
+export function migrateEntry(raw: unknown, id: string): GlossaryEntry {
+  const e = (raw && typeof raw === 'object' ? raw : {}) as Partial<GlossaryEntry>
+  const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+  return {
+    schema: SCHEMA,
+    id,
+    list: str(e.list),
+    name: str(e.name),
+    aliases: Array.isArray(e.aliases) ? e.aliases.filter((a) => typeof a === 'string' && a.trim()).map((a) => a.trim()) : [],
+    summary: str(e.summary),
+    notes: str(e.notes),
+    updated: str(e.updated) || now()
+  }
+}
+
+/** Every scene that mentions an entry by name or alias (whole words, case-sensitive). */
+export function mentions(entry: GlossaryEntry, data: ProjectData): { chapter: ChapterEntry; scene: string; count: number }[] {
+  const names = [entry.name, ...entry.aliases].map((n) => n.trim()).filter((n) => n.length > 1)
+  if (!names.length) return []
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\p{L}\\p{N}])`, 'gu')
+  const out: { chapter: ChapterEntry; scene: string; count: number }[] = []
+  for (const ch of data.project.binder) {
+    for (const ref of ch.scenes) {
+      const s = data.scenes[ref.id]
+      if (!s) continue
+      const count = (docText(s.doc, ' ').match(re) || []).length
+      if (count) out.push({ chapter: ch, scene: ref.id, count })
+    }
+  }
+  return out
 }
 
 /* ---------- text helpers ---------- */

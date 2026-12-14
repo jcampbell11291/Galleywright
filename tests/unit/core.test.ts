@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
-import { chapterLabel, ID_RE, migrateProject, migrateScene, newProject, safeName, sceneWords, SCHEMA } from '../../src/core/model'
+import { chapterLabel, ID_RE, mentions, migrateEntry, migrateProject, migrateScene, newEntry, newProject, safeName, sceneWords, SCHEMA } from '../../src/core/model'
 import { fromText, htmlToBook, importV1, parseImport } from '../../src/core/import'
 import { bookBlocks } from '../../src/layout/blocks'
 import { buildDocx, buildText } from '../../src/export/docx'
@@ -60,6 +60,22 @@ describe('import', () => {
   })
   it('rejects JSON that is not a book', () => {
     expect(() => parseImport('x.json', '{"a":1}')).toThrow()
+  })
+})
+
+describe('glossary', () => {
+  it('finds whole-word mentions by name or alias, per scene', () => {
+    const d = importV1(fixture)
+    const e = newEntry(d.project.glossaries[0].id, 'Nell')
+    e.aliases = ['Okafor']
+    const found = mentions(e, d)
+    expect(found.map((f) => f.count)).toEqual([4, 2, 1])
+    expect(mentions({ ...e, name: 'Nel', aliases: [] }, d)).toEqual([])
+  })
+  it('gives new books three starter lists and cleans entries', () => {
+    expect(newProject().project.glossaries.map((g) => g.name)).toEqual(['Characters', 'Places', 'Terms'])
+    expect(migrateProject({}).glossaries).toHaveLength(3)
+    expect(migrateEntry({ name: 'X', aliases: [' a ', '', 3] }, 'id').aliases).toEqual(['a'])
   })
 })
 

@@ -83,6 +83,27 @@ test('imports a v1 book as a new .galley book', async () => {
   await page.screenshot({ path: path.join(dir, 'app.png') })
 })
 
+test('adds a glossary entry, underlines the name and finds its mentions', async () => {
+  const lists = await page.evaluate(() => (window as any).__galleyTest.state().data.project.glossaries.map((g: any) => g.name))
+  expect(lists).toEqual(['Characters', 'Places', 'Terms'])
+  const listId = await page.evaluate(() => (window as any).__galleyTest.state().data.project.glossaries[0].id)
+  await T('openScene', await page.evaluate(() => (window as any).__galleyTest.state().data.project.binder[0].scenes[0].id), 0)
+  await T('addEntry', listId, 'Nell')
+  await page.fill('#ealias', 'Nell Okafor')
+  await page.fill('#esum', 'Debt collector; keeps her mother’s ledger')
+  await expect(page.locator('#ed .ProseMirror .gl').first()).toBeVisible()
+  await expect(page.locator('#ed .ProseMirror .gl').first()).toHaveAttribute('title', /Debt collector/)
+  await T('render')
+  await expect(page.locator('#ementions button')).toHaveCount(3)
+  await T('saveNow')
+  const book = path.join(dir, 'The Ledger of Harrow City.galley')
+  const files = readdirSync(path.join(book, 'research'))
+  expect(files).toHaveLength(1)
+  const entry = JSON.parse(readFileSync(path.join(book, 'research', files[0]), 'utf8'))
+  expect(entry.aliases).toEqual(['Nell Okafor'])
+  await page.screenshot({ path: path.join(dir, 'glossary.png') })
+})
+
 test('exports PDF at the trim size and a Word file', async () => {
   await T('exportPdf')
   await T('exportDocx')

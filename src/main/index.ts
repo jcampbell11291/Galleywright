@@ -2,9 +2,9 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type MenuItemConstruc
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { APP_NAME, PROJECT_EXT, safeName, type ProjectData, type ProjectFile, type SceneFile } from '../core/model'
+import { APP_NAME, PROJECT_EXT, safeName, type GlossaryEntry, type ProjectData, type ProjectFile, type SceneFile } from '../core/model'
 import type { MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
-import { createProjectFolder, isProjectFolder, readProjectFolder, trashScene, writeAtomic, writeProject, writeScene } from './store'
+import { createProjectFolder, isProjectFolder, readProjectFolder, trashEntry, trashScene, writeAtomic, writeEntry, writeProject, writeScene } from './store'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const preloadPath = path.join(here, '../preload/index.cjs')
@@ -142,7 +142,8 @@ function buildMenu(): void {
       label: '&Book',
       submenu: [
         { label: 'Add chapter', accelerator: 'CmdOrCtrl+Shift+N', click: send('add-chapter') },
-        { label: 'Add scene', accelerator: 'CmdOrCtrl+Shift+M', click: send('add-scene') }
+        { label: 'Add scene', accelerator: 'CmdOrCtrl+Shift+M', click: send('add-scene') },
+        { label: 'Add to glossary', accelerator: 'CmdOrCtrl+Shift+G', click: send('add-entry') }
       ]
     },
     {
@@ -272,6 +273,8 @@ function handlers(): void {
   })
   ipcMain.handle('scene:write', (_e, scene: SceneFile) => writeScene(requireProject(), scene))
   ipcMain.handle('scene:trash', (_e, id: string) => trashScene(requireProject(), id))
+  ipcMain.handle('entry:write', (_e, entry: GlossaryEntry) => writeEntry(requireProject(), entry))
+  ipcMain.handle('entry:trash', (_e, id: string) => trashEntry(requireProject(), id))
   ipcMain.handle('project:show', () => {
     if (projectDir) shell.showItemInFolder(path.join(projectDir, 'project.json'))
   })

@@ -5,7 +5,7 @@ import { history, redo, undo } from 'prosemirror-history'
 import { ellipsis, emDash, inputRules, smartQuotes } from 'prosemirror-inputrules'
 import { keymap } from 'prosemirror-keymap'
 import { Fragment, Node as PMNode, Slice, type MarkType } from 'prosemirror-model'
-import { EditorState, TextSelection, type Command, type Transaction } from 'prosemirror-state'
+import { EditorState, TextSelection, type Command, type Plugin, type Transaction } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import type { DocJSON } from '../core/model'
 import { schema, type BlockAlign } from './schema'
@@ -49,8 +49,8 @@ export function docFromJSON(json: DocJSON): PMNode {
   }
 }
 
-export function makeState(json: DocJSON): EditorState {
-  return EditorState.create({ schema, doc: docFromJSON(json), plugins: plugins() })
+export function makeState(json: DocJSON, extra: Plugin[] = []): EditorState {
+  return EditorState.create({ schema, doc: docFromJSON(json), plugins: [...plugins(), ...extra] })
 }
 
 /* ---------- commands ---------- */
