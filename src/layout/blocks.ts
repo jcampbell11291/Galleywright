@@ -38,7 +38,7 @@ export function bookBlocks(data: ProjectData, doc: Document = document): BookBlo
         blocks.push(hr)
         refs.push({ chapter: ch.id, scene: ref.id, index: -1 })
       }
-      if (!scene) return
+      if (!scene || scene.unreadable) return
       const pm = docFromJSON(scene.doc)
       pm.forEach((node, _off, i) => {
         const el = ser.serializeNode(node, { document: doc }) as HTMLElement

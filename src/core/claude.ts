@@ -95,7 +95,7 @@ export function bookContext(data: ProjectData, sceneId: string, cap = EARLIER_CA
       const here = r.id === sceneId
       out.push(`  - ${sceneLabel(data.scenes[r.id], i)}${here ? '  <- the scene being worked on' : ''}`)
       if (here) reached = true
-      if (!reached && data.scenes[r.id]) earlier.push(`## ${head} / ${sceneLabel(data.scenes[r.id], i)}\n${docText(data.scenes[r.id].doc)}`)
+      if (!reached && data.scenes[r.id] && !data.scenes[r.id].unreadable) earlier.push(`## ${head} / ${sceneLabel(data.scenes[r.id], i)}\n${docText(data.scenes[r.id].doc)}`)
     })
   }
 

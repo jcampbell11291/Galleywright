@@ -14,6 +14,7 @@ const call = async <T>(channel: string, ...args: unknown[]): Promise<T> => {
 
 const api: GalleyApi = {
   platform: process.platform,
+  testMode: process.argv.includes('--galley-e2e'),
   createProject: (data) => call('project:create', data),
   openProjectDialog: () => call('project:open-dialog'),
   openRecent: (p) => call('project:open-recent', p),
@@ -21,6 +22,7 @@ const api: GalleyApi = {
   writeProject: (p) => call('project:write', p),
   writeScene: (s) => call('scene:write', s),
   trashScene: (id) => call('scene:trash', id),
+  backupScene: (id) => call('scene:backup', id),
   writeEntry: (e) => call('entry:write', e),
   trashEntry: (id) => call('entry:trash', id),
   writeCase: (c) => call('case:write', c),
@@ -42,11 +44,13 @@ const api: GalleyApi = {
   },
   onFlush: (cb) => {
     ipcRenderer.on('flush', async () => {
+      let err: string | null
       try {
-        await cb()
-      } finally {
-        ipcRenderer.send('flush-done')
+        err = await cb()
+      } catch (e) {
+        err = String((e as Error)?.message || e)
       }
+      ipcRenderer.send('flush-done', err)
     })
   }
 }

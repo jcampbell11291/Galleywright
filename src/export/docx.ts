@@ -10,6 +10,63 @@ const X = (s: string): string => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&a
 // Characters that XML 1.0 forbids would make Word refuse the file.
 const XT = (s: string): string => X(s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, ''))
 
+// Word expects the children of w:pPr and w:rPr in the order its schema lists
+// them (ECMA-376 Part 1, CT_PPr and CT_RPr); out of order, it can refuse the file
+// as "unreadable content". Building strings in many places, it is simplest to
+// put them in order once, at the end.
+const P_ORDER = 'pStyle keepNext keepLines pageBreakBefore framePr widowControl numPr suppressLineNumbers pBdr shd tabs suppressAutoHyphens kinsoku wordWrap overflowPunct topLinePunct autoSpaceDE autoSpaceDN bidi adjustRightInd snapToGrid spacing ind contextualSpacing mirrorIndents suppressOverlap jc textDirection textAlignment textboxTightWrap outlineLvl divId cnfStyle rPr sectPr pPrChange'.split(' ')
+const R_ORDER = 'rStyle rFonts b bCs i iCs caps smallCaps strike dstrike outline shadow emboss imprint noProof snapToGrid vanish webHidden color spacing w kern position sz szCs highlight u effect bdr shd fitText vertAlign rtl cs em lang eastAsianLayout specVanish oMath'.split(' ')
+
+/** The top-level child elements of an XML fragment, as strings. */
+function children(xml: string): string[] {
+  const out: string[] = []
+  let i = 0
+  while (i < xml.length) {
+    const m = /^<w:([A-Za-z]+)\b[^>]*?(\/?)>/.exec(xml.slice(i))
+    if (!m) throw new Error('Unexpected Word XML: ' + xml.slice(i, i + 40))
+    if (m[2]) {
+      out.push(m[0])
+      i += m[0].length
+      continue
+    }
+    // Find the matching close tag, allowing the same element to nest.
+    const open = new RegExp(`<w:${m[1]}\\b[^>]*?(/?)>|</w:${m[1]}>`, 'g')
+    open.lastIndex = i + m[0].length
+    let depth = 1
+    let end = -1
+    for (let t = open.exec(xml); t; t = open.exec(xml)) {
+      if (t[0].startsWith('</')) depth--
+      else if (!t[1]) depth++
+      if (!depth) {
+        end = t.index + t[0].length
+        break
+      }
+    }
+    if (end < 0) throw new Error('Unclosed Word XML element w:' + m[1])
+    out.push(xml.slice(i, end))
+    i = end
+  }
+  return out
+}
+
+const nameOf = (el: string): string => /^<w:([A-Za-z]+)/.exec(el)![1]
+
+/** Put the children of every w:pPr and w:rPr in schema order. */
+export function orderProps(xml: string): string {
+  return xml.replace(/<w:(pPr|rPr)>([\s\S]*?)<\/w:\1>/g, (all, tag: string, inner: string) => {
+    if (inner.includes(`<w:${tag}>`)) return all
+    const order = tag === 'pPr' ? P_ORDER : R_ORDER
+    const rank = (el: string): number => {
+      const k = order.indexOf(nameOf(el))
+      return k < 0 ? order.length : k
+    }
+    const kids = children(inner)
+      .map((el, i) => ({ el, i, r: rank(el) }))
+      .sort((a, b) => a.r - b.r || a.i - b.i)
+    return `<w:${tag}>${kids.map((k) => k.el).join('')}</w:${tag}>`
+  })
+}
+
 export interface DocxInput {
   blocks: HTMLElement[]
   settings: BookSettings
@@ -240,7 +297,7 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
     st('SceneBreak', 'Scene Break', `<w:jc w:val="center"/><w:spacing w:before="${Math.round(line / 2)}" w:after="${Math.round(line / 2)}"/>`, '', 'Normal', 'BodyFirst') +
     st('HeaderBW', 'Running Head', '<w:jc w:val="center"/>', `<w:sz w:val="${hp(S.size * 0.82)}"/>`) +
     `</w:styles>`
-  const settings = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:mirrorMargins/>${S.hyph ? '<w:autoHyphenation/>' : ''}<w:evenAndOddHeaders/><w:defaultTabStop w:val="720"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`
+  const settings = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:mirrorMargins/><w:defaultTabStop w:val="720"/>${S.hyph ? '<w:autoHyphenation/>' : ''}<w:evenAndOddHeaders/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`
   const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdT" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>${Object.entries(hdrs)
     .map(([id, h]) => `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${h.kind}" Target="${h.name}"/>`)
     .join('')}</Relationships>`
@@ -251,17 +308,18 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
     .join('')}</Types>`
   const core = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${XT(title)}</dc:title><dc:creator>${XT(author)}</dc:creator></cp:coreProperties>`
   const z = new JSZip()
-  z.file('[Content_Types].xml', ct)
-  z.file(
+  const put = (name: string, xml: string): void => void z.file(name, xml, { createFolders: false })
+  put('[Content_Types].xml', ct)
+  put(
     '_rels/.rels',
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`
   )
-  z.file('docProps/core.xml', core)
-  z.file('word/document.xml', doc)
-  z.file('word/styles.xml', styles)
-  z.file('word/settings.xml', settings)
-  z.file('word/_rels/document.xml.rels', rels)
-  for (const h of Object.values(hdrs)) z.file('word/' + h.name, h.xml)
+  put('docProps/core.xml', core)
+  put('word/document.xml', orderProps(doc))
+  put('word/styles.xml', orderProps(styles))
+  put('word/settings.xml', settings)
+  put('word/_rels/document.xml.rels', rels)
+  for (const h of Object.values(hdrs)) put('word/' + h.name, orderProps(h.xml))
   return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
 }
 

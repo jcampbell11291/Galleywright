@@ -34,3 +34,14 @@ publish:
   owner: jcampbell11291
   repo: electron
   releaseType: draft
+# Electron's build-time safety switches: the installed app can't be run as plain
+# Node, driven through NODE_OPTIONS or --inspect, or made to load code from
+# outside its checked app.asar.
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false

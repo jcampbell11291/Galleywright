@@ -8,6 +8,8 @@ export interface OpenedProject extends ProjectData {
   path: string
   /** Scenes listed in the binder whose files were missing or unreadable. */
   problems: string[]
+  /** Scene id → why its file couldn't be read. Those files are left untouched. */
+  unreadable: Record<string, string>
 }
 
 export interface RecentBook {
@@ -77,6 +79,8 @@ export interface GalleyApi {
   writeProject(project: ProjectFile): Promise<void>
   writeScene(scene: SceneFile): Promise<void>
   trashScene(id: string): Promise<void>
+  /** Copy a scene file into trash/ as it is now; returns the copy's path. */
+  backupScene(id: string): Promise<string>
   writeEntry(entry: GlossaryEntry): Promise<void>
   trashEntry(id: string): Promise<void>
   writeCase(c: CaseFile): Promise<void>
@@ -92,7 +96,10 @@ export interface GalleyApi {
   claudeCancel(id: string): Promise<void>
   onClaudeDelta(cb: (id: string, text: string) => void): void
   onMenu(cb: (action: MenuAction) => void): void
-  onFlush(cb: () => Promise<void>): void
+  /** Before the window closes: save, and return null if all is saved, otherwise what went wrong. */
+  onFlush(cb: () => Promise<string | null>): void
+  /** True only when the automated tests started the app. */
+  testMode: boolean
 }
 
 declare global {
