@@ -39,9 +39,25 @@ anyway**.
 - **Quiet writing**: the toolbar and word counts fade while you type and come
   back when you move the mouse; the sidebar slides in from the left edge
   unless you pin it; light and dark themes; typewriter scrolling.
+- **Margin comments**: select a passage and press Comment (Ctrl+Alt+M). Notes
+  sit beside the text, are saved with the scene, and never reach the printed
+  page or the exports.
+- **Spelling and grammar**, checked on your computer by
+  [Harper](https://github.com/automattic/harper): nothing is sent anywhere.
+  Names in your glossary are accepted automatically; click an underline for
+  suggestions, *Add to dictionary* (saved with the book) or *Ignore*. Turn it
+  off or on with F7.
+- **Claude** (optional, off until you add your own Anthropic API key): check a
+  scene for continuity against your glossary, case files and earlier chapters,
+  with problems added as margin comments; get notes on a selected passage
+  (tighten, alternatives or a critique), applied only when you choose; and
+  brainstorm in a chat that knows the book. The key is encrypted with the
+  operating system's protection (Windows DPAPI) and kept in the app's data
+  folder, never in a book or this repository. Requests go to Anthropic only
+  when you press a button, and each shows its token use and rough cost.
 - **Import**: Book Writer v1 files (`.book.json`) open as new books; `.txt`,
   `.md` and `.html` drafts are added as chapters.
-- Works offline. Ten typefaces are bundled.
+- Works offline (except the optional Claude features). Ten typefaces are bundled.
 
 ## Where books are saved
 
@@ -97,10 +113,8 @@ paths come from native dialogs or the recent-books list.
 ## Roadmap
 
 - Snapshots of a scene, with compare and restore
-- Notes and comments beside the text
 - Writing goals per day and session
 - Standard manuscript format export
-- Help from Claude while writing (optional, opt-in)
 - Code signing and automatic updates
 - EPUB export
 

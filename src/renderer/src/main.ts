@@ -18,6 +18,7 @@ import {
   safeName,
   sceneLabel,
   sceneWords,
+  bookWords,
   type BookSettings,
   type ChapterEntry,
   type CaseFile,
@@ -44,12 +45,15 @@ import {
   type BlockKind
 } from '../../editor/editor'
 import type { BlockAlign } from '../../editor/schema'
+import { issueAt, proofPlugin, Proofer, type Issue } from '../../editor/proof'
+import ProofWorker from './proof.worker?worker'
 import { glossaryKey, glossaryPlugin, makeMatcher, type GlossaryMatcher } from '../../editor/glossary'
 import { bookBlocks, type BlockRef } from '../../layout/blocks'
 import { bookVars, paginate, type Page } from '../../layout/paginate'
 import { buildDocx, buildText } from '../../export/docx'
 import type { MenuAction, OpenedProject } from '../../shared/api'
 import { loadFont } from './fonts'
+import { initClaude } from './claude'
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string): T => document.querySelector(s) as T
 const $$ = <T extends HTMLElement = HTMLElement>(s: string): T[] => Array.from(document.querySelectorAll(s)) as T[]
@@ -71,6 +75,10 @@ const gPlugin = glossaryPlugin(
   () => matcher,
   (id) => openEntry(id)
 )
+const pPlugin = proofPlugin()
+const proofer = new Proofer(new ProofWorker() as never, () => (cur.scene ? view : null))
+proofer.onError = (m) => console.warn('Spell check:', m)
+proofer.enabled = localStorage.getItem('galley:proof') !== 'off'
 let dirtyProject = false
 let PAGES: Page[] = []
 let REFS: BlockRef[] = []
@@ -266,7 +274,7 @@ function applyVars(): void {
 function mountEditor(): void {
   view = new EditorView($('#ed'), {
     state: EditorState.create({ schema }),
-    attributes: { spellcheck: 'true', lang: 'en', 'aria-label': 'Scene text' },
+    attributes: { spellcheck: 'false', lang: 'en', 'aria-label': 'Scene text' },
     dispatchTransaction(tr) {
       if (!view) return
       const next = view.state.apply(tr)
@@ -280,6 +288,7 @@ function mountEditor(): void {
         dirtyScenes.add(cur.scene)
         scheduleSave()
         schedule()
+        proofer.schedule()
       }
       syncToolbar()
       followCaret()
@@ -500,12 +509,13 @@ function openScene(sceneId: string, block?: number): void {
   cur = { chapter: ch.id, scene: sceneId }
   let st = states.get(sceneId)
   if (!st) {
-    st = makeState(data.scenes[sceneId].doc, [gPlugin])
+    st = makeState(data.scenes[sceneId].doc, [gPlugin, pPlugin])
     states.set(sceneId, st)
   }
   view.updateState(st)
   if (glossaryKey.getState(view.state)?.matcher !== matcher) view.dispatch(view.state.tr.setMeta(glossaryKey, matcher))
   syncSceneHead()
+  proofer.schedule(50)
   activeComment = ''
   renderRail()
   if (block !== undefined) focusBlock(view, block)
@@ -860,6 +870,7 @@ const entriesIn = (list: string): GlossaryEntry[] =>
 function refreshMatcher(): void {
   matcher = makeMatcher(data ? Object.values(data.entries) : [])
   if (view && cur.scene) view.dispatch(view.state.tr.setMeta(glossaryKey, matcher))
+  if (data) proofer.setWords(bookWords(data))
 }
 let matcherT = 0
 const scheduleMatcher = (): void => {
@@ -1420,6 +1431,71 @@ function followCaret(force = false): void {
   }
 }
 
+/* ---------- spelling and grammar ---------- */
+
+const pmenu = $('#proofmenu')
+let pIssue: Issue | null = null
+function closeProofMenu(): void {
+  pmenu.hidden = true
+  pIssue = null
+}
+function openProofMenu(issue: Issue, at: DOMRect): void {
+  pIssue = issue
+  const sugg = issue.suggestions.map((s, i) => {
+    const label = s.kind === 'remove' ? `Remove “${issue.problem}”` : s.kind === 'insert' ? `Add “${s.text}”` : s.text
+    return `<button data-sg="${i}" class="pri">${esc(label)}</button>`
+  })
+  pmenu.innerHTML =
+    `<p class="pmsg"><b>${esc(issue.kind === 'Spelling' ? 'Spelling' : issue.kind.replace(/([a-z])([A-Z])/g, '$1 $2'))}</b> ${esc(issue.message.replace(/`/g, '“').replace(/“([^“]*)“/g, '“$1”'))}</p>` +
+    `<div class="psug">${sugg.join('')}</div>` +
+    `<div class="pact">${issue.kind === 'Spelling' ? '<button data-pa="add">Add to dictionary</button>' : ''}<button data-pa="ignore">Ignore</button></div>`
+  pmenu.hidden = false
+  const w = pmenu.offsetWidth
+  pmenu.style.left = Math.max(8, Math.min(at.left, window.innerWidth - w - 8)) + 'px'
+  const below = at.bottom + 6
+  pmenu.style.top = (below + pmenu.offsetHeight > window.innerHeight - 8 ? at.top - pmenu.offsetHeight - 6 : below) + 'px'
+}
+pmenu.addEventListener('mousedown', (e) => e.preventDefault())
+pmenu.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest('button')
+  if (!b || !pIssue || !view) return
+  const is = pIssue
+  closeProofMenu()
+  // Act only if the flagged words are still there.
+  if (view.state.doc.textBetween(is.from, is.to, ' ', ' ') !== is.problem) return toast('That text has changed.')
+  if (b.dataset.sg !== undefined) {
+    const s = is.suggestions[+b.dataset.sg]
+    const tr = s.kind === 'remove' ? view.state.tr.delete(is.from, is.to) : s.kind === 'insert' ? view.state.tr.insertText(s.text, is.to) : view.state.tr.insertText(s.text, is.from, is.to)
+    view.dispatch(tr)
+  } else if (b.dataset.pa === 'ignore') proofer.ignore(is)
+  else if (b.dataset.pa === 'add' && data) {
+    const w = is.problem.trim()
+    if (w && !P().dictionary.includes(w)) P().dictionary.push(w)
+    projectChanged()
+    proofer.setWords(bookWords(data))
+    toast(`“${w}” added to this book’s dictionary.`)
+  }
+  view.focus()
+})
+$('#ed').addEventListener('click', (e) => {
+  const el = (e.target as HTMLElement).closest('.pf')
+  if (!el || !view || e.ctrlKey || e.metaKey || !view.state.selection.empty) return closeProofMenu()
+  const pos = view.posAtCoords({ left: e.clientX, top: e.clientY })
+  const issue = pos ? issueAt(view.state, pos.pos) : null
+  if (issue) openProofMenu(issue, el.getBoundingClientRect())
+})
+document.addEventListener('mousedown', (e) => {
+  if (!pmenu.hidden && !pmenu.contains(e.target as Node) && !(e.target as HTMLElement).closest?.('.pf')) closeProofMenu()
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !pmenu.hidden) closeProofMenu()
+})
+function toggleProof(): void {
+  proofer.setEnabled(!proofer.enabled)
+  localStorage.setItem('galley:proof', proofer.enabled ? 'on' : 'off')
+  toast(proofer.enabled ? 'Spelling and grammar check on.' : 'Spelling and grammar check off.')
+}
+
 /* ---------- views and panels ---------- */
 
 function setMode(m: 'write' | 'both' | 'pages'): void {
@@ -1442,7 +1518,24 @@ $('#bbinder').onclick = (): void => (setBinder(!P().view.binder), projectChanged
 const panel = (id: string, on: boolean): void => {
   $('#' + id).classList.toggle('open', on)
 }
-const closePanels = (): void => ['setup', 'filep', 'entryp', 'casep'].forEach((p) => panel(p, false))
+const closePanels = (): void => {
+  ;['setup', 'filep', 'entryp', 'casep'].forEach((p) => panel(p, false))
+  claude.close()
+}
+const claude = initClaude({
+  data: () => data,
+  view: () => view,
+  scene: () => cur.scene,
+  addComment: (text, author, range) => addComment(text, author, range),
+  toast,
+  esc
+})
+const toggleClaude = (): void => {
+  const on = !$('#claudep').classList.contains('open')
+  closePanels()
+  if (on && data) claude.open()
+}
+$('#bclaude').onclick = toggleClaude
 $('#bsetup').onclick = (): void => {
   const on = !$('#setup').classList.contains('open')
   closePanels()
@@ -1736,6 +1829,10 @@ api.onMenu((a: MenuAction) => {
       return void addFromSelection()
     case 'add-comment':
       return void addComment()
+    case 'claude':
+      return toggleClaude()
+    case 'proof':
+      return toggleProof()
     case 'toggle-theme':
       return toggleTheme()
     case 'typewriter':
@@ -1771,6 +1868,9 @@ void showWelcome()
   addEntry: (list: string, name: string) => addEntry(list, name),
   addCase: () => addCase(),
   addComment: (text: string) => addComment(text),
+  claude: () => claude.test,
+  openClaude: () => claude.open(),
+  proofRun: () => proofer.run(),
   openEntry: (id: string) => openEntry(id),
   addChapter,
   addScene,

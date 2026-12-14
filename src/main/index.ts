@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { APP_NAME, PROJECT_EXT, safeName, type CaseFile, type GlossaryEntry, type ProjectData, type ProjectFile, type SceneFile } from '../core/model'
 import type { MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
+import { registerClaude } from './claude'
 import { createProjectFolder, isProjectFolder, readProjectFolder, trashCase, trashEntry, trashScene, writeAtomic, writeCase, writeEntry, writeProject, writeScene } from './store'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -11,6 +12,9 @@ const preloadPath = path.join(here, '../preload/index.cjs')
 const rendererUrl = process.env.ELECTRON_RENDERER_URL
 // For automated tests only: skip native dialogs and use this folder instead.
 const testDir = process.env.GALLEY_E2E_DIR
+if (testDir) {
+  app.setPath('userData', path.join(testDir, 'userData'))
+}
 
 let win: BrowserWindow | null = null
 let projectDir: string | null = null
@@ -63,7 +67,9 @@ function createWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      spellcheck: true
+      // Spelling and grammar are checked on this computer by Harper instead,
+      // so Chromium never downloads dictionaries or sends words anywhere.
+      spellcheck: false
     }
   })
   win.once('ready-to-show', () => win?.show())
@@ -144,12 +150,16 @@ function buildMenu(): void {
         { label: 'Add chapter', accelerator: 'CmdOrCtrl+Shift+N', click: send('add-chapter') },
         { label: 'Add scene', accelerator: 'CmdOrCtrl+Shift+M', click: send('add-scene') },
         { label: 'Add to glossary', accelerator: 'CmdOrCtrl+Shift+G', click: send('add-entry') },
-        { label: 'Comment', accelerator: 'CmdOrCtrl+Alt+M', click: send('add-comment') }
+        { label: 'Comment', accelerator: 'CmdOrCtrl+Alt+M', click: send('add-comment') },
+        { type: 'separator' },
+        { label: 'Claude…', accelerator: 'CmdOrCtrl+Shift+K', click: send('claude') }
       ]
     },
     {
       label: '&View',
       submenu: [
+        { label: 'Check spelling and grammar', accelerator: 'F7', click: send('proof') },
+        { type: 'separator' },
         { label: 'Write', accelerator: 'CmdOrCtrl+1', click: send('view-write') },
         { label: 'Write and pages', accelerator: 'CmdOrCtrl+2', click: send('view-both') },
         { label: 'Pages', accelerator: 'CmdOrCtrl+3', click: send('view-pages') },
@@ -220,6 +230,7 @@ async function renderPdf(req: PdfRequest): Promise<Uint8Array> {
 /* ---------- IPC ---------- */
 
 function handlers(): void {
+  registerClaude()
   ipcMain.handle('project:create', async (_e, data: ProjectData): Promise<OpenedProject | null> => {
     const name = safeName(data.project.title) + PROJECT_EXT
     let dir: string | null

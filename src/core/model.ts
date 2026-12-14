@@ -112,6 +112,8 @@ export interface ProjectFile {
   view: ViewState
   binder: ChapterEntry[]
   glossaries: GlossaryList[]
+  /** Words this book's spell check accepts (added with "Add to dictionary"). */
+  dictionary: string[]
   created: string
   updated: string
 }
@@ -243,6 +245,7 @@ export function newProject(title = 'Untitled book', author = ''): ProjectData {
     view: { ...DEFAULT_VIEW },
     binder: [newChapter('Chapter title', [scene])],
     glossaries: defaultGlossaries(),
+    dictionary: [],
     created: now(),
     updated: now()
   }
@@ -280,6 +283,7 @@ export function migrateProject(raw: unknown): ProjectFile {
     glossaries: Array.isArray(p.glossaries)
       ? p.glossaries.filter((g) => g && typeof g.id === 'string' && typeof g.name === 'string').map((g) => ({ id: g.id, name: g.name }))
       : defaultGlossaries(),
+    dictionary: Array.isArray(p.dictionary) ? p.dictionary.filter((w): w is string => typeof w === 'string' && !!w.trim()).slice(0, 20000) : [],
     created: typeof p.created === 'string' ? p.created : now(),
     updated: typeof p.updated === 'string' ? p.updated : now()
   }
@@ -456,3 +460,14 @@ export const safeName = (t: string): string =>
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 80) || 'Untitled'
+
+/** Words the spell check should accept for this book: glossary names and aliases, and its own dictionary. */
+export function bookWords(data: ProjectData): string[] {
+  const out = new Set<string>(data.project.dictionary)
+  for (const e of Object.values(data.entries))
+    for (const n of [e.name, ...e.aliases]) for (const w of n.split(/[\s\u2013\u2014-]+/u)) {
+      const t = w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').replace(/['\u2019]s$/u, '')
+      if (t.length > 1) out.add(t)
+    }
+  return [...out]
+}

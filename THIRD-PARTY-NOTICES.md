@@ -6,6 +6,7 @@ The app also ships Electron (MIT), which includes Chromium and Node.js; their no
 
 | Package | Version | Licence |
 |---|---|---|
+| @anthropic-ai/sdk | 1.20.0 | Apache-2.0 |
 | @fontsource/alegreya | 5.3.1 | OFL-1.1 |
 | @fontsource/cormorant-garamond | 5.3.1 | OFL-1.1 |
 | @fontsource/crimson-pro | 5.3.1 | OFL-1.1 |
@@ -16,7 +17,11 @@ The app also ships Electron (MIT), which includes Chromium and Node.js; their no
 | @fontsource/literata | 5.3.1 | OFL-1.1 |
 | @fontsource/lora | 5.3.1 | OFL-1.1 |
 | @fontsource/source-serif-4 | 5.3.2 | OFL-1.1 |
+| @opentelemetry/api | 1.10.0 | Apache-2.0 |
+| @stablelib/base64 | 1.0.1 | MIT |
 | core-util-is | 1.0.3 | MIT |
+| fast-sha256 | 1.3.0 | Unlicense |
+| harper.js | 3.2.0 | Apache-2.0 |
 | hyphen | 1.14.1 | ISC |
 | immediate | 3.0.6 | MIT |
 | inherits | 2.0.4 | ISC |
@@ -40,7 +45,10 @@ The app also ships Electron (MIT), which includes Chromium and Node.js; their no
 | rope-sequence | 1.3.4 | MIT |
 | safe-buffer | 5.1.2 | MIT |
 | setimmediate | 1.0.5 | MIT |
+| standardwebhooks | 1.3.0 | MIT |
 | string_decoder | 1.1.1 | MIT |
 | ulid | 3.0.2 | MIT |
 | util-deprecate | 1.0.2 | MIT |
 | w3c-keyname | 2.2.8 | MIT |
+
+harper.js includes the Harper grammar checker compiled to WebAssembly (Apache-2.0, https://github.com/automattic/harper), with its English dictionary.

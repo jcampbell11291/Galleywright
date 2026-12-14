@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self' ws://localhost:*; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self' data: ws://localhost:*; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Galleywright</title>
 <script type="module" src="./src/main.ts"></script>
 </head>
@@ -42,6 +42,7 @@
  <button id="bredo" title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
 </div>
  <div class="side right">
+  <button id="bclaude" title="Claude: continuity, notes and brainstorming (Ctrl+Shift+K)">Claude</button>
   <button id="btheme" title="Light or dark (Ctrl+Shift+L)" aria-label="Light or dark">◐</button>
   <button id="bfile">File</button>
   <button id="bsetup">Book setup</button>
@@ -130,6 +131,35 @@
  <div class="hd2"><input type="text" id="ctitle2" class="htitle" aria-label="Case name"><button id="xcase">Close</button></div>
  <div id="caseform"></div>
 </aside>
+
+<aside class="setup" id="claudep" aria-label="Claude">
+ <div class="hd2"><h2>Claude</h2><button id="xclaude">Close</button></div>
+ <div id="ckey">
+  <p class="note">Claude can check a scene for continuity, give notes on a passage, and brainstorm with you about the book. It's off until you add your own Anthropic API key, and nothing is sent until you press a button here. Anthropic bills your account for what you use.</p>
+  <p class="note">Make a key at console.anthropic.com, under API keys. Galleywright encrypts it with your computer's own protection and keeps it in its app data folder, never in your book.</p>
+  <label class="f v"><span>Anthropic API key</span><input type="password" id="ckeyin" placeholder="sk-ant-…" autocomplete="off" spellcheck="false"></label>
+  <div class="badd"><button id="ckeysave" class="pri">Save key</button></div>
+ </div>
+ <div id="cmain" hidden>
+  <p class="note tiny" id="cwho"></p>
+  <p class="note tiny">Each request sends your glossary, case files, outline and the text up to this scene to Anthropic.</p>
+  <h3>Continuity</h3>
+  <p class="note">Checks this scene's names, facts, timeline and case details against your glossary, case files and earlier chapters. Problems appear as comments beside the text.</p>
+  <div class="badd"><button id="ccheck" class="pri" data-ask>Check this scene</button></div>
+  <div id="ccheckout"></div>
+  <h3>Notes on the selected text</h3>
+  <div class="crow"><select id="cmode" aria-label="Kind of notes"><option value="tighten">Tighten it</option><option value="alternatives">Other ways to say it</option><option value="critique">Critique it</option></select><button id="cnote" data-ask>Get notes</button></div>
+  <div id="cnotesout"></div>
+  <h3>Brainstorm</h3>
+  <div id="cchat" class="cchat" aria-live="polite"></div>
+  <textarea id="cin" rows="3" placeholder="Ask about plot, motives, what happens next… (Ctrl+Enter sends)"></textarea>
+  <div class="badd"><button id="csend" class="pri" data-ask>Send</button><button id="cclear">New chat</button></div>
+  <p class="note tiny" style="margin-top:18px"><button id="cforget" class="linkb">Forget my key</button></p>
+ </div>
+ <div class="cstat"><span id="cstatus" role="status"></span><button id="cstop" hidden>Stop</button></div>
+</aside>
+
+<div class="proofmenu" id="proofmenu" role="dialog" aria-label="Spelling and grammar" hidden></div>
 
 <div class="welcome" id="welcome" hidden>
  <div class="wbox">

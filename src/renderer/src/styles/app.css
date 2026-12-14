@@ -227,3 +227,31 @@ textarea{width:100%;font:15px/1.45 var(--ui);color:inherit;background:var(--bg);
 @media(max-width:1100px){.rail{width:190px}}
 .rail{width:clamp(150px,28%,250px)}
 .wwrap .sheet{padding-left:min(calc(var(--mo) * 1in),6%);padding-right:min(calc(var(--mo) * 1in),6%)}
+
+/* Claude panel */
+body.claudeopen .app.write{margin-right:min(400px,100%)}
+#claudep .crow{display:flex;gap:6px}
+#claudep .crow select{flex:1}
+#claudep textarea{width:100%;box-sizing:border-box;margin-top:8px;font:inherit;font-size:14px}
+.cstat{position:sticky;bottom:-60px;display:flex;gap:8px;align-items:center;justify-content:space-between;margin-top:16px;font-size:13px;color:var(--mute)}
+.cnote{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:8px 0;font-size:14px}
+.cnote p{margin:0 0 6px}
+.cnote .stext{font-family:var(--serif,Georgia,serif);font-size:15px}
+.clost{font-size:13px;padding-left:18px}
+.cchat{max-height:340px;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.cmsg{white-space:pre-wrap;font-size:14px;padding:7px 10px;border-radius:10px;max-width:92%}
+.cmsg.user{align-self:flex-end;background:var(--acc);color:#fff}
+.cmsg.assistant{align-self:flex-start;border:1px solid var(--line)}
+.cmsg.assistant:empty::after{content:'…';color:var(--mute)}
+.linkb{background:none;border:0;padding:0;color:var(--mute);text-decoration:underline;cursor:pointer;font-size:12px}
+.ccard.claude .who span:first-child{color:var(--acc)}
+
+/* Spelling and grammar */
+.pf{text-decoration-line:underline;text-decoration-style:wavy;text-decoration-thickness:1px;text-underline-offset:3px;text-decoration-skip-ink:none;cursor:pointer}
+.pf.sp{text-decoration-color:#d0423b}
+.pf.gr{text-decoration-color:#3b7bd0}
+.proofmenu{position:fixed;z-index:40;max-width:320px;background:var(--bg);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:10px;font-size:13px}
+.proofmenu .pmsg{margin:0 0 8px;color:var(--fg)}
+.proofmenu .psug,.proofmenu .pact{display:flex;flex-wrap:wrap;gap:6px}
+.proofmenu .pact{margin-top:8px}
+.proofmenu .pact button{font-size:12px}

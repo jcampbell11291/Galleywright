@@ -1,6 +1,7 @@
 // The narrow bridge between the page and the main process. The page never gets
 // raw file-system access: every call names an action, and paths come from
 // native dialogs or the recent-books list kept by the main process.
+import type { ClaudeRequest } from '../core/claude'
 import type { CaseFile, GlossaryEntry, ProjectData, ProjectFile, SceneFile } from '../core/model'
 
 export interface OpenedProject extends ProjectData {
@@ -28,6 +29,21 @@ export interface PdfRequest {
   pages: string
 }
 
+export interface ClaudeStatus {
+  hasKey: boolean
+  /** Last four characters of the stored key, to tell keys apart. */
+  hint: string
+  model: string
+  /** True on Linux without a keyring, where the encryption is only obfuscation. */
+  weakStorage: boolean
+}
+
+export interface ClaudeAnswer {
+  text: string
+  model: string
+  usage: { input: number; output: number; cacheRead: number; cacheWrite: number }
+}
+
 export type MenuAction =
   | 'new'
   | 'open'
@@ -48,6 +64,8 @@ export type MenuAction =
   | 'toggle-theme'
   | 'typewriter'
   | 'add-comment'
+  | 'claude'
+  | 'proof'
   | 'about'
 
 export interface GalleyApi {
@@ -67,6 +85,12 @@ export interface GalleyApi {
   importFile(): Promise<{ name: string; text: string } | null>
   saveExport(defaultName: string, kind: 'docx' | 'txt' | 'pdf', data: Uint8Array | string): Promise<string | null>
   exportPdf(req: PdfRequest): Promise<string | null>
+  claudeStatus(): Promise<ClaudeStatus>
+  claudeSetKey(key: string): Promise<ClaudeStatus>
+  claudeClearKey(): Promise<ClaudeStatus>
+  claudeAsk(id: string, req: ClaudeRequest): Promise<ClaudeAnswer>
+  claudeCancel(id: string): Promise<void>
+  onClaudeDelta(cb: (id: string, text: string) => void): void
   onMenu(cb: (action: MenuAction) => void): void
   onFlush(cb: () => Promise<void>): void
 }

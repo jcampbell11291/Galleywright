@@ -29,6 +29,14 @@ const api: GalleyApi = {
   importFile: () => call('file:import'),
   saveExport: (name, kind, data) => call('file:save-export', name, kind, data),
   exportPdf: (req) => call('file:export-pdf', req),
+  claudeStatus: () => call('claude:status'),
+  claudeSetKey: (k) => call('claude:set-key', k),
+  claudeClearKey: () => call('claude:clear-key'),
+  claudeAsk: (id, req) => call('claude:ask', id, req),
+  claudeCancel: (id) => call('claude:cancel', id),
+  onClaudeDelta: (cb) => {
+    ipcRenderer.on('claude:delta', (_e, id: string, t: string) => cb(id, t))
+  },
   onMenu: (cb) => {
     ipcRenderer.on('menu', (_e, a: MenuAction) => cb(a))
   },

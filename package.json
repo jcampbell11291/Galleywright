@@ -18,6 +18,7 @@
     "release": "electron-vite build && electron-builder --win --publish always"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
     "@fontsource/alegreya": "^5.3.1",
     "@fontsource/cormorant-garamond": "^5.3.1",
     "@fontsource/crimson-pro": "^5.3.1",
@@ -35,6 +36,7 @@
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "happy-dom": "^21.0.4",
+    "harper.js": "^3.2.0",
     "hyphen": "^1.14.1",
     "jszip": "^3.10.2",
     "prosemirror-commands": "^1.7.2",

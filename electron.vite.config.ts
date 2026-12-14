@@ -17,6 +17,7 @@ export default defineConfig({
   renderer: {
     root: 'src/renderer',
     define: { __APP_VERSION__: JSON.stringify(pkg.version) },
+    worker: { format: 'es' },
     build: {
       outDir: 'out/renderer',
       rollupOptions: {

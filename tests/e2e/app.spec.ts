@@ -17,6 +17,7 @@ test.beforeAll(async () => {
     env: {
       ...process.env,
       GALLEY_E2E_DIR: dir,
+      GALLEY_E2E_CLAUDE: 'fake',
       GALLEY_E2E_IMPORT: path.join(root, 'tests/fixtures/sample.book.json'),
       ELECTRON_RENDERER_URL: ''
     }
@@ -160,6 +161,74 @@ test('adds a margin comment beside the passage and saves it with the scene', asy
   await page.screenshot({ path: path.join(dir, 'comment.png') })
   await page.click('#rail [data-done]')
   await expect(page.locator('#ed .ProseMirror .cm')).toHaveCount(0)
+})
+
+test('underlines spelling and grammar, fixes on click, and accepts glossary names', async () => {
+  await page.keyboard.press('Escape')
+  await page.click('#ed .ProseMirror p:nth-of-type(3)')
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('Nell didnt want to go in to the the room.')
+  const typo = page.locator('#ed .ProseMirror .pf.sp', { hasText: 'didnt' })
+  await expect(typo).toHaveCount(1, { timeout: 20000 })
+  await expect(page.locator('#ed .ProseMirror .pf.gr', { hasText: 'the the' })).toHaveCount(1)
+  // A glossary name is not a misspelling.
+  await expect(page.locator('#ed .ProseMirror .pf', { hasText: 'Nell' })).toHaveCount(0)
+  await typo.click()
+  await expect(page.locator('#proofmenu')).toBeVisible()
+  await page.locator('#proofmenu [data-sg="0"]').click()
+  await expect(page.locator('#ed .ProseMirror')).toContainText("Nell didn't want")
+  await expect(page.locator('#ed .ProseMirror .pf.sp', { hasText: 'didnt' })).toHaveCount(0)
+  // Add a made-up word to the book's dictionary.
+  await page.keyboard.type(' Vorthane')
+  const made = page.locator('#ed .ProseMirror .pf.sp', { hasText: 'Vorthane' })
+  await expect(made).toHaveCount(1, { timeout: 20000 })
+  await made.click()
+  await page.locator('#proofmenu [data-pa="add"]').click()
+  await expect(made).toHaveCount(0, { timeout: 20000 })
+  await page.screenshot({ path: path.join(dir, 'proof.png') })
+  await T('saveNow')
+  const proj = JSON.parse(readFileSync(path.join(dir, 'The Ledger of Harrow City.galley', 'project.json'), 'utf8'))
+  expect(proj.dictionary).toContain('Vorthane')
+})
+
+test('Claude panel: stores a key, checks continuity into margin comments, and chats', async () => {
+  await page.click('#bclaude')
+  await expect(page.locator('#claudep')).toHaveClass(/open/)
+  await expect(page.locator('#ckey')).toBeVisible()
+  await page.fill('#ckeyin', 'not a key')
+  await page.click('#ckeysave')
+  await expect(page.locator('#cstatus')).toContainText('sk-ant-')
+  await page.fill('#ckeyin', 'sk-ant-api03-TESTKEY0123456789abcdefWXYZ')
+  await page.click('#ckeysave')
+  await expect(page.locator('#cmain')).toBeVisible()
+  await expect(page.locator('#cwho')).toContainText('WXYZ')
+  // The key is stored encrypted, never in the book.
+  const keyFile = path.join(dir, 'userData', 'claude-key.bin')
+  expect(existsSync(keyFile)).toBe(true)
+  expect(readFileSync(keyFile).toString('latin1')).not.toContain('TESTKEY')
+  const book = path.join(dir, 'The Ledger of Harrow City.galley')
+  const all = readdirSync(book, { recursive: true, withFileTypes: true })
+    .filter((f) => f.isFile())
+    .map((f) => readFileSync(path.join(f.parentPath, f.name), 'latin1'))
+  expect(all.join('')).not.toContain('TESTKEY')
+
+  const before = await page.locator('#rail .ccard').count()
+  await page.click('#ccheck')
+  await expect(page.locator('#rail .ccard.claude')).toHaveCount(1)
+  await expect(page.locator('#rail .ccard')).toHaveCount(before + 1)
+  await expect(page.locator('#ccheckout')).toContainText("couldn't be matched")
+
+  await page.fill('#cin', 'Who could have taken the ledger?')
+  await page.click('#csend')
+  await expect(page.locator('#cchat .cmsg.assistant')).toContainText('Test reply to: Who could have taken the ledger?')
+  await expect(page.locator('#cstatus')).toContainText('about $')
+  await page.screenshot({ path: path.join(dir, 'claude.png') })
+
+  await page.click('#cforget')
+  await expect(page.locator('#ckey')).toBeVisible()
+  expect(existsSync(keyFile)).toBe(false)
+  await page.click('#xclaude')
 })
 
 test('exports PDF at the trim size and a Word file', async () => {
