@@ -12,7 +12,8 @@ import { answerText, buildParams } from './claude-request'
 import type { ClaudeAnswer, ClaudeStatus } from '../shared/api'
 import { writeAtomic } from './store'
 
-const FAKE = process.env.GALLEY_E2E_CLAUDE === 'fake'
+// Tests only: answer from canned text without the network. The installed app ignores it.
+const FAKE = !app.isPackaged && process.env.GALLEY_E2E_CLAUDE === 'fake'
 const keyFile = (): string => path.join(app.getPath('userData'), 'claude-key.bin')
 const running = new Map<string, AbortController>()
 

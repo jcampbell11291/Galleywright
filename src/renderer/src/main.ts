@@ -19,6 +19,8 @@ import {
   sceneLabel,
   sceneWords,
   bookWords,
+  bookWordCount,
+  unreadableScene,
   type BookSettings,
   type ChapterEntry,
   type CaseFile,
@@ -30,6 +32,7 @@ import {
 } from '../../core/model'
 import { parseImport } from '../../core/import'
 import {
+  readDoc,
   blockKind,
   cursorBlock,
   focusBlock,
@@ -57,6 +60,7 @@ import { initClaude } from './claude'
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string): T => document.querySelector(s) as T
 const $$ = <T extends HTMLElement = HTMLElement>(s: string): T[] => Array.from(document.querySelectorAll(s)) as T[]
+const cssq = (s: string): string => CSS.escape(String(s))
 const esc = (s: string): string => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 const api = window.galley
 
@@ -271,12 +275,17 @@ function applyVars(): void {
 
 /* ---------- editor ---------- */
 
+const locked = (): boolean => !!(data && cur.scene && data.scenes[cur.scene]?.unreadable)
+
 function mountEditor(): void {
   view = new EditorView($('#ed'), {
     state: EditorState.create({ schema }),
+    editable: () => !locked(),
     attributes: { spellcheck: 'false', lang: 'en', 'aria-label': 'Scene text' },
     dispatchTransaction(tr) {
       if (!view) return
+      // A scene whose file couldn't be read is shown locked: nothing may change it.
+      if (tr.docChanged && locked()) return
       const next = view.state.apply(tr)
       view.updateState(next)
       if (!cur.scene || !data) return
@@ -322,6 +331,7 @@ function anchors(): Map<string, number> {
 function addComment(text = '', author: SceneComment['author'] = 'me', range?: { from: number; to: number }): SceneComment | undefined {
   const sc = sceneNow()
   if (!view || !sc) return
+  if (sc.unreadable) return void toast('This scene’s file couldn’t be read, so it can’t be changed.')
   let { from, to } = range || view.state.selection
   if (from === to) {
     // No selection: comment on the word at the cursor, or the whole paragraph.
@@ -345,7 +355,7 @@ function addComment(text = '', author: SceneComment['author'] = 'me', range?: { 
   view.dispatch(view.state.tr.addMark(from, to, schema.marks.comment.create({ id: c.id })))
   activeComment = c.id
   renderRail()
-  if (author === 'me') (rail.querySelector(`[data-cid="${c.id}"] textarea`) as HTMLTextAreaElement | null)?.focus()
+  if (author === 'me') (rail.querySelector(`[data-cid="${cssq(c.id)}"] textarea`) as HTMLTextAreaElement | null)?.focus()
   return c
 }
 function removeComment(id: string): void {
@@ -375,7 +385,7 @@ function renderRail(): void {
   const focused = (document.activeElement as HTMLElement | null)?.closest?.('.ccard')?.getAttribute('data-cid')
   const cards = sc.comments.map((c) => {
     const when = new Date(c.created).toLocaleDateString([], { month: 'short', day: 'numeric' })
-    return `<div class="ccard${c.id === activeComment ? ' active' : ''}${c.author === 'claude' ? ' claude' : ''}${at.has(c.id) ? '' : ' orphan'}" data-cid="${c.id}"><div class="who"><span>${c.author === 'claude' ? 'Claude' : 'You'}${at.has(c.id) ? '' : ' · text deleted'}</span><span>${when}</span></div><textarea rows="1" aria-label="Comment">${esc(c.text)}</textarea><div class="acts"><button data-done="${c.id}" title="Resolve and remove this comment">Done</button></div></div>`
+    return `<div class="ccard${c.id === activeComment ? ' active' : ''}${c.author === 'claude' ? ' claude' : ''}${at.has(c.id) ? '' : ' orphan'}" data-cid="${esc(c.id)}"><div class="who"><span>${c.author === 'claude' ? 'Claude' : 'You'}${at.has(c.id) ? '' : ' · text deleted'}</span><span>${when}</span></div><textarea rows="1" aria-label="Comment">${esc(c.text)}</textarea><div class="acts"><button data-done="${esc(c.id)}" title="Resolve and remove this comment">Done</button></div></div>`
   })
   // Keep the card being typed in, so its cursor isn't lost.
   const shown = Array.from(rail.querySelectorAll<HTMLElement>('.ccard')).map((e) => e.dataset.cid).join()
@@ -400,7 +410,7 @@ function renderRail(): void {
     .sort((a, b) => a.y - b.y)
   let next = 0
   for (const p of placed) {
-    const el = rail.querySelector<HTMLElement>(`[data-cid="${p.c.id}"]`)
+    const el = rail.querySelector<HTMLElement>(`[data-cid="${cssq(p.c.id)}"]`)
     if (!el) continue
     const y = Math.max(p.y - 8, next)
     el.style.top = y + 'px'
@@ -495,7 +505,7 @@ function wordsFoot(): void {
   const sw = sceneWords(data.scenes[cur.scene])
   const ch = chapterOf(cur.chapter)
   const cw = ch ? ch.scenes.reduce((a, s) => a + sceneWords(data!.scenes[s.id]), 0) : 0
-  const total = Object.values(data.scenes).reduce((a, s) => a + sceneWords(s), 0)
+  const total = bookWordCount(data)
   $('#wscene').textContent = `${sw.toLocaleString()} words in this scene · ${cw.toLocaleString()} in the chapter`
   const target = +P().target || 0
   $('#wbook').textContent = `${total.toLocaleString()} words in the book${target ? ` · ${Math.round((total / target) * 100)}% of goal` : ''}`
@@ -625,7 +635,7 @@ function syncToolbar(): void {
 const open: Record<string, boolean> = {}
 function renderTree(): void {
   if (!data) return
-  const total = Object.values(data.scenes).reduce((a, s) => a + sceneWords(s), 0)
+  const total = bookWordCount(data)
   $('#gwords').textContent = total.toLocaleString()
   const target = +P().target || 0
   $('#gsub').textContent = target ? `words of ${target.toLocaleString()} goal · ${Math.round((total / target) * 100)}%` : 'words'
@@ -638,12 +648,12 @@ function renderTree(): void {
       const num = c.kind === 'chapter' ? `${++n}. ` : ''
       const name = c.title.trim() || (c.kind === 'chapter' ? 'Untitled chapter' : 'Untitled section')
       return (
-        `<li><div class="row ch" draggable="true" data-c="${c.id}" tabindex="0"><button class="tw" data-tw="${c.id}" aria-label="${isOpen ? 'Hide' : 'Show'} scenes">${isOpen ? '▾' : '▸'}</button><span class="nm">${esc(num + name)}</span><span class="wc">${words.toLocaleString()}</span><button class="del" data-del-c="${c.id}" title="Delete chapter" aria-label="Delete chapter">×</button></div>` +
+        `<li><div class="row ch" draggable="true" data-c="${esc(c.id)}" tabindex="0"><button class="tw" data-tw="${esc(c.id)}" aria-label="${isOpen ? 'Hide' : 'Show'} scenes">${isOpen ? '▾' : '▸'}</button><span class="nm">${esc(num + name)}</span><span class="wc">${words.toLocaleString()}</span><button class="del" data-del-c="${esc(c.id)}" title="Delete chapter" aria-label="Delete chapter">×</button></div>` +
         (isOpen
           ? c.scenes
               .map(
                 (s, si) =>
-                  `<div class="row scn" draggable="true" data-c="${c.id}" data-s="${s.id}" tabindex="0"><span class="nm">${esc(sceneLabel(data!.scenes[s.id], si))}</span><span class="wc">${sceneWords(data!.scenes[s.id]).toLocaleString()}</span><button class="del" data-del-s="${s.id}" title="Delete scene" aria-label="Delete scene">×</button></div>`
+                  `<div class="row scn" draggable="true" data-c="${esc(c.id)}" data-s="${esc(s.id)}" tabindex="0"><span class="nm">${esc(sceneLabel(data!.scenes[s.id], si))}</span><span class="wc">${sceneWords(data!.scenes[s.id]).toLocaleString()}</span><button class="del" data-del-s="${esc(s.id)}" title="Delete scene" aria-label="Delete scene">×</button></div>`
               )
               .join('')
           : '') +
@@ -655,7 +665,7 @@ function renderTree(): void {
 }
 function treeCur(): void {
   $$('#tree .row.cur').forEach((r) => r.classList.remove('cur'))
-  const row = document.querySelector(`#tree .row.scn[data-s="${cur.scene}"]`) || document.querySelector(`#tree .row.ch[data-c="${cur.chapter}"]`)
+  const row = document.querySelector(`#tree .row.scn[data-s="${cssq(cur.scene)}"]`) || document.querySelector(`#tree .row.ch[data-c="${cssq(cur.chapter)}"]`)
   row?.classList.add('cur')
 }
 $('#tree').addEventListener('click', (e) => {
@@ -794,6 +804,7 @@ function addScene(): void {
 /** Move everything from the cursor onward into a new scene right after this one. */
 function splitScene(): void {
   if (!view || !data) return
+  if (locked()) return void toast('This scene’s file couldn’t be read, so it can’t be changed.')
   let st = view.state
   const { $from } = st.selection
   if ($from.depth >= 1 && $from.parentOffset > 0 && $from.parentOffset < $from.parent.content.size) {
@@ -896,12 +907,12 @@ function renderGlossary(): void {
       const shown = list.filter(hit)
       const isOpen = open['g' + g.id] !== false || !!q
       return (
-        `<li><div class="row gl-list" data-g="${g.id}" tabindex="0"><button class="tw" data-gtw="${g.id}" aria-label="${isOpen ? 'Hide' : 'Show'} entries">${isOpen ? '▾' : '▸'}</button><span class="nm">${esc(g.name)}</span><span class="wc">${list.length}</span><button class="add" data-gadd="${g.id}" title="Add to ${esc(g.name)}" aria-label="Add to ${esc(g.name)}">+</button><button class="ren" data-gren="${g.id}" title="Rename list" aria-label="Rename list">✎</button><button class="del" data-gdel="${g.id}" title="Delete list" aria-label="Delete list">×</button></div>` +
+        `<li><div class="row gl-list" data-g="${esc(g.id)}" tabindex="0"><button class="tw" data-gtw="${esc(g.id)}" aria-label="${isOpen ? 'Hide' : 'Show'} entries">${isOpen ? '▾' : '▸'}</button><span class="nm">${esc(g.name)}</span><span class="wc">${list.length}</span><button class="add" data-gadd="${esc(g.id)}" title="Add to ${esc(g.name)}" aria-label="Add to ${esc(g.name)}">+</button><button class="ren" data-gren="${esc(g.id)}" title="Rename list" aria-label="Rename list">✎</button><button class="del" data-gdel="${esc(g.id)}" title="Delete list" aria-label="Delete list">×</button></div>` +
         (isOpen
           ? shown
               .map(
                 (e) =>
-                  `<div class="row gl-entry${e.id === curEntry ? ' cur' : ''}" data-e="${e.id}" tabindex="0"><span class="nm">${esc(e.name || 'Unnamed')}</span><span class="sum">${esc(e.summary)}</span></div>`
+                  `<div class="row gl-entry${e.id === curEntry ? ' cur' : ''}" data-e="${esc(e.id)}" tabindex="0"><span class="nm">${esc(e.name || 'Unnamed')}</span><span class="sum">${esc(e.summary)}</span></div>`
               )
               .join('')
           : '') +
@@ -1012,7 +1023,7 @@ function syncEntryLists(): void {
   if (!data) return
   const sel = $<HTMLSelectElement>('#elist')
   sel.innerHTML = P()
-    .glossaries.map((g) => `<option value="${g.id}">${esc(g.name)}</option>`)
+    .glossaries.map((g) => `<option value="${esc(g.id)}">${esc(g.name)}</option>`)
     .join('')
   const e = data.entries[curEntry]
   if (e) sel.value = e.list
@@ -1048,7 +1059,7 @@ function renderMentions(): void {
       const si = f.chapter.scenes.findIndex((s) => s.id === f.scene)
       const num = numOf.get(f.chapter.id)
       const where = `${num ? num + '. ' : ''}${f.chapter.title || 'Untitled'} · scene ${si + 1}`
-      return `<button data-goto="${f.scene}">${esc(where)}<span>${f.count}×</span></button>`
+      return `<button data-goto="${esc(f.scene)}">${esc(where)}<span>${f.count}×</span></button>`
     })
     .join('')
 }
@@ -1114,7 +1125,7 @@ function sceneOptions(sel: string): string {
     const num = c.kind === 'chapter' ? ++n : 0
     c.scenes.forEach((s, si) => {
       const label = `${num ? num + '.' + (si + 1) : '·' + (si + 1)} ${c.title || 'Untitled'} – ${sceneLabel(data!.scenes[s.id], si)}`
-      opts.push(`<option value="${s.id}"${s.id === sel ? ' selected' : ''}>${esc(label.slice(0, 70))}</option>`)
+      opts.push(`<option value="${esc(s.id)}"${s.id === sel ? ' selected' : ''}>${esc(label.slice(0, 70))}</option>`)
     })
   }
   return opts.join('')
@@ -1137,7 +1148,7 @@ function renderCases(): void {
     ? list
         .map(
           (c) =>
-            `<li><div class="row case${c.id === curCase ? ' cur' : ''}" data-case="${c.id}" tabindex="0"><span class="nm">${esc(c.title)}</span><span class="st">${c.status}</span><button class="del" data-cdel="${c.id}" title="Delete case" aria-label="Delete case">×</button></div></li>`
+            `<li><div class="row case${c.id === curCase ? ' cur' : ''}" data-case="${esc(c.id)}" tabindex="0"><span class="nm">${esc(c.title)}</span><span class="st">${c.status}</span><button class="del" data-cdel="${esc(c.id)}" title="Delete case" aria-label="Delete case">×</button></div></li>`
         )
         .join('')
     : '<li class="note">No cases yet.</li>'
@@ -1556,6 +1567,11 @@ document.addEventListener('keydown', (e) => {
 
 let saveT = 0
 let saving: Promise<void> | null = null
+/** Why the last save failed, or '' after a save that worked. */
+let saveError = ''
+/** Copies of repaired scenes being made (see keepOriginals); saves wait for them. */
+let backups: Promise<void> = Promise.resolve()
+const unsaved = (): boolean => dirtyProject || dirtyScenes.size > 0 || dirtyEntries.size > 0 || dirtyCases.size > 0
 function projectChanged(): void {
   dirtyProject = true
   scheduleSave()
@@ -1565,15 +1581,17 @@ function scheduleSave(): void {
   saveT = window.setTimeout(() => void saveNow(), 800)
   status('Editing…')
 }
-async function saveNow(): Promise<void> {
+/** Save everything changed. Resolves true when nothing is left unsaved. */
+async function saveNow(): Promise<boolean> {
   clearTimeout(saveT)
-  if (!data) return
+  if (!data) return true
   if (saving) {
     await saving
-    if (dirtyProject || dirtyScenes.size || dirtyEntries.size || dirtyCases.size) return saveNow()
-    return
+    // If that save failed, don't spin: the caller hears about it.
+    if (unsaved() && !saveError) return saveNow()
+    return !unsaved()
   }
-  if (!dirtyProject && !dirtyScenes.size && !dirtyEntries.size && !dirtyCases.size) return
+  if (!unsaved()) return true
   saving = (async () => {
     const ids = [...dirtyScenes]
     dirtyScenes.clear()
@@ -1585,15 +1603,18 @@ async function saveNow(): Promise<void> {
     dirtyProject = false
     status('Saving…')
     try {
-      for (const id of ids) if (data!.scenes[id]) await api.writeScene(data!.scenes[id])
+      await backups
+      for (const id of ids) if (data!.scenes[id] && !data!.scenes[id].unreadable) await api.writeScene(data!.scenes[id])
       for (const id of eids) if (data!.entries[id]) await api.writeEntry(data!.entries[id])
       for (const id of cids) if (data!.cases[id]) await api.writeCase(data!.cases[id])
       if (proj) {
         P().updated = new Date().toISOString()
         await api.writeProject(P())
       }
+      saveError = ''
       status('Saved · ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
     } catch (e) {
+      saveError = String((e as Error)?.message || e)
       ids.forEach((id) => dirtyScenes.add(id))
       eids.forEach((id) => dirtyEntries.add(id))
       cids.forEach((id) => dirtyCases.add(id))
@@ -1608,13 +1629,19 @@ async function saveNow(): Promise<void> {
   } finally {
     saving = null
   }
+  return !unsaved()
 }
-api.onFlush(() => saveNow())
+// Before the window closes: null means all saved; otherwise the main process asks before closing.
+api.onFlush(async () => ((await saveNow()) ? null : saveError || 'Some changes haven’t been saved yet.'))
 
 /* ---------- opening books ---------- */
 
 function load(o: OpenedProject): void {
   data = { project: o.project, scenes: o.scenes, entries: o.entries || {}, cases: o.cases || {} }
+  // Scenes whose files couldn't be read keep their place, as locked stand-ins
+  // that are never saved, so the next save can't drop them from the book.
+  const unreadable = o.unreadable || {}
+  for (const c of o.project.binder) for (const r of c.scenes) if (!data.scenes[r.id]) data.scenes[r.id] = unreadableScene(r.id, unreadable[r.id] || 'missing file')
   bookPath = o.path
   states.clear()
   dirtyScenes.clear()
@@ -1623,16 +1650,17 @@ function load(o: OpenedProject): void {
   closePanels()
   refreshMatcher()
   dirtyProject = false
-  // Drop binder entries whose scene files are missing, but say so.
-  for (const c of P().binder) c.scenes = c.scenes.filter((s) => data!.scenes[s.id])
-  P().binder = P().binder.filter((c) => c.scenes.length)
+  // A chapter with no scenes at all still needs one to type into.
+  for (const c of P().binder) if (!c.scenes.length) c.scenes.push(addSceneFile())
   if (!P().binder.length) {
     const c = newChapter('Chapter title', [])
     c.scenes.push(addSceneFile())
     P().binder.push(c)
     dirtyProject = true
   }
-  if (o.problems.length) toast(`${o.problems.length} scene file(s) could not be read and were left out. They are still in the book folder.`)
+  const bad = Object.keys(unreadable).length
+  if (bad) toast(`${bad} scene file(s) couldn’t be read. They are shown locked, in their places, and won’t be saved over.`)
+  backups = keepOriginals().catch((e) => fail('Couldn’t check the scenes')(e))
   $('#welcome').hidden = true
   $('#fwhere').textContent = `Saved automatically to ${o.path}`
   syncForm()
@@ -1652,11 +1680,40 @@ function load(o: OpenedProject): void {
   if (dirtyProject) scheduleSave()
 }
 
-async function guard(): Promise<void> {
-  if (data) await saveNow()
+/**
+ * Scenes saved in a shape this version doesn't fully understand open with every
+ * word kept, but a copy of the original file goes to trash/ first, before any save.
+ */
+async function keepOriginals(): Promise<void> {
+  const d = data
+  if (!d) return
+  const repaired = Object.values(d.scenes).filter((sc) => !sc.unreadable && readDoc(sc.doc).repaired)
+  const kept: string[] = []
+  for (const sc of repaired) {
+    try {
+      await api.backupScene(sc.id)
+      sc.doc = readDoc(sc.doc).doc.toJSON() as DocJSON
+      kept.push(sc.id)
+    } catch (e) {
+      // Without a copy, lock the scene rather than risk changing the only one.
+      d.scenes[sc.id] = unreadableScene(sc.id, `it has content this version can’t read, and a copy couldn’t be made (${(e as Error).message})`)
+    }
+    states.delete(sc.id)
+  }
+  if (data !== d || !repaired.length) return
+  if (cur.scene && repaired.some((sc) => sc.id === cur.scene)) openScene(cur.scene)
+  renderTree()
+  toast(`${kept.length} scene(s) had formatting this version doesn’t know. The words are all here; the original files were copied to the book’s trash folder.`)
+}
+
+/** Save before leaving this book. False if the person chose to stay because saving failed. */
+async function guard(): Promise<boolean> {
+  if (!data || (await saveNow())) return true
+  const ok = await ask(`Your latest changes couldn’t be saved: ${saveError || 'unknown error'}. Leave this book anyway and lose them?`, 'Leave and lose them')
+  return ok !== null
 }
 async function newBook(): Promise<void> {
-  await guard()
+  if (!(await guard())) return
   const title = await ask('What is the book called? You’ll choose where to save it next.', 'Next', { input: 'Untitled book', label: 'Title' })
   if (title === null) return
   const d = newProject(title.trim() || 'Untitled book', data ? P().author : '')
@@ -1664,7 +1721,7 @@ async function newBook(): Promise<void> {
   if (o) load(o)
 }
 async function openBook(): Promise<void> {
-  await guard()
+  if (!(await guard())) return
   const o = await api.openProjectDialog().catch(fail('Couldn’t open the book'))
   if (o) load(o)
 }
@@ -1678,7 +1735,7 @@ async function importDraft(): Promise<void> {
     return fail('Couldn’t import ' + f.name)(e)
   }
   if (r.project) {
-    await guard()
+    if (!(await guard())) return
     toast(`“${f.name}” is a whole book. Choose where to save it as a ${APP_NAME} book.`)
     const o = await api.createProject(r.project).catch(fail('Couldn’t create the book'))
     if (o) load(o)
@@ -1703,6 +1760,13 @@ async function importDraft(): Promise<void> {
   openScene(r.chapters[0].scenes[0].id, 0)
   toast(`Added ${r.chapters.length} chapter(s) from ${f.name}.`, () => {
     P().binder = JSON.parse(before)
+    // The imported scene files go to the book's trash, like a deleted scene.
+    for (const sc of r.scenes!) {
+      dirtyScenes.delete(sc.id)
+      states.delete(sc.id)
+      delete data!.scenes[sc.id]
+      void api.trashScene(sc.id).catch(() => {})
+    }
     afterBinderChange()
   })
 }
@@ -1854,8 +1918,8 @@ mountEditor()
 document.fonts.addEventListener?.('loadingdone', () => data && schedule(50))
 void showWelcome()
 
-// Test hook (used by the automated end-to-end tests only).
-;(window as unknown as Record<string, unknown>).__galleyTest = {
+// Test hook, present only when the automated end-to-end tests start the app.
+if (api.testMode) (window as unknown as Record<string, unknown>).__galleyTest = {
   pages: () => PAGES.length,
   state: () => ({ cur, data, bookPath }),
   render,

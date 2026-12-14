@@ -144,6 +144,12 @@ export interface SceneFile {
   doc: DocJSON
   comments: SceneComment[]
   updated: string
+  /**
+   * Set only in memory, when the scene's file could not be read. Such a scene is
+   * shown as a locked placeholder and is never written back, so the file on
+   * disk stays exactly as it was.
+   */
+  unreadable?: string
 }
 
 export interface ProjectData {
@@ -255,6 +261,74 @@ export function newProject(title = 'Untitled book', author = ''): ProjectData {
 /** IDs are ULIDs: 26 Crockford base-32 characters. The main process only accepts names of this shape. */
 export const ID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/
 
+/**
+ * Chapter, list and comment ids end up in the page's markup, so ids read from a
+ * file must be plain: letters, digits, '-' and '_' only.
+ */
+export const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+const safeId = (v: unknown): string => (typeof v === 'string' && SAFE_ID_RE.test(v) ? v : newId())
+
+type Check = { num: [number, number] } | { one: readonly unknown[] } | { bool: true }
+const ORNAMENTS = ['❦', '* * *', '⁂', '◆', '']
+const HEADS = ['title', 'author', 'chapter', 'none']
+const SETTING_RULES: Record<keyof BookSettings, Check> = {
+  trim: { one: [] }, // filled in below, once TRIMS exists
+  w: { num: [3, 12] },
+  h: { num: [4, 14] },
+  mt: { num: [0.25, 2] },
+  mb: { num: [0.25, 2] },
+  mi: { num: [0.25, 2] },
+  mo: { num: [0.25, 2] },
+  font: { one: [] },
+  size: { num: [7, 18] },
+  lead: { num: [1, 2.5] },
+  align: { one: ['justify', 'left'] },
+  indent: { num: [0, 4] },
+  hyph: { bool: true },
+  widows: { bool: true },
+  opening: { one: ['modern', 'classic'] },
+  chLabel: { one: ['words', 'num', 'bare', 'digit', 'none'] },
+  sink: { num: [0, 60] },
+  recto: { bool: true },
+  dropcap: { one: ['none', '2', '3', '4', 'raised'] },
+  leadin: { bool: true },
+  orn: { one: ORNAMENTS },
+  headVerso: { one: HEADS },
+  headRecto: { one: HEADS },
+  headStyle: { one: ['sc', 'it', 'plain'] },
+  folio: { one: ['bc', 'bo', 'to', 'none'] },
+  openerHead: { bool: true },
+  openerFolio: { bool: true }
+}
+SETTING_RULES.trim = { one: TRIMS.map((t) => t[0]) }
+SETTING_RULES.font = { one: FONTS }
+
+/** Book settings from a file: each value kept only if it has the right type and range, otherwise the default. */
+export function cleanSettings(raw: unknown): BookSettings {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const out = { ...DEFAULT_SETTINGS } as Record<string, unknown>
+  for (const [k, rule] of Object.entries(SETTING_RULES) as [keyof BookSettings, Check][]) {
+    const v = src[k]
+    if ('num' in rule) {
+      if (typeof v === 'number' && Number.isFinite(v)) out[k] = Math.min(rule.num[1], Math.max(rule.num[0], v))
+    } else if ('bool' in rule) {
+      if (typeof v === 'boolean') out[k] = v
+    } else if (rule.one.includes(v)) out[k] = v
+  }
+  return out as unknown as BookSettings
+}
+
+function cleanView(raw: unknown): ViewState {
+  const v = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  return {
+    mode: v.mode === 'write' || v.mode === 'pages' || v.mode === 'both' ? v.mode : DEFAULT_VIEW.mode,
+    layout: v.layout === 'single' || v.layout === 'spread' ? v.layout : DEFAULT_VIEW.layout,
+    zoom: typeof v.zoom === 'number' && Number.isFinite(v.zoom) ? v.zoom : DEFAULT_VIEW.zoom,
+    binder: typeof v.binder === 'boolean' ? v.binder : DEFAULT_VIEW.binder,
+    typewriter: typeof v.typewriter === 'boolean' ? v.typewriter : DEFAULT_VIEW.typewriter
+  }
+}
+
 /** Fill in anything missing from an older or hand-edited project.json. */
 export function migrateProject(raw: unknown): ProjectFile {
   const p = (raw && typeof raw === 'object' ? raw : {}) as Partial<ProjectFile>
@@ -269,19 +343,19 @@ export function migrateProject(raw: unknown): ProjectFile {
     title: typeof p.title === 'string' ? p.title : 'Untitled book',
     author: typeof p.author === 'string' ? p.author : '',
     target: typeof p.target === 'number' ? p.target : 0,
-    settings: { ...DEFAULT_SETTINGS, ...(p.settings || {}) },
-    view: { ...DEFAULT_VIEW, ...(p.view || {}) },
+    settings: cleanSettings(p.settings),
+    view: cleanView(p.view),
     binder: binder
-      .filter((c) => c && typeof c.id === 'string')
+      .filter((c) => c && typeof c === 'object')
       .map((c) => ({
-        id: c.id,
+        id: safeId(c.id),
         kind: c.kind === 'unnumbered' ? 'unnumbered' : 'chapter',
         title: typeof c.title === 'string' ? c.title : '',
         slug: typeof c.slug === 'string' ? c.slug : '',
         scenes: Array.isArray(c.scenes) ? c.scenes.filter((s) => s && ID_RE.test(String(s.id))).map((s) => ({ id: s.id })) : []
       })),
     glossaries: Array.isArray(p.glossaries)
-      ? p.glossaries.filter((g) => g && typeof g.id === 'string' && typeof g.name === 'string').map((g) => ({ id: g.id, name: g.name }))
+      ? p.glossaries.filter((g) => g && typeof g.name === 'string').map((g) => ({ id: safeId(g.id), name: g.name }))
       : defaultGlossaries(),
     dictionary: Array.isArray(p.dictionary) ? p.dictionary.filter((w): w is string => typeof w === 'string' && !!w.trim()).slice(0, 20000) : [],
     created: typeof p.created === 'string' ? p.created : now(),
@@ -303,7 +377,7 @@ export function migrateScene(raw: unknown, id: string): SceneFile {
     doc,
     comments: Array.isArray(s.comments)
       ? s.comments
-          .filter((c) => c && typeof c.id === 'string')
+          .filter((c) => c && typeof c.id === 'string' && SAFE_ID_RE.test(c.id))
           .map((c) => ({
             id: c.id,
             text: typeof c.text === 'string' ? c.text : '',
@@ -398,7 +472,7 @@ export function mentions(entry: GlossaryEntry, data: ProjectData): { chapter: Ch
   for (const ch of data.project.binder) {
     for (const ref of ch.scenes) {
       const s = data.scenes[ref.id]
-      if (!s) continue
+      if (!s || s.unreadable) continue
       const count = (docText(s.doc, ' ').match(re) || []).length
       if (count) out.push({ chapter: ch, scene: ref.id, count })
     }
@@ -422,11 +496,12 @@ export function docText(doc: DocJSON, sep = '\n'): string {
 export const countWords = (text: string): number => (text.match(/\S+/g) || []).length
 
 export function sceneWords(scene: SceneFile | undefined): number {
-  return scene ? countWords(docText(scene.doc, ' ')) : 0
+  return scene && !scene.unreadable ? countWords(docText(scene.doc, ' ')) : 0
 }
 
 export function sceneLabel(scene: SceneFile | undefined, index: number): string {
   if (!scene) return 'Missing scene'
+  if (scene.unreadable) return 'Unreadable scene file'
   if (scene.title.trim()) return scene.title.trim()
   const t = docText(scene.doc, ' ').trim()
   return t ? t.split(/\s+/).slice(0, 6).join(' ') + '…' : `Scene ${index + 1}`
@@ -470,4 +545,35 @@ export function bookWords(data: ProjectData): string[] {
       if (t.length > 1) out.add(t)
     }
   return [...out]
+}
+
+/** Words in the book: every scene the binder lists (not scenes left over from an undo). */
+export function bookWordCount(data: ProjectData): number {
+  let n = 0
+  for (const ch of data.project.binder) for (const r of ch.scenes) n += sceneWords(data.scenes[r.id])
+  return n
+}
+
+/**
+ * A stand-in for a scene whose file couldn't be read. It keeps the scene's place
+ * in the book; the app shows it locked and never writes it.
+ */
+export function unreadableScene(id: string, why: string): SceneFile {
+  return {
+    schema: SCHEMA,
+    id,
+    title: '',
+    status: 'draft',
+    doc: {
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: `This scene’s file couldn’t be read, so ${APP_NAME} has left it exactly as it is on disk and won’t save over it.` }] },
+        { type: 'paragraph', content: [{ type: 'text', text: `File: manuscript/${id}.json. Problem: ${why || 'unknown'}.` }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'If a sync service is still downloading it, wait and reopen the book. Otherwise restore the file from a backup or from the trash folder, then reopen the book.' }] }
+      ]
+    },
+    comments: [],
+    updated: now(),
+    unreadable: why || 'unknown'
+  }
 }

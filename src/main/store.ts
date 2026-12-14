@@ -13,10 +13,25 @@ import type { OpenedProject } from '../shared/api'
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
-/** Write to a temp file, then rename over the target, so a crash never leaves half a file. */
+let tmpSeq = 0
+
+/**
+ * Write to a temp file, flush it to the disk, then rename it over the target, so
+ * neither a crash nor a power cut leaves half a file. Each write gets its own
+ * temp name, so two writes to one file can never mix.
+ */
 export async function writeAtomic(file: string, data: string | Uint8Array): Promise<void> {
-  const tmp = `${file}.${process.pid}.tmp`
-  await fs.writeFile(tmp, data)
+  const tmp = `${file}.${process.pid}-${++tmpSeq}.tmp`
+  const fh = await fs.open(tmp, 'w')
+  try {
+    await fh.writeFile(data)
+    await fh.sync()
+  } catch (e) {
+    await fh.close().catch(() => {})
+    await fs.rm(tmp, { force: true })
+    throw e
+  }
+  await fh.close()
   // On Windows a sync client or virus scanner can hold the target open for a moment.
   for (let i = 0; ; i++) {
     try {
@@ -58,6 +73,27 @@ export async function isProjectFolder(dir: string): Promise<boolean> {
   }
 }
 
+/**
+ * Every save checks that the book is still where it was opened. If the folder
+ * was moved or renamed, saving must fail loudly rather than quietly re-create
+ * an empty book folder at the old place.
+ */
+export async function assertBook(dir: string): Promise<void> {
+  if (!(await isProjectFolder(dir))) {
+    throw new Error(`The book folder isn’t at ${dir} any more. If you moved or renamed it, open it again from its new place. Your latest changes are still in this window.`)
+  }
+}
+
+/** Keep a copy of a scene file as it is now, in trash/, before the app changes it. */
+export async function backupScene(dir: string, id: string): Promise<string> {
+  const from = sceneFile(dir, id)
+  const trash = path.join(dir, 'trash')
+  await fs.mkdir(trash, { recursive: true })
+  const to = path.join(trash, `${id}.original-${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
+  await fs.copyFile(from, to)
+  return to
+}
+
 export async function createProjectFolder(dir: string, data: ProjectData): Promise<void> {
   await fs.mkdir(path.join(dir, 'manuscript'), { recursive: true })
   for (const s of Object.values(data.scenes)) await writeScene(dir, s)
@@ -70,6 +106,7 @@ export async function readProjectFolder(dir: string): Promise<OpenedProject> {
   const raw = JSON.parse(await fs.readFile(path.join(dir, 'project.json'), 'utf8'))
   const project = migrateProject(raw)
   const scenes: Record<string, SceneFile> = {}
+  const unreadable: Record<string, string> = {}
   const problems: string[] = []
   for (const ch of project.binder) {
     for (const ref of ch.scenes) {
@@ -77,6 +114,7 @@ export async function readProjectFolder(dir: string): Promise<OpenedProject> {
         const s = JSON.parse(await fs.readFile(sceneFile(dir, ref.id), 'utf8'))
         scenes[ref.id] = migrateScene(s, ref.id)
       } catch (e) {
+        unreadable[ref.id] = (e as Error).message
         problems.push(`${ch.title || 'Untitled chapter'}: scene ${ref.id} could not be read (${(e as Error).message})`)
       }
     }
@@ -113,7 +151,7 @@ export async function readProjectFolder(dir: string): Promise<OpenedProject> {
       problems.push(`Case ${id} could not be read (${(e as Error).message})`)
     }
   }
-  return { path: dir, project, scenes, entries, cases, problems }
+  return { path: dir, project, scenes, entries, cases, problems, unreadable }
 }
 
 export async function writeProject(dir: string, project: ProjectFile): Promise<void> {
@@ -144,7 +182,7 @@ export async function trashCase(dir: string, id: string): Promise<void> {
   const trash = path.join(dir, 'trash')
   await fs.mkdir(trash, { recursive: true })
   try {
-    await fs.rename(from, path.join(trash, 'case-' + id + '.json'))
+    await fs.rename(from, await freeName(path.join(trash, 'case-' + id)))
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
   }
@@ -154,11 +192,23 @@ export async function trashEntry(dir: string, id: string): Promise<void> {
   await moveToTrash(entryFile(dir, id), id)
 }
 
+/** `<base>.json`, or `<base>-2.json` and so on if that is taken, so trash never overwrites trash. */
+async function freeName(base: string): Promise<string> {
+  for (let i = 1; ; i++) {
+    const p = base + (i === 1 ? '' : '-' + i) + '.json'
+    try {
+      await fs.access(p)
+    } catch {
+      return p
+    }
+  }
+}
+
 async function moveToTrash(from: string, id: string): Promise<void> {
   const trash = path.join(path.dirname(path.dirname(from)), 'trash')
   await fs.mkdir(trash, { recursive: true })
   try {
-    await fs.rename(from, path.join(trash, id + '.json'))
+    await fs.rename(from, await freeName(path.join(trash, id)))
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
   }

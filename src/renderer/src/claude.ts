@@ -121,6 +121,10 @@ export function initClaude(host: ClaudeHost): { open(): void; close(): void; tes
       host.toast('Open a scene first.')
       return null
     }
+    if (data.scenes[scene]?.unreadable) {
+      host.toast('This scene’s file couldn’t be read, so Claude can’t work on it.')
+      return null
+    }
     return { data, view, scene }
   }
 

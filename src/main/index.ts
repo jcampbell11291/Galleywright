@@ -1,19 +1,41 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, shell, type MenuItemConstructorOptions } from 'electron'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { APP_NAME, PROJECT_EXT, safeName, type CaseFile, type GlossaryEntry, type ProjectData, type ProjectFile, type SceneFile } from '../core/model'
 import type { MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
 import { registerClaude } from './claude'
-import { createProjectFolder, isProjectFolder, readProjectFolder, trashCase, trashEntry, trashScene, writeAtomic, writeCase, writeEntry, writeProject, writeScene } from './store'
+import { assertBook, backupScene, createProjectFolder, isProjectFolder, readProjectFolder, trashCase, trashEntry, trashScene, writeAtomic, writeCase, writeEntry, writeProject, writeScene } from './store'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const preloadPath = path.join(here, '../preload/index.cjs')
-const rendererUrl = process.env.ELECTRON_RENDERER_URL
+// Development and test switches. The installed app ignores them, so nothing in
+// the environment can point it at another page or skip its dialogs.
+const rendererUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL || undefined
 // For automated tests only: skip native dialogs and use this folder instead.
-const testDir = process.env.GALLEY_E2E_DIR
+const testDir = app.isPackaged ? undefined : process.env.GALLEY_E2E_DIR || undefined
 if (testDir) {
   app.setPath('userData', path.join(testDir, 'userData'))
+}
+
+// The page is served from app://galleywright/ rather than file://. With file://,
+// the page's Content-Security-Policy 'self' would match every file: URL,
+// including ones on other computers' network shares.
+const APP_SCHEME = 'app'
+const APP_HOST = 'galleywright'
+const rendererRoot = path.join(here, '../renderer')
+protocol.registerSchemesAsPrivileged([{ scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } }])
+const pageUrl = (file: string): string => (rendererUrl ? new URL(file, rendererUrl).toString() : `${APP_SCHEME}://${APP_HOST}/${file}`)
+
+function serveRenderer(): void {
+  protocol.handle(APP_SCHEME, async (req) => {
+    const url = new URL(req.url)
+    const file = path.resolve(rendererRoot, '.' + decodeURIComponent(url.pathname))
+    if (url.host !== APP_HOST || (file !== rendererRoot && !file.startsWith(rendererRoot + path.sep))) {
+      return new Response('Not found', { status: 404 })
+    }
+    return net.fetch(pathToFileURL(file).toString())
+  })
 }
 
 let win: BrowserWindow | null = null
@@ -46,9 +68,12 @@ async function openAt(dir: string): Promise<OpenedProject> {
   return data
 }
 
-const requireProject = (): string => {
+/** The open book's folder, after checking it is still there (see assertBook). */
+const requireProject = async (): Promise<string> => {
   if (!projectDir) throw new Error('No book is open')
-  return projectDir
+  const dir = projectDir
+  await assertBook(dir)
+  return dir
 }
 
 /* ---------- window ---------- */
@@ -69,7 +94,8 @@ function createWindow(): void {
       sandbox: true,
       // Spelling and grammar are checked on this computer by Harper instead,
       // so Chromium never downloads dictionaries or sends words anywhere.
-      spellcheck: false
+      spellcheck: false,
+      additionalArguments: testDir ? ['--galley-e2e'] : []
     }
   })
   win.once('ready-to-show', () => win?.show())
@@ -95,27 +121,58 @@ function createWindow(): void {
     else if (params.selectionText) items.push({ role: 'copy' })
     if (items.length) Menu.buildFromTemplate(items).popup()
   })
-  // Let the page save anything pending before the window closes.
+  // Let the page save anything pending before the window closes. If saving
+  // fails (or hangs), ask before closing, so unsaved writing is never dropped silently.
+  let flushing = false
   win.on('close', (e) => {
     if (closing) return
     e.preventDefault()
-    closing = true
-    const done = (): void => {
-      win?.destroy()
-    }
-    const t = setTimeout(done, 4000)
-    ipcMain.once('flush-done', () => {
+    if (flushing || !win) return
+    flushing = true
+    const w = win
+    const finish = async (err: string | null): Promise<void> => {
       clearTimeout(t)
-      done()
-    })
-    win?.webContents.send('flush')
+      ipcMain.removeListener('flush-done', onDone)
+      flushing = false
+      if (w.isDestroyed()) return
+      if (!err) {
+        closing = true
+        w.destroy()
+        return
+      }
+      if (testDir) {
+        // Tests read this instead of answering a native dialog; the window stays open.
+        ;(globalThis as Record<string, unknown>).__galleyCloseBlocked = err
+        return
+      }
+      const r = await dialog.showMessageBox(w, {
+        type: 'warning',
+        buttons: [`Keep ${APP_NAME} open`, 'Close and lose them'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        title: APP_NAME,
+        message: 'Your latest changes couldn’t be saved.',
+        detail: `${err}\n\nIf you close now, those changes will be lost. Keep the app open to try again, or copy the text somewhere safe.`
+      })
+      if (r.response === 1 && !w.isDestroyed()) {
+        closing = true
+        w.destroy()
+      }
+    }
+    const onDone = (ev: Electron.IpcMainEvent, err: unknown): void => {
+      if (ev.sender !== w.webContents) return
+      void finish(typeof err === 'string' && err ? err : null)
+    }
+    const t = setTimeout(() => void finish('Saving is taking much longer than usual.'), 20000)
+    ipcMain.on('flush-done', onDone)
+    w.webContents.send('flush')
   })
   win.on('closed', () => {
     win = null
     closing = false
   })
-  if (rendererUrl) win.loadURL(rendererUrl)
-  else win.loadFile(path.join(here, '../renderer/index.html'))
+  win.loadURL(pageUrl('index.html'))
 }
 
 const send = (a: MenuAction) => (): void => win?.webContents.send('menu', a)
@@ -211,8 +268,7 @@ async function renderPdf(req: PdfRequest): Promise<Uint8Array> {
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, javascript: true }
   })
   try {
-    if (rendererUrl) await pw.loadURL(new URL('print.html', rendererUrl).toString())
-    else await pw.loadFile(path.join(here, '../renderer/print.html'))
+    await pw.loadURL(pageUrl('print.html'))
     await pw.webContents.executeJavaScript(`window.__galleyPrint(${JSON.stringify(req)})`)
     const pdf = await pw.webContents.printToPDF({
       pageSize: { width: req.width, height: req.height },
@@ -281,16 +337,17 @@ function handlers(): void {
 
   ipcMain.handle('project:recent', () => readRecent())
   ipcMain.handle('project:write', async (_e, project: ProjectFile) => {
-    const dir = requireProject()
+    const dir = await requireProject()
     await writeProject(dir, project)
     win?.setTitle(`${project.title} · ${APP_NAME}`)
   })
-  ipcMain.handle('scene:write', (_e, scene: SceneFile) => writeScene(requireProject(), scene))
-  ipcMain.handle('scene:trash', (_e, id: string) => trashScene(requireProject(), id))
-  ipcMain.handle('entry:write', (_e, entry: GlossaryEntry) => writeEntry(requireProject(), entry))
-  ipcMain.handle('entry:trash', (_e, id: string) => trashEntry(requireProject(), id))
-  ipcMain.handle('case:write', (_e, c: CaseFile) => writeCase(requireProject(), c))
-  ipcMain.handle('case:trash', (_e, id: string) => trashCase(requireProject(), id))
+  ipcMain.handle('scene:write', async (_e, scene: SceneFile) => writeScene(await requireProject(), scene))
+  ipcMain.handle('scene:trash', async (_e, id: string) => trashScene(await requireProject(), id))
+  ipcMain.handle('scene:backup', async (_e, id: string) => backupScene(await requireProject(), id))
+  ipcMain.handle('entry:write', async (_e, entry: GlossaryEntry) => writeEntry(await requireProject(), entry))
+  ipcMain.handle('entry:trash', async (_e, id: string) => trashEntry(await requireProject(), id))
+  ipcMain.handle('case:write', async (_e, c: CaseFile) => writeCase(await requireProject(), c))
+  ipcMain.handle('case:trash', async (_e, id: string) => trashCase(await requireProject(), id))
   ipcMain.handle('project:show', () => {
     if (projectDir) shell.showItemInFolder(path.join(projectDir, 'project.json'))
   })
@@ -344,6 +401,10 @@ else {
   })
   app.whenReady().then(() => {
     app.setAppUserModelId('io.github.jcampbell11291.galleywright')
+    serveRenderer()
+    // The app needs no camera, microphone, location or notifications: refuse every request.
+    session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false))
+    session.defaultSession.setPermissionCheckHandler(() => false)
     handlers()
     buildMenu()
     createWindow()
