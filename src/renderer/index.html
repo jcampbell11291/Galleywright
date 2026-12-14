@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self' ws://localhost:*; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Galleywright</title>
+<script type="module" src="./src/main.ts"></script>
+</head>
+<body>
+<header class="top">
+ <span class="brand"><i aria-hidden="true"></i>Galleywright</span>
+ <button id="bbinder" title="Show or hide the chapters sidebar (Ctrl+\)">Chapters</button>
+ <div class="seg" role="group" aria-label="View">
+  <button id="vwrite" title="Ctrl+1">Write</button><button id="vboth" title="Ctrl+2">Both</button><button id="vpages" title="Ctrl+3">Pages</button>
+ </div>
+ <span class="grow"></span>
+ <span id="status" role="status"></span>
+ <button id="bfile">File</button>
+ <button id="bsetup" class="pri">Book setup</button>
+</header>
+<div class="tools" role="toolbar" aria-label="Formatting">
+ <select id="blk" aria-label="Paragraph style">
+  <option value="p">Body text</option>
+  <option value="h2">Section heading</option>
+  <option value="bq">Block quote</option>
+  <option value="epi">Epigraph</option>
+  <option value="attr">Epigraph source</option>
+ </select>
+ <span class="sep"></span>
+ <button data-mark="strong" title="Bold (Ctrl+B)"><b>B</b></button>
+ <button data-mark="em" title="Italic (Ctrl+I)"><i style="font-family:Georgia,serif">I</i></button>
+ <button data-mark="underline" title="Underline (Ctrl+U)"><u>U</u></button>
+ <button data-mark="smallcaps" title="Small caps"><span class="sc">Aa</span></button>
+ <span class="sep"></span>
+ <button data-al="" title="Book alignment">Book</button>
+ <button data-al="l" title="Align left">Left</button>
+ <button data-al="c" title="Center">Center</button>
+ <button data-al="r" title="Align right">Right</button>
+ <span class="sep"></span>
+ <button id="isplit" title="Start a new scene at the cursor">Split scene</button>
+ <button id="ipb" title="Insert a page break (Ctrl+Enter)">Page break</button>
+ <span class="sep"></span>
+ <button id="bundo" title="Undo (Ctrl+Z)">Undo</button>
+ <button id="bredo" title="Redo (Ctrl+Y)">Redo</button>
+</div>
+<main class="app" id="app">
+ <aside class="binder" aria-label="Chapters and scenes">
+  <div class="goal"><b id="gwords">0</b><small id="gsub">words</small><div class="bar"><i id="gbar"></i></div></div>
+  <h3>Manuscript</h3>
+  <ul id="tree"></ul>
+  <div class="badd"><button id="addch">+ Chapter</button><button id="addsc">+ Scene</button></div>
+  <p class="note">Drag chapters and scenes to reorder them. Drop a scene on a chapter to move it to the end of that chapter.</p>
+ </aside>
+ <section class="writer" aria-label="Manuscript">
+  <div class="sheet">
+   <div class="chead">
+    <div class="crow">
+     <input id="ctitle" type="text" aria-label="Chapter title" placeholder="Chapter title" spellcheck="true">
+     <label class="tick"><input type="checkbox" id="cnum"> Numbered</label>
+    </div>
+    <input id="cslug" type="text" aria-label="Time and place" placeholder="Time and place, e.g. Foggy Bottom station · Tuesday · 11:42 p.m.">
+    <div class="srow"><span id="sname">Scene 1</span><input id="stitle" type="text" aria-label="Scene title" placeholder="Scene title (for the sidebar only)"></div>
+   </div>
+   <div id="ed" lang="en"></div>
+  </div>
+ </section>
+ <section class="desk" aria-label="Page preview">
+  <div class="dbar">
+   <div class="seg" role="group" aria-label="Page layout"><button id="lsingle">Single</button><button id="lspread">Spreads</button></div>
+   <button id="zo" title="Zoom out" aria-label="Zoom out">−</button><span id="zl">100%</span><button id="zi" title="Zoom in" aria-label="Zoom in">+</button><button id="zf">Fit</button>
+   <span id="pcount"></span>
+  </div>
+  <div id="sizer"><div id="pages"></div></div>
+ </section>
+</main>
+<div id="stage" aria-hidden="true"></div>
+
+<aside class="setup" id="setup" aria-label="Book setup">
+ <div class="hd2"><h2>Book setup</h2><button id="xsetup">Close</button></div>
+ <p class="note">Starting values are common choices for a novel, not a printer’s spec. Change anything and the pages reflow live.</p>
+ <div id="form"></div>
+</aside>
+
+<aside class="setup" id="filep" aria-label="File">
+ <div class="hd2"><h2>File</h2><button id="xfile">Close</button></div>
+ <div class="files">
+  <h3>This book</h3>
+  <p class="note" id="fwhere"></p>
+  <div class="badd"><button id="fsave">Save now</button><button id="fshow">Show folder</button></div>
+  <div class="badd"><button id="fnew">New book…</button><button id="fopen">Open book…</button></div>
+  <p class="note">To keep a copy in Google Drive or OneDrive, create or move the book’s folder inside your synced Drive or OneDrive folder.</p>
+  <h3>Export</h3>
+  <div class="badd"><button id="xpdf" class="pri">PDF</button><button id="xdocx">Word (.docx)</button><button id="xtxt">Plain text</button></div>
+  <p class="note">The PDF is made at the trim size with every font embedded, page for page as the preview shows it.</p>
+  <h3>Import</h3>
+  <p class="note">Add chapters from a .txt or .md draft (# for chapters, *** for scene breaks) or an .html file to the end of this book. A Book Writer (.book.json) file opens as a new book.</p>
+  <div class="badd"><button id="fimp">Import…</button></div>
+ </div>
+</aside>
+
+<div class="welcome" id="welcome" hidden>
+ <div class="wbox">
+  <div class="brand big"><i aria-hidden="true"></i>Galleywright</div>
+  <p class="note">Write your book and see every page as it will print.</p>
+  <div class="wbtns"><button id="wnew" class="pri">New book</button><button id="wopen">Open book…</button><button id="wimp">Import a v1 book or draft…</button></div>
+  <h3 id="wrech" hidden>Recent books</h3>
+  <div id="wrecent" class="booklist"></div>
+  <p class="note tiny" id="wver"></p>
+ </div>
+</div>
+
+<dialog id="dlg"><form method="dialog"><p id="dlgt"></p><label id="dlgl" hidden><span id="dlgls"></span><input type="text" id="dlgi"></label><menu><button value="no">Cancel</button><button value="ok" class="pri" id="dlgok">OK</button></menu></form></dialog>
+<div class="toast" id="toast" role="alert"><span id="toastt"></span><button id="toastu">Undo</button></div>
+</body>
+</html>

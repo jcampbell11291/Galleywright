@@ -1,0 +1,99 @@
+// Drives the built app (run `npm run build` first). Uses GALLEY_E2E_DIR so no
+// native dialogs open: new books and exports go to a temporary folder.
+import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { mkdtempSync, readdirSync, readFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
+const root = path.resolve(import.meta.dirname, '../..')
+let appRef: ElectronApplication
+let page: Page
+let dir: string
+
+test.beforeAll(async () => {
+  dir = mkdtempSync(path.join(tmpdir(), 'galley-e2e-'))
+  appRef = await electron.launch({
+    args: [root, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
+    env: {
+      ...process.env,
+      GALLEY_E2E_DIR: dir,
+      GALLEY_E2E_IMPORT: path.join(root, 'tests/fixtures/sample.book.json'),
+      ELECTRON_RENDERER_URL: ''
+    }
+  })
+  page = await appRef.firstWindow()
+  page.on('console', (m) => {
+    if (m.type() === 'error') console.log('[page]', m.text())
+  })
+})
+
+test.afterAll(async () => {
+  await appRef?.close()
+})
+
+const T = (fn: string, ...args: unknown[]) =>
+  page.evaluate(([f, a]) => (window as any).__galleyTest[f as string](...(a as unknown[])), [fn, args] as const)
+
+test('creates a book, writes, paginates and saves scene files', async () => {
+  await expect(page.locator('#welcome')).toBeVisible()
+  await page.click('#wnew')
+  await page.fill('#dlgi', 'Test Book')
+  await page.click('#dlgok')
+  await expect(page.locator('#welcome')).toBeHidden()
+  const book = path.join(dir, 'Test Book.galley')
+  expect(existsSync(path.join(book, 'project.json'))).toBe(true)
+
+  await page.click('#ed .ProseMirror')
+  await page.keyboard.type('The call came in at 11:42, a body on the platform. ')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('She did not like that the board said 1952.')
+  await T('render')
+  expect(await T('pages')).toBeGreaterThanOrEqual(1)
+  await expect(page.locator('#pages .page .opener.modern .num')).toHaveText('1')
+
+  await T('saveNow')
+  const scenes = readdirSync(path.join(book, 'manuscript'))
+  expect(scenes.length).toBe(1)
+  const scene = JSON.parse(readFileSync(path.join(book, 'manuscript', scenes[0]), 'utf8'))
+  expect(JSON.stringify(scene.doc)).toContain('1952')
+})
+
+test('splits a scene at the cursor into a second file', async () => {
+  await page.click('#ed .ProseMirror p:nth-child(2)')
+  await page.keyboard.press('Home')
+  await T('splitScene')
+  await T('saveNow')
+  const book = path.join(dir, 'Test Book.galley')
+  expect(readdirSync(path.join(book, 'manuscript')).length).toBe(2)
+  const proj = JSON.parse(readFileSync(path.join(book, 'project.json'), 'utf8'))
+  expect(proj.binder[0].scenes.length).toBe(2)
+  await T('render')
+  await expect(page.locator('#pages .orn')).toHaveCount(1)
+})
+
+test('imports a v1 book as a new .galley book', async () => {
+  await T('importDraft')
+  await expect(page.locator('#ctitle')).toHaveValue('Bad Debts')
+  const book = path.join(dir, 'The Ledger of Harrow City.galley')
+  const proj = JSON.parse(readFileSync(path.join(book, 'project.json'), 'utf8'))
+  expect(proj.binder.map((c: { title: string }) => c.title)).toEqual(['Bad Debts', 'The Bridge Toll'])
+  expect(proj.binder[0].scenes.length).toBe(2)
+  await T('render')
+  expect(await T('pages')).toBeGreaterThanOrEqual(3)
+  await page.screenshot({ path: path.join(dir, 'app.png') })
+})
+
+test('exports PDF at the trim size and a Word file', async () => {
+  await T('exportPdf')
+  await T('exportDocx')
+  const pdf = readFileSync(path.join(dir, 'The Ledger of Harrow City.pdf'))
+  const text = pdf.toString('latin1')
+  expect(text.startsWith('%PDF')).toBe(true)
+  const pages = (text.match(/\/Type\s*\/Page[^s]/g) || []).length
+  expect(pages).toBe(await T('pages'))
+  // 5.5 x 8.5 in = 396 x 612 pt
+  expect(text).toMatch(/\/MediaBox\s*\[\s*0 0 396 612\s*\]/)
+  const docx = readFileSync(path.join(dir, 'The Ledger of Harrow City.docx'))
+  expect(docx.subarray(0, 2).toString()).toBe('PK')
+  console.log('output folder:', dir)
+})

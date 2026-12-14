@@ -1,0 +1,291 @@
+// Galleywright project model. No DOM and no Electron imports here, so this file
+// can be used by the main process, the page and the unit tests alike.
+import { ulid } from 'ulid'
+
+export const APP_ID = 'galleywright'
+export const APP_NAME = 'Galleywright'
+export const PROJECT_EXT = '.galley'
+export const SCHEMA = 1
+
+export type Align = 'justify' | 'left'
+export type Opening = 'modern' | 'classic'
+export type HeadSource = 'title' | 'author' | 'chapter' | 'none'
+
+export interface BookSettings {
+  trim: string
+  w: number
+  h: number
+  mt: number
+  mb: number
+  mi: number
+  mo: number
+  font: string
+  size: number
+  lead: number
+  align: Align
+  indent: number
+  hyph: boolean
+  widows: boolean
+  opening: Opening
+  chLabel: 'words' | 'num' | 'bare' | 'digit' | 'none'
+  sink: number
+  recto: boolean
+  dropcap: 'none' | '2' | '3' | '4' | 'raised'
+  leadin: boolean
+  orn: string
+  headVerso: HeadSource
+  headRecto: HeadSource
+  headStyle: 'sc' | 'it' | 'plain'
+  folio: 'bc' | 'bo' | 'to' | 'none'
+  openerHead: boolean
+  openerFolio: boolean
+}
+
+export interface ViewState {
+  mode: 'write' | 'both' | 'pages'
+  layout: 'single' | 'spread'
+  zoom: number
+  binder: boolean
+}
+
+export interface SceneRef {
+  id: string
+}
+
+export interface ChapterEntry {
+  id: string
+  /** 'chapter' gets a number; 'unnumbered' is for a prologue, epilogue or front matter. */
+  kind: 'chapter' | 'unnumbered'
+  title: string
+  /** Time and place line under the chapter title, e.g. "Foggy Bottom station · Tuesday · 11:42 p.m." */
+  slug: string
+  scenes: SceneRef[]
+}
+
+export interface ProjectFile {
+  schema: number
+  app: typeof APP_ID
+  id: string
+  title: string
+  author: string
+  target: number
+  settings: BookSettings
+  view: ViewState
+  binder: ChapterEntry[]
+  created: string
+  updated: string
+}
+
+/** ProseMirror document JSON. Kept loose here so core does not depend on ProseMirror. */
+export interface DocJSON {
+  type: string
+  content?: DocJSON[]
+  attrs?: Record<string, unknown>
+  marks?: { type: string; attrs?: Record<string, unknown> }[]
+  text?: string
+}
+
+export interface SceneFile {
+  schema: number
+  id: string
+  title: string
+  status: 'draft' | 'revised' | 'final'
+  doc: DocJSON
+  updated: string
+}
+
+export interface ProjectData {
+  project: ProjectFile
+  scenes: Record<string, SceneFile>
+}
+
+export const TRIMS: [string, string, number, number][] = [
+  ['4.25x6.87', 'Mass-market paperback', 4.25, 6.87],
+  ['5x8', '5 × 8 in', 5, 8],
+  ['5.25x8', '5.25 × 8 in', 5.25, 8],
+  ['5.5x8.5', '5.5 × 8.5 in (digest)', 5.5, 8.5],
+  ['5.83x8.27', 'A5, 5.83 × 8.27 in', 5.83, 8.27],
+  ['6x9', '6 × 9 in (US trade)', 6, 9],
+  ['7x10', '7 × 10 in', 7, 10],
+  ['8.5x11', '8.5 × 11 in (letter)', 8.5, 11],
+  ['custom', 'Custom', 0, 0]
+]
+
+export const FONTS = [
+  'EB Garamond',
+  'Crimson Pro',
+  'Libre Baskerville',
+  'Lora',
+  'Cormorant Garamond',
+  'Source Serif 4',
+  'Literata',
+  'Alegreya',
+  'Libre Caslon Text'
+]
+
+export const DEFAULT_SETTINGS: BookSettings = {
+  trim: '5.5x8.5',
+  w: 5.5,
+  h: 8.5,
+  mt: 0.75,
+  mb: 0.75,
+  mi: 0.875,
+  mo: 0.625,
+  font: 'EB Garamond',
+  size: 12,
+  lead: 1.3,
+  align: 'justify',
+  indent: 1.5,
+  hyph: true,
+  widows: true,
+  opening: 'modern',
+  chLabel: 'words',
+  sink: 10,
+  recto: false,
+  dropcap: 'none',
+  leadin: true,
+  orn: '❦',
+  headVerso: 'author',
+  headRecto: 'chapter',
+  headStyle: 'sc',
+  folio: 'bc',
+  openerHead: false,
+  openerFolio: true
+}
+
+export const DEFAULT_VIEW: ViewState = { mode: 'both', layout: 'spread', zoom: 0, binder: true }
+
+export const newId = (): string => ulid()
+export const now = (): string => new Date().toISOString()
+
+export const emptyDoc = (): DocJSON => ({ type: 'doc', content: [{ type: 'paragraph' }] })
+
+export function newScene(title = '', doc: DocJSON = emptyDoc()): SceneFile {
+  return { schema: SCHEMA, id: newId(), title, status: 'draft', doc, updated: now() }
+}
+
+export function newChapter(title = 'New chapter', scenes: SceneFile[] = []): ChapterEntry {
+  return { id: newId(), kind: 'chapter', title, slug: '', scenes: scenes.map((s) => ({ id: s.id })) }
+}
+
+export function newProject(title = 'Untitled book', author = ''): ProjectData {
+  const scene = newScene()
+  const project: ProjectFile = {
+    schema: SCHEMA,
+    app: APP_ID,
+    id: newId(),
+    title,
+    author,
+    target: 90000,
+    settings: { ...DEFAULT_SETTINGS },
+    view: { ...DEFAULT_VIEW },
+    binder: [newChapter('Chapter title', [scene])],
+    created: now(),
+    updated: now()
+  }
+  return { project, scenes: { [scene.id]: scene } }
+}
+
+/** IDs are ULIDs: 26 Crockford base-32 characters. The main process only accepts names of this shape. */
+export const ID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/
+
+/** Fill in anything missing from an older or hand-edited project.json. */
+export function migrateProject(raw: unknown): ProjectFile {
+  const p = (raw && typeof raw === 'object' ? raw : {}) as Partial<ProjectFile>
+  if (typeof p.schema === 'number' && p.schema > SCHEMA) {
+    throw new Error(`This book was saved by a newer version of ${APP_NAME} (format ${p.schema}). Update the app to open it.`)
+  }
+  const binder = Array.isArray(p.binder) ? p.binder : []
+  return {
+    schema: SCHEMA,
+    app: APP_ID,
+    id: typeof p.id === 'string' ? p.id : newId(),
+    title: typeof p.title === 'string' ? p.title : 'Untitled book',
+    author: typeof p.author === 'string' ? p.author : '',
+    target: typeof p.target === 'number' ? p.target : 0,
+    settings: { ...DEFAULT_SETTINGS, ...(p.settings || {}) },
+    view: { ...DEFAULT_VIEW, ...(p.view || {}) },
+    binder: binder
+      .filter((c) => c && typeof c.id === 'string')
+      .map((c) => ({
+        id: c.id,
+        kind: c.kind === 'unnumbered' ? 'unnumbered' : 'chapter',
+        title: typeof c.title === 'string' ? c.title : '',
+        slug: typeof c.slug === 'string' ? c.slug : '',
+        scenes: Array.isArray(c.scenes) ? c.scenes.filter((s) => s && ID_RE.test(String(s.id))).map((s) => ({ id: s.id })) : []
+      })),
+    created: typeof p.created === 'string' ? p.created : now(),
+    updated: typeof p.updated === 'string' ? p.updated : now()
+  }
+}
+
+export function migrateScene(raw: unknown, id: string): SceneFile {
+  const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<SceneFile>
+  if (typeof s.schema === 'number' && s.schema > SCHEMA) {
+    throw new Error(`A scene was saved by a newer version of ${APP_NAME}. Update the app to open this book.`)
+  }
+  const doc = s.doc && typeof s.doc === 'object' && s.doc.type === 'doc' ? s.doc : emptyDoc()
+  return {
+    schema: SCHEMA,
+    id,
+    title: typeof s.title === 'string' ? s.title : '',
+    status: s.status === 'revised' || s.status === 'final' ? s.status : 'draft',
+    doc,
+    updated: typeof s.updated === 'string' ? s.updated : now()
+  }
+}
+
+/* ---------- text helpers ---------- */
+
+export function docText(doc: DocJSON, sep = '\n'): string {
+  const out: string[] = []
+  const walk = (n: DocJSON): string => {
+    if (n.type === 'text') return n.text || ''
+    if (n.type === 'hard_break') return ' '
+    return (n.content || []).map(walk).join('')
+  }
+  for (const b of doc.content || []) out.push(walk(b))
+  return out.join(sep)
+}
+
+export const countWords = (text: string): number => (text.match(/\S+/g) || []).length
+
+export function sceneWords(scene: SceneFile | undefined): number {
+  return scene ? countWords(docText(scene.doc, ' ')) : 0
+}
+
+export function sceneLabel(scene: SceneFile | undefined, index: number): string {
+  if (!scene) return 'Missing scene'
+  if (scene.title.trim()) return scene.title.trim()
+  const t = docText(scene.doc, ' ').trim()
+  return t ? t.split(/\s+/).slice(0, 6).join(' ') + '…' : `Scene ${index + 1}`
+}
+
+const ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ')
+const TENS = ',,twenty,thirty,forty,fifty,sixty,seventy,eighty,ninety'.split(',')
+export const numberWords = (n: number): string =>
+  n < 20 ? ONES[n] : n < 100 ? TENS[(n / 10) | 0] + (n % 10 ? '-' + ONES[n % 10] : '') : String(n)
+const titleCase = (s: string): string => s.replace(/(^|-|\s)([a-z])/g, (_m, a: string, b: string) => a + b.toUpperCase())
+
+export function chapterLabel(n: number, style: BookSettings['chLabel']): string {
+  switch (style) {
+    case 'words':
+      return 'Chapter ' + titleCase(numberWords(n))
+    case 'num':
+      return 'Chapter ' + n
+    case 'bare':
+      return titleCase(numberWords(n))
+    case 'digit':
+      return String(n)
+    default:
+      return ''
+  }
+}
+
+/** File-name-safe version of a title. */
+export const safeName = (t: string): string =>
+  (t || 'Untitled')
+    .replace(/[\\/:*?"<>|]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80) || 'Untitled'

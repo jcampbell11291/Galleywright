@@ -1,0 +1,339 @@
+// Page layout, ported from the v1 page. It measures real text in a hidden
+// "stage" element to decide where each page ends, so it must run in a browser
+// (the app window), and the same pages are sent to the PDF exporter as HTML.
+import { hyphenateSync } from 'hyphen/en-us'
+import { chapterLabel, type BookSettings } from '../core/model'
+
+export interface Page {
+  el: HTMLElement
+  body: HTMLElement
+  flow: HTMLElement
+  n: number
+  chap: string
+  opener: boolean
+  blank: boolean
+}
+
+export interface PaginateInput {
+  blocks: HTMLElement[]
+  settings: BookSettings
+  title: string
+  author: string
+  stage: HTMLElement
+}
+
+/** Copy the characters [a, b) of an element, keeping its inline markup. */
+export function slice(node: Node, a: number, b: number): Node {
+  if (node.nodeType === 3) return document.createTextNode((node as Text).data.slice(Math.max(0, a), Math.max(0, b)))
+  const c = node.cloneNode(false)
+  let off = 0
+  for (const ch of Array.from(node.childNodes)) {
+    const len = (ch.textContent || '').length
+    if (ch.nodeName === 'BR') {
+      if (off >= a && off < b) c.appendChild(ch.cloneNode())
+      continue
+    }
+    if (off + len > a && off < b) c.appendChild(slice(ch, a - off, b - off))
+    off += len
+  }
+  return c
+}
+
+const hyCache = new Map<string, string>()
+/** Insert soft hyphens. Done in JavaScript, not CSS, so the preview and the PDF break words the same way on every computer. */
+export function hyphenate(el: HTMLElement): void {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  const texts: Text[] = []
+  while (walker.nextNode()) texts.push(walker.currentNode as Text)
+  for (const t of texts) {
+    t.data = t.data.replace(/[A-Za-zÀ-ɏ’']{6,}/g, (w) => {
+      let h = hyCache.get(w)
+      if (h === undefined) {
+        h = hyphenateSync(w, { minWordLength: 6 }) as string
+        if (hyCache.size > 50000) hyCache.clear()
+        hyCache.set(w, h)
+      }
+      return h
+    })
+  }
+}
+
+export function paginate({ blocks, settings: S, title, author, stage }: PaginateInput): Page[] {
+  const LH = (S.size * S.lead * 96) / 72
+  stage.innerHTML = ''
+  const pages: Page[] = []
+  let pg!: Page
+  let chap = ''
+  let noind = true
+  let drop = false
+
+  function newPage(): void {
+    const el = document.createElement('div')
+    el.className = 'page'
+    el.innerHTML = '<div class="hd"></div><div class="body"><div class="flow"></div></div><div class="ft"></div>'
+    const n = pages.length + 1
+    el.classList.add(n % 2 ? 'recto' : 'verso')
+    el.dataset.n = String(n)
+    stage.append(el)
+    const body = el.children[1] as HTMLElement
+    pg = { el, body, flow: body.firstChild as HTMLElement, n, chap, opener: false, blank: false }
+    pages.push(pg)
+  }
+  const H = (): number => pg.body.getBoundingClientRect().height + 0.5
+  const fits = (): boolean => pg.flow.getBoundingClientRect().height <= H()
+  const lines = (el: HTMLElement): number => {
+    pg.flow.append(el)
+    const v = Math.round(el.getBoundingClientRect().height / LH)
+    el.remove()
+    return v
+  }
+
+  function splitFit(el: HTMLElement): [HTMLElement, HTMLElement] | null {
+    const txt = el.textContent || ''
+    const L = txt.length
+    const cand: number[] = []
+    const re = /[\s­]+/g
+    let m: RegExpExecArray | null
+    while ((m = re.exec(txt))) {
+      const e = m.index + m[0].length
+      if (m.index > 0 && e < L) cand.push(e)
+    }
+    if (!cand.length) return null
+    const head = (n: number): HTMLElement => {
+      const h = slice(el, 0, n) as HTMLElement
+      h.classList.add('split')
+      // Split inside a word: show the hyphen that the soft hyphen stood for.
+      if (txt[n - 1] === '­') {
+        const w = document.createTreeWalker(h, NodeFilter.SHOW_TEXT)
+        let last: Text | null = null
+        while (w.nextNode()) last = w.currentNode as Text
+        if (last) last.data = last.data.replace(/­$/, '-')
+      }
+      return h
+    }
+    const tail = (n: number): HTMLElement => {
+      const t = slice(el, n, L) as HTMLElement
+      t.classList.remove('dc', 'rc', 'split', 'first')
+      t.classList.add('cont')
+      return t
+    }
+    const ok = (n: number): boolean => {
+      const h = head(n)
+      pg.flow.append(h)
+      const f = fits()
+      h.remove()
+      return f
+    }
+    const best = (test: (n: number) => boolean): number => {
+      let lo = -1
+      let hi = cand.length - 1
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1
+        if (test(cand[mid])) lo = mid
+        else hi = mid - 1
+      }
+      return lo
+    }
+    let i = best(ok)
+    if (i < 0) return null
+    if (S.widows) {
+      const total = lines(el.cloneNode(true) as HTMLElement)
+      const hl = lines(head(cand[i]))
+      if (hl < 2) return null
+      if (total - hl < 2) {
+        if (hl - 1 < 2) return null
+        const want = Math.min(hl - 1, total - 2)
+        i = best((n) => ok(n) && lines(head(n)) <= want)
+        if (i < 0) return null
+      }
+    }
+    return [head(cand[i]), tail(cand[i])]
+  }
+
+  function place(el: HTMLElement, split: boolean): void {
+    pg.flow.append(el)
+    if (fits()) return
+    el.remove()
+    if (split && (el.textContent || '').trim()) {
+      const r = splitFit(el)
+      if (r) {
+        pg.flow.append(r[0])
+        newPage()
+        place(r[1], true)
+        return
+      }
+    }
+    if (!pg.flow.childElementCount) {
+      pg.flow.append(el)
+      return
+    }
+    // Keep headings, ornaments and epigraphs with the text that follows them.
+    const carry: Element[] = []
+    while (pg.flow.childElementCount > 1 && pg.flow.lastElementChild!.classList.contains('kwn')) {
+      const k = pg.flow.lastElementChild!
+      k.remove()
+      carry.unshift(k)
+    }
+    newPage()
+    carry.forEach((c) => pg.flow.append(c))
+    place(el, split)
+  }
+
+  function opener(h: HTMLElement, i: number): HTMLElement | null {
+    const num = h.dataset.num ? +h.dataset.num : 0
+    const t = (h.textContent || '').trim()
+    const slug = (h.dataset.slug || '').trim()
+    if (!num && !t) return null
+    const o = document.createElement('div')
+    o.dataset.i = String(i)
+    const div = (cls: string, text: string): void => {
+      const d = document.createElement('div')
+      d.className = cls
+      d.textContent = text
+      o.append(d)
+    }
+    if (S.opening === 'modern') {
+      o.className = 'opener modern'
+      if (num) {
+        div('num', String(num))
+        div('rule', '')
+      }
+      if (t) div('ct', t)
+      if (slug) div('slug', slug)
+    } else {
+      o.className = 'opener classic'
+      const lab = num ? chapterLabel(num, S.chLabel) : ''
+      if (lab) div('cn', lab)
+      if (t) div('ct', t)
+      if (slug) div('slug', slug)
+    }
+    return o
+  }
+
+  newPage()
+  blocks.forEach((b, i) => {
+    const tag = b.tagName
+    if (tag === 'H1') {
+      chap = (b.textContent || '').trim()
+      if (pg.flow.childElementCount) newPage()
+      if (S.recto && pg.n % 2 === 0) {
+        pg.blank = true
+        newPage()
+      }
+      pg.chap = chap
+      const o = opener(b, i)
+      if (o) {
+        pg.opener = true
+        pg.flow.append(o)
+      }
+      drop = true
+      noind = true
+      return
+    }
+    if (tag === 'HR') {
+      if (b.classList.contains('pb')) {
+        if (pg.flow.childElementCount) newPage()
+        noind = true
+        return
+      }
+      const o = document.createElement('div')
+      o.className = 'orn kwn'
+      o.dataset.i = String(i)
+      o.textContent = S.orn || ' '
+      place(o, false)
+      noind = true
+      return
+    }
+    if (tag === 'H2') {
+      const h = document.createElement('h2')
+      h.className = 'kwn ' + b.className
+      h.dataset.i = String(i)
+      h.append(...Array.from(b.childNodes).map((x) => x.cloneNode(true)))
+      place(h, false)
+      noind = true
+      return
+    }
+    const el = b.cloneNode(true) as HTMLElement
+    el.dataset.i = String(i)
+    if (S.hyph) hyphenate(el)
+    if (tag === 'BLOCKQUOTE') {
+      place(el, true)
+      noind = true
+      return
+    }
+    if (el.classList.contains('epi') || el.classList.contains('attr')) {
+      el.classList.add('kwn')
+      place(el, true)
+      noind = true
+      return
+    }
+    if (!(b.textContent || '').trim()) {
+      place(el, false)
+      noind = true
+      return
+    }
+    if (noind) el.classList.add('noind')
+    if (drop) {
+      el.classList.add('first')
+      if (S.opening === 'classic' && S.dropcap !== 'none') el.classList.add(S.dropcap === 'raised' ? 'rc' : 'dc')
+    }
+    drop = false
+    noind = false
+    place(el, true)
+  })
+  while (pages.length > 1 && !pages[pages.length - 1].flow.childElementCount) pages.pop()!.el.remove()
+
+  // Running heads and page numbers.
+  const src = (k: string): string => (k === 'title' ? title : k === 'author' ? author : '')
+  for (const p of pages) {
+    const recto = p.n % 2 === 1
+    const hd = p.el.firstChild as HTMLElement
+    const ft = p.el.lastChild as HTMLElement
+    if (p.blank || !p.flow.childElementCount) {
+      p.blank = true
+      continue
+    }
+    const k = recto ? S.headRecto : S.headVerso
+    const txt = k === 'chapter' ? p.chap : src(k)
+    const showHead = !p.opener || S.openerHead
+    const showFo = !p.opener || S.openerFolio
+    let pos = S.folio
+    if (p.opener && pos === 'to' && showFo) pos = 'bc'
+    if (showHead && txt) {
+      const s = document.createElement('span')
+      s.className = 'rh h' + S.headStyle
+      s.textContent = txt
+      hd.append(s)
+    }
+    if (showFo && pos !== 'none') {
+      const f = document.createElement('span')
+      f.className = 'fo ' + (pos === 'bc' ? 'mid' : 'out')
+      f.textContent = String(p.n)
+      ;(pos === 'to' ? hd : ft).append(f)
+    }
+  }
+  return pages
+}
+
+/** CSS custom properties and root classes that the book stylesheet reads. */
+export function bookVars(S: BookSettings): { style: Record<string, string>; classes: Record<string, boolean> } {
+  return {
+    style: {
+      '--w': String(S.w),
+      '--h': String(S.h),
+      '--mt': String(S.mt),
+      '--mb': String(S.mb),
+      '--mi': String(S.mi),
+      '--mo': String(S.mo),
+      '--font': `"${S.font}"`,
+      '--fs': S.size + 'pt',
+      '--lh': (S.size * S.lead).toFixed(3) + 'pt',
+      '--ind': S.indent + 'em',
+      '--align': S.align,
+      '--sink': String(S.sink / 100),
+      '--orn': JSON.stringify(S.orn || ' '),
+      '--dcn': String(S.dropcap === 'raised' ? 3 : +S.dropcap || 3)
+    },
+    classes: { just: S.align === 'justify', lead: !!S.leadin }
+  }
+}

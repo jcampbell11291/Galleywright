@@ -1,0 +1,1068 @@
+import './fonts'
+import './styles/app.css'
+import './styles/book.css'
+import { Fragment, Slice } from 'prosemirror-model'
+import { EditorState } from 'prosemirror-state'
+import { EditorView } from 'prosemirror-view'
+import {
+  APP_NAME,
+  FONTS,
+  TRIMS,
+  newChapter,
+  newProject,
+  newScene,
+  safeName,
+  sceneLabel,
+  sceneWords,
+  type BookSettings,
+  type ChapterEntry,
+  type DocJSON,
+  type ProjectData,
+  type ProjectFile
+} from '../../core/model'
+import { parseImport } from '../../core/import'
+import {
+  blockKind,
+  cursorBlock,
+  focusBlock,
+  insertPageBreak,
+  makeState,
+  markActive,
+  redo,
+  schema,
+  setAlign,
+  setBlock,
+  toggle,
+  undo,
+  type BlockKind
+} from '../../editor/editor'
+import type { BlockAlign } from '../../editor/schema'
+import { bookBlocks, type BlockRef } from '../../layout/blocks'
+import { bookVars, paginate, type Page } from '../../layout/paginate'
+import { buildDocx, buildText } from '../../export/docx'
+import type { MenuAction, OpenedProject } from '../../shared/api'
+import { loadFont } from './fonts'
+
+const $ = <T extends HTMLElement = HTMLElement>(s: string): T => document.querySelector(s) as T
+const $$ = <T extends HTMLElement = HTMLElement>(s: string): T[] => Array.from(document.querySelectorAll(s)) as T[]
+const esc = (s: string): string => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
+const api = window.galley
+
+/* ---------- state ---------- */
+
+let data: ProjectData | null = null
+let bookPath = ''
+let cur = { chapter: '', scene: '' }
+let view: EditorView | null = null
+const states = new Map<string, EditorState>()
+const dirtyScenes = new Set<string>()
+let dirtyProject = false
+let PAGES: Page[] = []
+let REFS: BlockRef[] = []
+
+const app = $('#app')
+const stage = $('#stage')
+const pagesEl = $('#pages')
+const sizer = $('#sizer')
+const P = (): ProjectFile => data!.project
+const S = (): BookSettings => data!.project.settings
+
+/* ---------- status, toast, dialog ---------- */
+
+function status(t: string, err = false): void {
+  const s = $('#status')
+  s.textContent = t
+  s.classList.toggle('err', err)
+}
+let undoFn: (() => void) | null = null
+function toast(t: string, undo?: () => void): void {
+  $('#toastt').textContent = t
+  undoFn = undo || null
+  $('#toastu').hidden = !undo
+  $('#toast').classList.add('show')
+  clearTimeout((toast as unknown as { t: number }).t)
+  ;(toast as unknown as { t: number }).t = window.setTimeout(() => $('#toast').classList.remove('show'), 7000)
+}
+$('#toastu').onclick = (): void => {
+  undoFn?.()
+  undoFn = null
+  $('#toast').classList.remove('show')
+}
+function ask(text: string, ok: string, opts: { input?: string; label?: string } = {}): Promise<string | null> {
+  return new Promise((resolve) => {
+    $('#dlgt').textContent = text
+    $('#dlgok').textContent = ok
+    const lab = $('#dlgl')
+    lab.hidden = opts.input === undefined
+    $('#dlgls').textContent = opts.label || ''
+    const inp = $<HTMLInputElement>('#dlgi')
+    inp.value = opts.input || ''
+    const d = $<HTMLDialogElement>('#dlg')
+    d.returnValue = ''
+    d.onclose = (): void => resolve(d.returnValue === 'ok' ? inp.value : null)
+    d.showModal()
+    if (opts.input !== undefined) inp.select()
+  })
+}
+const fail = (what: string) => (e: unknown): void => {
+  const msg = String((e as Error)?.message || e)
+  status(`${what}: ${msg}`.slice(0, 160), true)
+  toast(`${what}: ${msg}`)
+  console.error(e)
+}
+
+/* ---------- lookup helpers ---------- */
+
+const chapterOf = (id: string): ChapterEntry | undefined => P().binder.find((c) => c.id === id)
+const chapterOfScene = (sid: string): ChapterEntry | undefined => P().binder.find((c) => c.scenes.some((s) => s.id === sid))
+
+/* ---------- settings ---------- */
+
+type Field = [key: string, label: string, type: 'text' | 'num' | 'sel' | 'chk', opts?: unknown]
+const HS: [string, string][] = [
+  ['title', 'Book title'],
+  ['author', 'Author'],
+  ['chapter', 'Chapter title'],
+  ['none', 'Nothing']
+]
+const SPEC: [string, Field[]][] = [
+  ['Book', [['title', 'Book title', 'text'], ['author', 'Author', 'text'], ['target', 'Word goal', 'num', { min: 0, step: 1000 }]]],
+  [
+    'Page size and margins',
+    [
+      ['trim', 'Trim size', 'sel', TRIMS.map((t) => [t[0], t[1]])],
+      ['w', 'Width, in', 'num', { min: 3, max: 12, step: 0.01 }],
+      ['h', 'Height, in', 'num', { min: 4, max: 14, step: 0.01 }],
+      ['mt', 'Top margin, in', 'num', { min: 0.25, max: 2, step: 0.0625 }],
+      ['mb', 'Bottom margin, in', 'num', { min: 0.25, max: 2, step: 0.0625 }],
+      ['mi', 'Inside margin (gutter), in', 'num', { min: 0.25, max: 2, step: 0.0625 }],
+      ['mo', 'Outside margin, in', 'num', { min: 0.25, max: 2, step: 0.0625 }]
+    ]
+  ],
+  [
+    'Text',
+    [
+      ['font', 'Typeface', 'sel', FONTS.map((f) => [f, f])],
+      ['size', 'Size, pt', 'num', { min: 7, max: 18, step: 0.5 }],
+      ['lead', 'Line spacing', 'num', { min: 1, max: 2.5, step: 0.05 }],
+      ['align', 'Alignment', 'sel', [['justify', 'Justified'], ['left', 'Ragged right']]],
+      ['indent', 'First-line indent, em', 'num', { min: 0, max: 4, step: 0.25 }],
+      ['hyph', 'Hyphenate words', 'chk'],
+      ['widows', 'Avoid single lines at page top or bottom', 'chk']
+    ]
+  ],
+  [
+    'Chapter openings',
+    [
+      ['opening', 'Style', 'sel', [['modern', 'Modern: large numeral, time and place'], ['classic', 'Classic: centered label, drop cap']]],
+      ['sink', 'Drop from top of page, %', 'num', { min: 0, max: 60, step: 5 }],
+      ['recto', 'Start chapters on a right-hand page', 'chk'],
+      ['leadin', 'First line in small caps', 'chk'],
+      ['chLabel', 'Chapter label (classic)', 'sel', [['words', 'Chapter One'], ['num', 'Chapter 1'], ['bare', 'One'], ['digit', '1'], ['none', 'No label']]],
+      ['dropcap', 'First letter (classic)', 'sel', [['none', 'Normal'], ['2', 'Drop cap, 2 lines'], ['3', 'Drop cap, 3 lines'], ['4', 'Drop cap, 4 lines'], ['raised', 'Raised cap']]],
+      ['orn', 'Scene break mark', 'sel', [['❦', '❦ floral heart'], ['* * *', '* * *'], ['⁂', '⁂ asterism'], ['◆', '◆ diamond'], ['', 'Blank line']]]
+    ]
+  ],
+  [
+    'Running heads and page numbers',
+    [
+      ['headVerso', 'Left page header', 'sel', HS],
+      ['headRecto', 'Right page header', 'sel', HS],
+      ['headStyle', 'Header style', 'sel', [['sc', 'Small caps'], ['it', 'Italic'], ['plain', 'Plain']]],
+      ['folio', 'Page number', 'sel', [['bc', 'Bottom, centered'], ['bo', 'Bottom, outside corner'], ['to', 'Top, outside corner'], ['none', 'None']]],
+      ['openerHead', 'Headers on chapter opening pages', 'chk'],
+      ['openerFolio', 'Page numbers on chapter opening pages', 'chk']
+    ]
+  ]
+]
+const PROJECT_KEYS = new Set(['title', 'author', 'target'])
+
+function buildForm(): void {
+  $('#form').innerHTML = SPEC.map(
+    ([sec, fs]) =>
+      '<h3>' +
+      sec +
+      '</h3>' +
+      fs
+        .map(([k, l, t, o]) => {
+          if (t === 'chk') return `<label class="f c" id="r-${k}"><input type="checkbox" id="s-${k}"><span>${l}</span></label>`
+          if (t === 'sel')
+            return `<label class="f" id="r-${k}"><span>${l}</span><select id="s-${k}">${(o as [string, string][]).map(([v, n]) => `<option value="${esc(v)}">${esc(n)}</option>`).join('')}</select></label>`
+          if (t === 'num') {
+            const n = o as { min: number; max?: number; step: number }
+            return `<label class="f" id="r-${k}"><span>${l}</span><input type="number" id="s-${k}" min="${n.min}" max="${n.max ?? ''}" step="${n.step}"></label>`
+          }
+          return `<label class="f" id="r-${k}"><span>${l}</span><input type="text" id="s-${k}"></label>`
+        })
+        .join('')
+  ).join('')
+}
+function syncForm(): void {
+  const src = { ...S(), title: P().title, author: P().author, target: P().target } as Record<string, unknown>
+  for (const [, fs] of SPEC)
+    for (const [k, , t] of fs) {
+      const el = document.getElementById('s-' + k) as HTMLInputElement | null
+      if (!el) continue
+      if (t === 'chk') el.checked = !!src[k]
+      else el.value = String(src[k] ?? '')
+    }
+  const classic = S().opening === 'classic'
+  $('#r-chLabel').classList.toggle('dim', !classic)
+  $('#r-dropcap').classList.toggle('dim', !classic)
+}
+buildForm()
+$('#form').addEventListener('input', (e) => {
+  if (!data) return
+  const el = e.target as HTMLInputElement
+  const k = el.id.slice(2)
+  let v: string | number | boolean = el.type === 'checkbox' ? el.checked : el.type === 'number' ? parseFloat(el.value) : el.value
+  if (el.type === 'number' && !isFinite(v as number)) return
+  if (PROJECT_KEYS.has(k)) {
+    ;(P() as unknown as Record<string, unknown>)[k] = v
+  } else {
+    const s = S() as unknown as Record<string, unknown>
+    s[k] = v
+    if (k === 'trim' && v !== 'custom') {
+      const t = TRIMS.find((t) => t[0] === v)!
+      S().w = t[2]
+      S().h = t[3]
+    }
+    if (k === 'w' || k === 'h') {
+      const t = TRIMS.find((t) => t[2] === S().w && t[3] === S().h)
+      S().trim = t ? t[0] : 'custom'
+    }
+  }
+  syncForm()
+  applyVars()
+  projectChanged()
+  if (k === 'font' || k === 'size') loadFont(S().font, S().size).then(render)
+  else schedule(80)
+})
+
+function applyVars(): void {
+  const { style, classes } = bookVars(S())
+  const r = document.documentElement
+  for (const [k, v] of Object.entries(style)) r.style.setProperty(k, v)
+  for (const [k, v] of Object.entries(classes)) r.classList.toggle(k, v)
+}
+
+/* ---------- editor ---------- */
+
+function mountEditor(): void {
+  view = new EditorView($('#ed'), {
+    state: EditorState.create({ schema }),
+    attributes: { spellcheck: 'true', lang: 'en', 'aria-label': 'Scene text' },
+    dispatchTransaction(tr) {
+      if (!view) return
+      const next = view.state.apply(tr)
+      view.updateState(next)
+      if (!cur.scene || !data) return
+      states.set(cur.scene, next)
+      if (tr.docChanged) {
+        const sc = data.scenes[cur.scene]
+        sc.doc = next.doc.toJSON() as DocJSON
+        sc.updated = new Date().toISOString()
+        dirtyScenes.add(cur.scene)
+        scheduleSave()
+        schedule()
+      }
+      syncToolbar()
+      followCaret()
+    }
+  })
+}
+
+function openScene(sceneId: string, block?: number): void {
+  if (!data || !view) return
+  const ch = chapterOfScene(sceneId)
+  if (!ch || !data.scenes[sceneId]) return
+  if (cur.scene && view) states.set(cur.scene, view.state)
+  cur = { chapter: ch.id, scene: sceneId }
+  let st = states.get(sceneId)
+  if (!st) {
+    st = makeState(data.scenes[sceneId].doc)
+    states.set(sceneId, st)
+  }
+  view.updateState(st)
+  syncSceneHead()
+  if (block !== undefined) focusBlock(view, block)
+  syncToolbar()
+  treeCur()
+  followCaret(true)
+}
+
+function syncSceneHead(): void {
+  const ch = chapterOf(cur.chapter)
+  const sc = data!.scenes[cur.scene]
+  if (!ch || !sc) return
+  const ct = $<HTMLInputElement>('#ctitle')
+  if (document.activeElement !== ct) ct.value = ch.title
+  const cs = $<HTMLInputElement>('#cslug')
+  if (document.activeElement !== cs) cs.value = ch.slug
+  $<HTMLInputElement>('#cnum').checked = ch.kind === 'chapter'
+  const si = ch.scenes.findIndex((s) => s.id === sc.id)
+  $('#sname').textContent = `Scene ${si + 1} of ${ch.scenes.length}`
+  const st = $<HTMLInputElement>('#stitle')
+  if (document.activeElement !== st) st.value = sc.title
+}
+$('#ctitle').addEventListener('input', (e) => {
+  const ch = chapterOf(cur.chapter)
+  if (!ch) return
+  ch.title = (e.target as HTMLInputElement).value
+  projectChanged()
+  renderTree()
+  schedule()
+})
+$('#cslug').addEventListener('input', (e) => {
+  const ch = chapterOf(cur.chapter)
+  if (!ch) return
+  ch.slug = (e.target as HTMLInputElement).value
+  projectChanged()
+  schedule()
+})
+$('#cnum').addEventListener('change', (e) => {
+  const ch = chapterOf(cur.chapter)
+  if (!ch) return
+  ch.kind = (e.target as HTMLInputElement).checked ? 'chapter' : 'unnumbered'
+  projectChanged()
+  renderTree()
+  schedule(50)
+})
+$('#stitle').addEventListener('input', (e) => {
+  const sc = data?.scenes[cur.scene]
+  if (!sc) return
+  sc.title = (e.target as HTMLInputElement).value
+  dirtyScenes.add(sc.id)
+  scheduleSave()
+  renderTree()
+})
+for (const id of ['#ctitle', '#cslug', '#stitle']) {
+  $(id).addEventListener('keydown', (e) => {
+    if ((e as KeyboardEvent).key === 'Enter') {
+      e.preventDefault()
+      view?.focus()
+    }
+  })
+}
+
+/* ---------- toolbar ---------- */
+
+const run = (cmd: (s: EditorState, d?: EditorView['dispatch']) => boolean): void => {
+  if (!view) return
+  cmd(view.state, view.dispatch)
+  view.focus()
+}
+$('.tools').addEventListener('mousedown', (e) => {
+  if ((e.target as HTMLElement).closest('button')) e.preventDefault()
+})
+$('.tools').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null
+  if (!b) return
+  if (b.dataset.mark) run(toggle(b.dataset.mark as 'strong'))
+  else if ('al' in b.dataset) run(setAlign(b.dataset.al as BlockAlign))
+})
+$<HTMLSelectElement>('#blk').addEventListener('change', (e) => run(setBlock((e.target as HTMLSelectElement).value as BlockKind)))
+$('#ipb').onclick = (): void => run(insertPageBreak)
+$('#bundo').onclick = (): void => run(undo)
+$('#bredo').onclick = (): void => run(redo)
+$('#isplit').onclick = (): void => splitScene()
+
+function syncToolbar(): void {
+  if (!view) return
+  const st = view.state
+  $<HTMLSelectElement>('#blk').value = blockKind(st)
+  for (const b of $$('.tools [data-mark]')) b.classList.toggle('on', markActive(st, schema.marks[b.dataset.mark!]))
+  const node = st.selection.$from.parent
+  const al = (node.attrs && (node.attrs.align as string)) || ''
+  for (const b of $$('.tools [data-al]')) b.classList.toggle('on', b.dataset.al === al)
+  $<HTMLButtonElement>('#bundo').disabled = !undo(st)
+  $<HTMLButtonElement>('#bredo').disabled = !redo(st)
+}
+
+/* ---------- binder ---------- */
+
+const open: Record<string, boolean> = {}
+function renderTree(): void {
+  if (!data) return
+  const total = Object.values(data.scenes).reduce((a, s) => a + sceneWords(s), 0)
+  $('#gwords').textContent = total.toLocaleString()
+  const target = +P().target || 0
+  $('#gsub').textContent = target ? `words of ${target.toLocaleString()} goal · ${Math.round((total / target) * 100)}%` : 'words'
+  $('#gbar').style.width = target ? Math.min(100, (total / target) * 100) + '%' : '0'
+  let n = 0
+  $('#tree').innerHTML = P()
+    .binder.map((c) => {
+      const words = c.scenes.reduce((a, s) => a + sceneWords(data!.scenes[s.id]), 0)
+      const isOpen = open[c.id] !== false
+      const num = c.kind === 'chapter' ? `${++n}. ` : ''
+      const name = c.title.trim() || (c.kind === 'chapter' ? 'Untitled chapter' : 'Untitled section')
+      return (
+        `<li><div class="row ch" draggable="true" data-c="${c.id}" tabindex="0"><button class="tw" data-tw="${c.id}" aria-label="${isOpen ? 'Hide' : 'Show'} scenes">${isOpen ? '▾' : '▸'}</button><span class="nm">${esc(num + name)}</span><span class="wc">${words.toLocaleString()}</span><button class="del" data-del-c="${c.id}" title="Delete chapter" aria-label="Delete chapter">×</button></div>` +
+        (isOpen
+          ? c.scenes
+              .map(
+                (s, si) =>
+                  `<div class="row scn" draggable="true" data-c="${c.id}" data-s="${s.id}" tabindex="0"><span class="nm">${esc(sceneLabel(data!.scenes[s.id], si))}</span><span class="wc">${sceneWords(data!.scenes[s.id]).toLocaleString()}</span><button class="del" data-del-s="${s.id}" title="Delete scene" aria-label="Delete scene">×</button></div>`
+              )
+              .join('')
+          : '') +
+        '</li>'
+      )
+    })
+    .join('')
+  treeCur()
+}
+function treeCur(): void {
+  $$('#tree .row.cur').forEach((r) => r.classList.remove('cur'))
+  const row = document.querySelector(`#tree .row.scn[data-s="${cur.scene}"]`) || document.querySelector(`#tree .row.ch[data-c="${cur.chapter}"]`)
+  row?.classList.add('cur')
+}
+$('#tree').addEventListener('click', (e) => {
+  const t = e.target as HTMLElement
+  const tw = t.closest('[data-tw]') as HTMLElement | null
+  if (tw) {
+    open[tw.dataset.tw!] = open[tw.dataset.tw!] === false
+    renderTree()
+    return
+  }
+  const dc = t.closest('[data-del-c]') as HTMLElement | null
+  if (dc) return void deleteChapter(dc.dataset.delC!)
+  const ds = t.closest('[data-del-s]') as HTMLElement | null
+  if (ds) return void deleteScene(ds.dataset.delS!)
+  const r = t.closest('.row') as HTMLElement | null
+  if (!r) return
+  if (app.classList.contains('pages')) setMode('both')
+  const sid = r.dataset.s || chapterOf(r.dataset.c!)?.scenes[0]?.id
+  if (sid) openScene(sid, 0)
+  if (!r.dataset.s) $<HTMLInputElement>('#ctitle').focus()
+})
+$('#tree').addEventListener('keydown', (e) => {
+  const t = e.target as HTMLElement
+  if ((e as KeyboardEvent).key === 'Enter' && t.classList.contains('row')) t.click()
+})
+
+// Drag and drop. The binder is replaced wholesale, so one undo restores it.
+let drag: { c: string; s: string | null } | null = null
+const clearDrop = (): void => $$('#tree .row').forEach((r) => r.classList.remove('drop-before', 'drop-after', 'drop-into'))
+function dropKind(r: HTMLElement, e: DragEvent): 'before' | 'after' | 'into' | null {
+  if (!drag) return null
+  const lower = e.clientY > r.getBoundingClientRect().top + r.offsetHeight / 2
+  if (drag.s === null) return r.classList.contains('ch') ? (lower ? 'after' : 'before') : null
+  if (r.classList.contains('ch')) return 'into'
+  return lower ? 'after' : 'before'
+}
+$('#tree').addEventListener('dragstart', (e) => {
+  const r = (e.target as HTMLElement).closest('.row') as HTMLElement | null
+  if (!r) return
+  drag = { c: r.dataset.c!, s: r.dataset.s || null }
+  r.classList.add('dragging')
+  e.dataTransfer!.effectAllowed = 'move'
+  e.dataTransfer!.setData('text/plain', 'move')
+})
+$('#tree').addEventListener('dragend', () => {
+  $$('#tree .row').forEach((r) => r.classList.remove('dragging'))
+  clearDrop()
+  drag = null
+})
+$('#tree').addEventListener('dragover', (e) => {
+  const r = (e.target as HTMLElement).closest('.row') as HTMLElement | null
+  if (!r || !drag) return
+  const k = dropKind(r, e)
+  clearDrop()
+  if (!k) return
+  e.preventDefault()
+  r.classList.add('drop-' + k)
+})
+$('#tree').addEventListener('drop', (e) => {
+  e.preventDefault()
+  const r = (e.target as HTMLElement).closest('.row') as HTMLElement | null
+  const d = drag
+  clearDrop()
+  drag = null
+  if (!r || !d || !data) return
+  const k = dropKind(r, e) || (d.s === null ? null : 'into')
+  if (!k) return
+  const before = JSON.stringify(P().binder)
+  const B = P().binder
+  if (d.s === null) {
+    const from = B.findIndex((c) => c.id === d.c)
+    const [moved] = B.splice(from, 1)
+    let to = B.findIndex((c) => c.id === r.dataset.c)
+    if (to < 0) to = B.length
+    B.splice(k === 'after' ? to + 1 : to, 0, moved)
+  } else {
+    const src = chapterOf(d.c)!
+    if (r.dataset.s === d.s) return
+    const si = src.scenes.findIndex((s) => s.id === d.s)
+    const [moved] = src.scenes.splice(si, 1)
+    const dst = chapterOf(r.dataset.c!)!
+    if (k === 'into') dst.scenes.push(moved)
+    else {
+      const ti = dst.scenes.findIndex((s) => s.id === r.dataset.s)
+      dst.scenes.splice(k === 'after' ? ti + 1 : ti, 0, moved)
+    }
+    if (!src.scenes.length) src.scenes.push(addSceneFile())
+  }
+  if (JSON.stringify(B) === before) return
+  afterBinderChange()
+  toast('Moved.', () => {
+    P().binder = JSON.parse(before)
+    afterBinderChange()
+  })
+})
+
+function addSceneFile(): { id: string } {
+  const s = newScene()
+  data!.scenes[s.id] = s
+  dirtyScenes.add(s.id)
+  return { id: s.id }
+}
+function afterBinderChange(): void {
+  if (!chapterOfScene(cur.scene)) {
+    const first = P().binder[0]?.scenes[0]
+    if (first) openScene(first.id)
+  } else cur.chapter = chapterOfScene(cur.scene)!.id
+  syncSceneHead()
+  projectChanged()
+  renderTree()
+  schedule(50)
+}
+
+function addChapter(): void {
+  if (!data) return
+  const idx = P().binder.findIndex((c) => c.id === cur.chapter)
+  const ch = newChapter('New chapter', [])
+  ch.scenes.push(addSceneFile())
+  P().binder.splice(idx + 1, 0, ch)
+  afterBinderChange()
+  openScene(ch.scenes[0].id, 0)
+  const t = $<HTMLInputElement>('#ctitle')
+  t.focus()
+  t.select()
+}
+function addScene(): void {
+  if (!data) return
+  const ch = chapterOf(cur.chapter)
+  if (!ch) return
+  const idx = ch.scenes.findIndex((s) => s.id === cur.scene)
+  const ref = addSceneFile()
+  ch.scenes.splice(idx + 1, 0, ref)
+  afterBinderChange()
+  openScene(ref.id, 0)
+}
+/** Move everything from the cursor onward into a new scene right after this one. */
+function splitScene(): void {
+  if (!view || !data) return
+  let st = view.state
+  const { $from } = st.selection
+  if ($from.depth >= 1 && $from.parentOffset > 0 && $from.parentOffset < $from.parent.content.size) {
+    view.dispatch(st.tr.split($from.pos))
+    st = view.state
+  }
+  const $p = st.selection.$from
+  const index = $p.depth >= 1 && $p.parentOffset === 0 ? $p.index(0) : $p.index(0) + 1
+  let cut = 0
+  for (let i = 0; i < index; i++) cut += st.doc.child(i).nodeSize
+  if (cut >= st.doc.content.size) return toast('Put the cursor where the new scene should start.')
+  const tail = st.doc.slice(cut, st.doc.content.size).content
+  const json = schema.node('doc', null, tail.size ? tail : Fragment.from(schema.node('paragraph'))).toJSON() as DocJSON
+  const tr = st.tr.replace(cut, st.doc.content.size, cut === 0 ? new Slice(Fragment.from(schema.node('paragraph')), 0, 0) : Slice.empty)
+  view.dispatch(tr)
+  const ch = chapterOf(cur.chapter)!
+  const s = newScene('', json)
+  data.scenes[s.id] = s
+  dirtyScenes.add(s.id)
+  ch.scenes.splice(ch.scenes.findIndex((x) => x.id === cur.scene) + 1, 0, { id: s.id })
+  afterBinderChange()
+  openScene(s.id, 0)
+  toast('Started a new scene at the cursor.')
+}
+async function deleteScene(sid: string): Promise<void> {
+  const ch = chapterOfScene(sid)
+  if (!ch || !data) return
+  const sc = data.scenes[sid]
+  const words = sceneWords(sc)
+  if (ch.scenes.length === 1) return deleteChapter(ch.id)
+  const ok = await ask(`Delete the scene “${sceneLabel(sc, 0)}”${words ? ` (${words.toLocaleString()} words)` : ''}? Its file moves to the book’s trash folder.`, 'Delete')
+  if (ok === null) return
+  ch.scenes = ch.scenes.filter((s) => s.id !== sid)
+  await api.trashScene(sid).catch(fail('Couldn’t move the scene to trash'))
+  dirtyScenes.delete(sid)
+  states.delete(sid)
+  delete data.scenes[sid]
+  afterBinderChange()
+}
+async function deleteChapter(cid: string): Promise<void> {
+  const ch = chapterOf(cid)
+  if (!ch || !data) return
+  const words = ch.scenes.reduce((a, s) => a + sceneWords(data!.scenes[s.id]), 0)
+  const ok = await ask(
+    `Delete “${ch.title || 'this chapter'}” and its ${ch.scenes.length === 1 ? 'scene' : ch.scenes.length + ' scenes'}${words ? ` (${words.toLocaleString()} words)` : ''}? The scene files move to the book’s trash folder.`,
+    'Delete'
+  )
+  if (ok === null) return
+  P().binder = P().binder.filter((c) => c.id !== cid)
+  for (const s of ch.scenes) {
+    await api.trashScene(s.id).catch(fail('Couldn’t move a scene to trash'))
+    dirtyScenes.delete(s.id)
+    states.delete(s.id)
+    delete data.scenes[s.id]
+  }
+  if (!P().binder.length) {
+    const c = newChapter('Chapter title', [])
+    c.scenes.push(addSceneFile())
+    P().binder.push(c)
+  }
+  afterBinderChange()
+}
+$('#addch').onclick = addChapter
+$('#addsc').onclick = addScene
+
+/* ---------- pages ---------- */
+
+let timer = 0
+function schedule(ms = 350): void {
+  clearTimeout(timer)
+  timer = window.setTimeout(render, ms)
+}
+function render(): void {
+  clearTimeout(timer)
+  if (!data) return
+  const { blocks, refs } = bookBlocks(data)
+  REFS = refs
+  PAGES = paginate({ blocks, settings: S(), title: P().title, author: P().author, stage })
+  layout()
+  renderTree()
+  lastCur = null
+  followCaret()
+}
+function layout(): void {
+  const spread = P().view.layout === 'spread'
+  pagesEl.innerHTML = ''
+  const els = PAGES.map((p) => p.el)
+  const rows: HTMLElement[][] = []
+  if (spread) {
+    const g = document.createElement('div')
+    g.className = 'page ghost verso'
+    rows.push([g, els[0]])
+    for (let i = 1; i < els.length; i += 2) rows.push(els.slice(i, i + 2))
+  } else els.forEach((e) => rows.push([e]))
+  for (const r of rows) {
+    const d = document.createElement('div')
+    d.className = 'spread'
+    d.append(...r.filter(Boolean))
+    pagesEl.append(d)
+  }
+  $('.desk').classList.toggle('single', !spread)
+  scale()
+  $('#lsingle').classList.toggle('on', !spread)
+  $('#lspread').classList.toggle('on', spread)
+  const n = PAGES.length
+  $('#pcount').textContent = n + (n === 1 ? ' page' : ' pages')
+}
+let curZ = 1
+function scale(): void {
+  if (!data) return
+  const desk = $('.desk')
+  const w = pagesEl.offsetWidth
+  const h = pagesEl.offsetHeight
+  let z = P().view.zoom
+  if (!z) z = Math.max(0.2, Math.min(1.5, (desk.clientWidth - 40) / (w || 1)))
+  pagesEl.style.transform = `scale(${z})`
+  sizer.style.width = w * z + 'px'
+  sizer.style.height = h * z + 'px'
+  $('#zl').textContent = Math.round(z * 100) + '%'
+  $('#zf').classList.toggle('on', !P().view.zoom)
+  curZ = z
+}
+new ResizeObserver(() => {
+  if (data && !P().view.zoom) scale()
+}).observe($('.desk'))
+$('#lsingle').onclick = (): void => {
+  P().view.layout = 'single'
+  layout()
+  projectChanged()
+}
+$('#lspread').onclick = (): void => {
+  P().view.layout = 'spread'
+  layout()
+  projectChanged()
+}
+$('#zi').onclick = (): void => {
+  P().view.zoom = Math.min(3, +(curZ * 1.15).toFixed(2))
+  scale()
+  projectChanged()
+}
+$('#zo').onclick = (): void => {
+  P().view.zoom = Math.max(0.2, +(curZ / 1.15).toFixed(2))
+  scale()
+  projectChanged()
+}
+$('#zf').onclick = (): void => {
+  P().view.zoom = 0
+  scale()
+  projectChanged()
+}
+pagesEl.addEventListener('click', (e) => {
+  const t = (e.target as HTMLElement).closest('[data-i]') as HTMLElement | null
+  const pg = (e.target as HTMLElement).closest('.page')
+  let i = t ? +t.dataset.i! : null
+  if (i == null && pg) {
+    const f = pg.querySelector('[data-i]') as HTMLElement | null
+    if (f) i = +f.dataset.i!
+  }
+  if (i == null) return
+  const ref = REFS[i]
+  if (!ref?.scene) return
+  if (app.classList.contains('pages')) setMode('both')
+  openScene(ref.scene, Math.max(0, ref.index))
+})
+let lastCur: Element | null = null
+function followCaret(force = false): void {
+  if (!view || !data || !PAGES.length) return
+  const bi = cursorBlock(view.state)
+  let gi = REFS.findIndex((r) => r.scene === cur.scene && r.index === bi)
+  if (gi < 0) gi = REFS.findIndex((r) => r.scene === cur.scene)
+  if (gi < 0) return
+  const hit = Array.from(pagesEl.querySelectorAll<HTMLElement>('[data-i]'))
+    .filter((x) => +x.dataset.i! <= gi)
+    .pop()
+  const pg = hit?.closest('.page') || null
+  if (pg === lastCur && !force) return
+  lastCur?.classList.remove('cur')
+  lastCur = pg
+  pg?.classList.add('cur')
+  if (pg) {
+    const d = $('.desk')
+    const r = pg.getBoundingClientRect()
+    const dr = d.getBoundingClientRect()
+    if (r.bottom < dr.top + 40 || r.top > dr.bottom - 20) d.scrollTop += r.top - dr.top - 60
+  }
+}
+
+/* ---------- views and panels ---------- */
+
+function setMode(m: 'write' | 'both' | 'pages'): void {
+  if (data) P().view.mode = m
+  app.classList.remove('write', 'pages')
+  if (m !== 'both') app.classList.add(m)
+  for (const x of ['write', 'both', 'pages']) $('#v' + x).classList.toggle('on', x === m)
+  requestAnimationFrame(scale)
+}
+function setBinder(on: boolean): void {
+  P().view.binder = on
+  app.classList.toggle('nobinder', !on)
+  $('#bbinder').classList.toggle('on', on)
+  requestAnimationFrame(scale)
+}
+$('#vwrite').onclick = (): void => (setMode('write'), projectChanged())
+$('#vboth').onclick = (): void => (setMode('both'), projectChanged())
+$('#vpages').onclick = (): void => (setMode('pages'), projectChanged())
+$('#bbinder').onclick = (): void => (setBinder(!P().view.binder), projectChanged())
+const panel = (id: string, on: boolean): void => {
+  $('#' + id).classList.toggle('open', on)
+}
+$('#bsetup').onclick = (): void => {
+  panel('filep', false)
+  panel('setup', !$('#setup').classList.contains('open'))
+}
+$('#xsetup').onclick = (): void => panel('setup', false)
+$('#bfile').onclick = (): void => {
+  panel('setup', false)
+  panel('filep', !$('#filep').classList.contains('open'))
+}
+$('#xfile').onclick = (): void => panel('filep', false)
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    panel('setup', false)
+    panel('filep', false)
+  }
+})
+
+/* ---------- saving ---------- */
+
+let saveT = 0
+let saving: Promise<void> | null = null
+function projectChanged(): void {
+  dirtyProject = true
+  scheduleSave()
+}
+function scheduleSave(): void {
+  clearTimeout(saveT)
+  saveT = window.setTimeout(() => void saveNow(), 800)
+  status('Editing…')
+}
+async function saveNow(): Promise<void> {
+  clearTimeout(saveT)
+  if (!data) return
+  if (saving) {
+    await saving
+    if (dirtyProject || dirtyScenes.size) return saveNow()
+    return
+  }
+  if (!dirtyProject && !dirtyScenes.size) return
+  saving = (async () => {
+    const ids = [...dirtyScenes]
+    dirtyScenes.clear()
+    const proj = dirtyProject
+    dirtyProject = false
+    status('Saving…')
+    try {
+      for (const id of ids) if (data!.scenes[id]) await api.writeScene(data!.scenes[id])
+      if (proj) {
+        P().updated = new Date().toISOString()
+        await api.writeProject(P())
+      }
+      status('Saved · ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
+    } catch (e) {
+      ids.forEach((id) => dirtyScenes.add(id))
+      if (proj) dirtyProject = true
+      fail('Couldn’t save')(e)
+      clearTimeout(saveT)
+      saveT = window.setTimeout(() => void saveNow(), 5000)
+    }
+  })()
+  try {
+    await saving
+  } finally {
+    saving = null
+  }
+}
+api.onFlush(() => saveNow())
+
+/* ---------- opening books ---------- */
+
+function load(o: OpenedProject): void {
+  data = { project: o.project, scenes: o.scenes }
+  bookPath = o.path
+  states.clear()
+  dirtyScenes.clear()
+  dirtyProject = false
+  // Drop binder entries whose scene files are missing, but say so.
+  for (const c of P().binder) c.scenes = c.scenes.filter((s) => data!.scenes[s.id])
+  P().binder = P().binder.filter((c) => c.scenes.length)
+  if (!P().binder.length) {
+    const c = newChapter('Chapter title', [])
+    c.scenes.push(addSceneFile())
+    P().binder.push(c)
+    dirtyProject = true
+  }
+  if (o.problems.length) toast(`${o.problems.length} scene file(s) could not be read and were left out. They are still in the book folder.`)
+  $('#welcome').hidden = true
+  $('#fwhere').textContent = `Saved automatically to ${o.path}`
+  syncForm()
+  applyVars()
+  setMode(P().view.mode)
+  setBinder(P().view.binder)
+  const first = P().binder[0].scenes[0].id
+  cur = { chapter: '', scene: '' }
+  openScene(first)
+  render()
+  loadFont(S().font, S().size).then(render)
+  status('Opened ' + o.project.title)
+  document.title = `${o.project.title} · ${APP_NAME}`
+  if (dirtyProject) scheduleSave()
+}
+
+async function guard(): Promise<void> {
+  if (data) await saveNow()
+}
+async function newBook(): Promise<void> {
+  await guard()
+  const title = await ask('What is the book called? You’ll choose where to save it next.', 'Next', { input: 'Untitled book', label: 'Title' })
+  if (title === null) return
+  const d = newProject(title.trim() || 'Untitled book', data ? P().author : '')
+  const o = await api.createProject(d).catch(fail('Couldn’t create the book'))
+  if (o) load(o)
+}
+async function openBook(): Promise<void> {
+  await guard()
+  const o = await api.openProjectDialog().catch(fail('Couldn’t open the book'))
+  if (o) load(o)
+}
+async function importDraft(): Promise<void> {
+  const f = await api.importFile().catch(fail('Couldn’t read the file'))
+  if (!f) return
+  let r: ReturnType<typeof parseImport>
+  try {
+    r = parseImport(f.name, f.text)
+  } catch (e) {
+    return fail('Couldn’t import ' + f.name)(e)
+  }
+  if (r.project) {
+    await guard()
+    toast(`“${f.name}” is a whole book. Choose where to save it as a ${APP_NAME} book.`)
+    const o = await api.createProject(r.project).catch(fail('Couldn’t create the book'))
+    if (o) load(o)
+    return
+  }
+  if (!r.chapters?.length) return void toast('Nothing to import in that file.')
+  if (!data) {
+    const d = newProject(safeName(f.name.replace(/\.[^.]+$/, '')))
+    d.project.binder = r.chapters
+    d.scenes = Object.fromEntries(r.scenes!.map((s) => [s.id, s]))
+    const o = await api.createProject(d).catch(fail('Couldn’t create the book'))
+    if (o) load(o)
+    return
+  }
+  const before = JSON.stringify(P().binder)
+  for (const s of r.scenes!) {
+    data.scenes[s.id] = s
+    dirtyScenes.add(s.id)
+  }
+  P().binder.push(...r.chapters)
+  afterBinderChange()
+  openScene(r.chapters[0].scenes[0].id, 0)
+  toast(`Added ${r.chapters.length} chapter(s) from ${f.name}.`, () => {
+    P().binder = JSON.parse(before)
+    afterBinderChange()
+  })
+}
+
+async function showWelcome(): Promise<void> {
+  $('#welcome').hidden = false
+  $('#wver').textContent = `${APP_NAME} ${__APP_VERSION__} · free software under the GNU GPL v3`
+  const list = await api.listRecent().catch(() => [])
+  $('#wrech').hidden = !list.length
+  const box = $('#wrecent')
+  box.innerHTML = ''
+  for (const r of list) {
+    const b = document.createElement('button')
+    b.innerHTML = `${esc(r.title)}<small>${esc(r.path)}</small>`
+    b.onclick = async (): Promise<void> => {
+      const o = await api.openRecent(r.path).catch(fail('Couldn’t open the book'))
+      if (o) load(o)
+    }
+    box.append(b)
+  }
+}
+$('#wnew').onclick = (): void => void newBook()
+$('#wopen').onclick = (): void => void openBook()
+$('#wimp').onclick = (): void => void importDraft()
+$('#fnew').onclick = (): void => void newBook()
+$('#fopen').onclick = (): void => void openBook()
+$('#fimp').onclick = (): void => void importDraft()
+$('#fsave').onclick = (): void => void saveNow()
+$('#fshow').onclick = (): void => void api.showProjectFolder()
+
+/* ---------- export ---------- */
+
+async function exportPdf(): Promise<void> {
+  if (!data) return
+  render()
+  status('Making PDF…')
+  const root = document.documentElement
+  const vars = bookVars(S())
+  const p = await api
+    .exportPdf({
+      title: P().title,
+      width: S().w,
+      height: S().h,
+      rootClass: Object.entries(vars.classes)
+        .filter(([, v]) => v)
+        .map(([k]) => k)
+        .join(' '),
+      rootStyle: Object.entries(vars.style)
+        .map(([k, v]) => `${k}:${v}`)
+        .join(';'),
+      pages: PAGES.map((pg) => {
+        const c = pg.el.cloneNode(true) as HTMLElement
+        c.classList.remove('cur')
+        return c.outerHTML
+      }).join('')
+    })
+    .catch(fail('PDF export failed'))
+  void root
+  if (p) status('Exported ' + p.split(/[\\/]/).pop())
+  else status('Export cancelled')
+}
+async function exportDocx(): Promise<void> {
+  if (!data) return
+  status('Making Word file…')
+  try {
+    const { blocks } = bookBlocks(data)
+    const bytes = await buildDocx({ blocks, settings: S(), title: P().title, author: P().author })
+    const p = await api.saveExport(P().title, 'docx', bytes)
+    status(p ? 'Exported ' + p.split(/[\\/]/).pop() : 'Export cancelled')
+  } catch (e) {
+    fail('Word export failed')(e)
+  }
+}
+async function exportText(): Promise<void> {
+  if (!data) return
+  try {
+    const p = await api.saveExport(P().title, 'txt', buildText(bookBlocks(data).blocks))
+    status(p ? 'Exported ' + p.split(/[\\/]/).pop() : 'Export cancelled')
+  } catch (e) {
+    fail('Text export failed')(e)
+  }
+}
+$('#xpdf').onclick = (): void => void exportPdf()
+$('#xdocx').onclick = (): void => void exportDocx()
+$('#xtxt').onclick = (): void => void exportText()
+
+/* ---------- menu ---------- */
+
+api.onMenu((a: MenuAction) => {
+  const needBook = !['new', 'open', 'import', 'about'].includes(a)
+  if (needBook && !data) return
+  switch (a) {
+    case 'new':
+      return void newBook()
+    case 'open':
+      return void openBook()
+    case 'import':
+      return void importDraft()
+    case 'save':
+      return void saveNow()
+    case 'show-folder':
+      return void api.showProjectFolder()
+    case 'export-pdf':
+      return void exportPdf()
+    case 'export-docx':
+      return void exportDocx()
+    case 'export-text':
+      return void exportText()
+    case 'setup':
+      return void $('#bsetup').click()
+    case 'view-write':
+      return (setMode('write'), projectChanged())
+    case 'view-both':
+      return (setMode('both'), projectChanged())
+    case 'view-pages':
+      return (setMode('pages'), projectChanged())
+    case 'toggle-binder':
+      return (setBinder(!P().view.binder), projectChanged())
+    case 'add-chapter':
+      return addChapter()
+    case 'add-scene':
+      return addScene()
+    case 'about':
+      return void ask(
+        `${APP_NAME} ${__APP_VERSION__}\n\nA free, open-source word processor for writing books. Licensed under the GNU General Public License v3 or later. Typefaces are under the SIL Open Font License.`,
+        'Close'
+      )
+  }
+})
+
+/* ---------- start ---------- */
+
+mountEditor()
+document.fonts.addEventListener?.('loadingdone', () => data && schedule(50))
+void showWelcome()
+
+// Test hook (used by the automated end-to-end tests only).
+;(window as unknown as Record<string, unknown>).__galleyTest = {
+  pages: () => PAGES.length,
+  state: () => ({ cur, data, bookPath }),
+  render,
+  saveNow,
+  exportPdf,
+  exportDocx,
+  importDraft,
+  newBook,
+  splitScene,
+  addChapter,
+  addScene,
+  openScene
+}

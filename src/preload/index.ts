@@ -1,0 +1,42 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type { GalleyApi, MenuAction } from '../shared/api'
+
+// Electron wraps errors thrown in ipcMain.handle as
+// "Error invoking remote method 'x': Error: message". Keep only the message.
+const call = async <T>(channel: string, ...args: unknown[]): Promise<T> => {
+  try {
+    return (await ipcRenderer.invoke(channel, ...args)) as T
+  } catch (e) {
+    const msg = String((e as Error).message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+    throw new Error(msg)
+  }
+}
+
+const api: GalleyApi = {
+  platform: process.platform,
+  createProject: (data) => call('project:create', data),
+  openProjectDialog: () => call('project:open-dialog'),
+  openRecent: (p) => call('project:open-recent', p),
+  listRecent: () => call('project:recent'),
+  writeProject: (p) => call('project:write', p),
+  writeScene: (s) => call('scene:write', s),
+  trashScene: (id) => call('scene:trash', id),
+  showProjectFolder: () => call('project:show'),
+  importFile: () => call('file:import'),
+  saveExport: (name, kind, data) => call('file:save-export', name, kind, data),
+  exportPdf: (req) => call('file:export-pdf', req),
+  onMenu: (cb) => {
+    ipcRenderer.on('menu', (_e, a: MenuAction) => cb(a))
+  },
+  onFlush: (cb) => {
+    ipcRenderer.on('flush', async () => {
+      try {
+        await cb()
+      } finally {
+        ipcRenderer.send('flush-done')
+      }
+    })
+  }
+}
+
+contextBridge.exposeInMainWorld('galley', api)

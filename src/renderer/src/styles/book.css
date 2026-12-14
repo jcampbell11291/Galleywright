@@ -1,0 +1,52 @@
+/* Book pages: shared by the app's page preview and the PDF exporter. */
+.page{width:calc(var(--w) * 1in);height:calc(var(--h) * 1in);position:relative;background:#fffffd;color:#1b1a1c;flex:none;font-family:var(--font),Georgia,serif;font-size:var(--fs);line-height:var(--lh);overflow:hidden;font-kerning:normal;font-variant-ligatures:common-ligatures}
+.page .body{position:absolute;top:calc(var(--mt) * 1in);bottom:calc(var(--mb) * 1in)}
+.page.recto .body,.page.recto .hd,.page.recto .ft{left:calc(var(--mi) * 1in);right:calc(var(--mo) * 1in)}
+.page.verso .body,.page.verso .hd,.page.verso .ft{left:calc(var(--mo) * 1in);right:calc(var(--mi) * 1in)}
+.flow{display:flow-root;hyphens:manual;-webkit-hyphens:manual}
+.flow p{margin:0;text-indent:var(--ind);text-align:var(--align);orphans:1;widows:1}
+.flow p.noind,.flow p.cont{text-indent:0}
+.just .flow .split{text-align-last:justify}
+.flow h2{font-size:1.1em;font-weight:400;font-style:italic;text-align:center;margin:var(--lh) 0 calc(var(--lh) * .5);line-height:var(--lh)}
+.flow blockquote{margin:calc(var(--lh) * .5) 1.6em;font-size:.94em;text-align:var(--align)}
+.flow blockquote.cont{margin-top:0}
+.flow blockquote.split{margin-bottom:0}
+.flow p.epi{margin:0 2.2em;font-style:italic;text-indent:0;text-align:left}
+.flow p.attr{text-indent:0;text-align:right;margin:0 2.2em var(--lh);font-variant:small-caps}
+.flow p.attr::before{content:"— "}
+.flow .orn{text-align:center;margin:calc(var(--lh) * .5) 0;text-indent:0}
+
+/* Chapter openings */
+.opener{padding-top:calc((var(--h) - var(--mt) - var(--mb)) * 1in * var(--sink));margin-bottom:calc(var(--lh) * 2)}
+.opener.classic{text-align:center}
+.opener.classic .cn{font-variant:small-caps;letter-spacing:.14em;margin-bottom:calc(var(--lh) * .6)}
+.opener.classic .ct{font-size:1.75em;line-height:1.15}
+.opener.classic .slug{margin-top:calc(var(--lh) * .5);font-size:.87em;font-variant:all-small-caps;letter-spacing:.14em}
+.opener.modern{text-align:left}
+.opener.modern .num{font-size:7.5em;line-height:1;font-weight:400}
+.opener.modern .rule{width:3.2em;height:1px;background:currentColor;margin:1.33em 0 1.2em}
+.opener.modern .ct{font-size:1.2em;line-height:1.3;letter-spacing:.24em;text-transform:uppercase;font-weight:500}
+.opener.modern .slug{margin-top:.67em;font-size:.87em;line-height:1.4;font-variant:all-small-caps;letter-spacing:.14em;color:#3a3631}
+.opener.modern + p.epi,.opener.modern + p.epi + p.attr{margin-left:0}
+
+.flow p.dc::first-letter{-webkit-initial-letter:var(--dcn);initial-letter:var(--dcn);margin-inline-end:.07em;font-weight:400}
+.flow p.rc::first-letter{-webkit-initial-letter:3 1;initial-letter:3 1;margin-inline-end:.03em}
+@supports not ((initial-letter:2) or (-webkit-initial-letter:2)){
+ .flow p.dc::first-letter{float:left;font-size:calc(var(--lh) * (var(--dcn) - 1) / .68 + var(--fs));line-height:.82;margin:.06em .08em 0 0}
+ .flow p.rc::first-letter{font-size:2.4em;line-height:1}
+}
+.lead .flow p.first::first-line{font-variant:small-caps;letter-spacing:.05em}
+
+.page .hd,.page .ft{position:absolute;font-size:.82em;line-height:1.2;text-align:center;white-space:nowrap}
+.page .hd{top:calc(var(--mt) * .42in)}
+.page .ft{bottom:calc(var(--mb) * .42in)}
+.page .rh.hsc{font-variant:small-caps;letter-spacing:.1em}
+.page .rh.hit{font-style:italic}
+.page .fo{position:absolute;top:0}
+.page.recto .fo.out{right:0}
+.page.verso .fo.out{left:0}
+.page .ft .fo.mid{position:static}
+.sc{font-variant:small-caps;letter-spacing:.03em}
+.al-l{text-align:left!important;text-indent:0!important}
+.al-c{text-align:center!important;text-indent:0!important}
+.al-r{text-align:right!important;text-indent:0!important}

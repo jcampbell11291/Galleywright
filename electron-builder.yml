@@ -1,0 +1,36 @@
+appId: io.github.jcampbell11291.galleywright
+productName: Galleywright
+copyright: Copyright © 2026 James Campbell. Licensed under the GNU GPL v3 or later.
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+  - LICENSE
+extraResources:
+  - from: THIRD-PARTY-NOTICES.md
+    to: THIRD-PARTY-NOTICES.md
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: zip
+      arch: [x64]
+  # Unsigned for now. Signing (Azure Artifact Signing) is a later step.
+  signAndEditExecutable: true
+  artifactName: Galleywright-${version}-win-${arch}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  license: LICENSE
+  artifactName: Galleywright-Setup-${version}.${ext}
+publish:
+  provider: github
+  owner: jcampbell11291
+  repo: electron
+  releaseType: draft

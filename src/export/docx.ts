@@ -1,0 +1,284 @@
+// Word export: hand-built WordprocessingML, one section per chapter, ported
+// from the v1 page. Reads the same block list as the page preview.
+import JSZip from 'jszip'
+import { chapterLabel, type BookSettings } from '../core/model'
+
+type Fmt = { b?: 1; i?: 1; u?: 1; s?: 1; sc?: 1; caps?: 1; sz?: number; spacing?: number }
+type Run = [string, Fmt]
+
+const X = (s: string): string => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+// Characters that XML 1.0 forbids would make Word refuse the file.
+const XT = (s: string): string => X(s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, ''))
+
+export interface DocxInput {
+  blocks: HTMLElement[]
+  settings: BookSettings
+  title: string
+  author: string
+}
+
+export async function buildDocx({ blocks, settings: S, title, author }: DocxInput): Promise<Uint8Array> {
+  const tw = (inch: number): number => Math.round(inch * 1440)
+  const hp = (pt: number): number => Math.round(pt * 2)
+  const line = Math.round(S.size * S.lead * 20)
+  const em = Math.round(S.size * 20)
+  const run = (t: string, f: Fmt = {}): string =>
+    t
+      ? `<w:r><w:rPr>${f.b ? '<w:b/>' : ''}${f.i ? '<w:i/>' : ''}${f.u ? '<w:u w:val="single"/>' : ''}${f.s ? '<w:strike/>' : ''}${f.caps ? '<w:caps/>' : ''}${f.sc ? '<w:smallCaps/>' : ''}${f.spacing ? `<w:spacing w:val="${f.spacing}"/>` : ''}${f.sz ? `<w:sz w:val="${f.sz}"/><w:szCs w:val="${f.sz}"/>` : ''}</w:rPr><w:t xml:space="preserve">${XT(t)}</w:t></w:r>`
+      : ''
+  function runs(node: Node, f: Fmt = {}, out: Run[] = []): Run[] {
+    for (const n of Array.from(node.childNodes)) {
+      if (n.nodeType === 3) {
+        out.push([(n as Text).data.replace(/­/g, ''), { ...f }])
+        continue
+      }
+      if (n.nodeName === 'BR') {
+        out.push(['\n', f])
+        continue
+      }
+      const g: Fmt = { ...f }
+      const t = n.nodeName
+      if (t === 'B' || t === 'STRONG') g.b = 1
+      if (t === 'I' || t === 'EM') g.i = 1
+      if (t === 'U') g.u = 1
+      if (t === 'S') g.s = 1
+      if ((n as Element).classList?.contains('sc')) g.sc = 1
+      runs(n, g, out)
+    }
+    return out
+  }
+  const runsXML = (rs: Run[]): string => rs.map(([t, f]) => (t === '\n' ? '<w:r><w:br/></w:r>' : run(t, f))).join('')
+  const para = (style: string, body: string, extra = ''): string => `<w:p><w:pPr><w:pStyle w:val="${style}"/>${extra}</w:pPr>${body}</w:p>`
+  const hdrs: Record<string, { name: string; kind: string; xml: string }> = {}
+  let hid = 0
+  const part = (kind: string, xml: string): string => {
+    const id = 'rIdH' + ++hid
+    const name = kind + hid + '.xml'
+    hdrs[id] = { name, kind, xml }
+    return id
+  }
+  const tabs = `<w:tabs><w:tab w:val="center" w:pos="${tw((S.w - S.mi - S.mo) / 2)}"/><w:tab w:val="right" w:pos="${tw(S.w - S.mi - S.mo)}"/></w:tabs>`
+  const fld = '<w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple>'
+  const hstyle: Fmt = S.headStyle === 'sc' ? { sc: 1 } : S.headStyle === 'it' ? { i: 1 } : {}
+  const hfXML = (kind: string, inner: string): string =>
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:${kind} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${inner}</w:${kind}>`
+  const headTxt = (k: string, chap: string): string => (k === 'chapter' ? chap : k === 'title' ? title : k === 'author' ? author : '')
+  function headerFor(odd: boolean, chap: string): string {
+    const t = headTxt(odd ? S.headRecto : S.headVerso, chap)
+    const r = run(t, { ...hstyle, sz: hp(S.size * 0.82) })
+    if (S.folio === 'to')
+      return `<w:p><w:pPr><w:pStyle w:val="HeaderBW"/>${tabs}</w:pPr>${odd ? `<w:r><w:tab/></w:r>${r}<w:r><w:tab/></w:r>${fld}` : `${fld}<w:r><w:tab/></w:r>${r}`}</w:p>`
+    return `<w:p><w:pPr><w:pStyle w:val="HeaderBW"/><w:jc w:val="center"/></w:pPr>${r}</w:p>`
+  }
+  function footerFor(odd: boolean, first: boolean): string {
+    if (S.folio === 'none' || (first && !S.openerFolio)) return '<w:p/>'
+    if (S.folio === 'to') return first ? `<w:p><w:pPr><w:pStyle w:val="HeaderBW"/><w:jc w:val="center"/></w:pPr>${fld}</w:p>` : '<w:p/>'
+    const jc = S.folio === 'bc' ? 'center' : odd ? 'right' : 'left'
+    return `<w:p><w:pPr><w:pStyle w:val="HeaderBW"/><w:jc w:val="${jc}"/></w:pPr>${fld}</w:p>`
+  }
+  function sectPr(chap: string, first: boolean): string {
+    const ho = part('header', hfXML('hdr', headerFor(true, chap)))
+    const he = part('header', hfXML('hdr', headerFor(false, chap)))
+    const hf = part('header', hfXML('hdr', S.openerHead ? headerFor(true, chap) : '<w:p/>'))
+    const fo = part('footer', hfXML('ftr', footerFor(true, false)))
+    const fe = part('footer', hfXML('ftr', footerFor(false, false)))
+    const ff = part('footer', hfXML('ftr', footerFor(true, true)))
+    return `<w:sectPr><w:headerReference w:type="default" r:id="${ho}"/><w:headerReference w:type="even" r:id="${he}"/><w:headerReference w:type="first" r:id="${hf}"/><w:footerReference w:type="default" r:id="${fo}"/><w:footerReference w:type="even" r:id="${fe}"/><w:footerReference w:type="first" r:id="${ff}"/><w:type w:val="${first || !S.recto ? 'nextPage' : 'oddPage'}"/><w:pgSz w:w="${tw(S.w)}" w:h="${tw(S.h)}"/><w:pgMar w:top="${tw(S.mt)}" w:right="${tw(S.mo)}" w:bottom="${tw(S.mb)}" w:left="${tw(S.mi)}" w:header="${tw(S.mt * 0.42)}" w:footer="${tw(S.mb * 0.42)}" w:gutter="0"/><w:titlePg/></w:sectPr>`
+  }
+
+  const secs: { chap: string; paras: string[] }[] = []
+  let cur = { chap: '', paras: [] as string[] }
+  secs.push(cur)
+  let noind = true
+  let drop = false
+  const sinkTw = Math.round((S.h - S.mt - S.mb) * 72 * (S.sink / 100) * 20)
+  for (const b of blocks) {
+    const t = b.tagName
+    if (t === 'H1') {
+      if (cur.paras.length) {
+        cur = { chap: '', paras: [] }
+        secs.push(cur)
+      }
+      const titleText = (b.textContent || '').trim()
+      const num = b.dataset.num ? +b.dataset.num : 0
+      const slug = (b.dataset.slug || '').trim()
+      cur.chap = titleText
+      if (num || titleText) {
+        if (S.opening === 'modern') {
+          let first = true
+          const before = (): string => {
+            const v = first ? `<w:spacing w:before="${sinkTw}"/>` : ''
+            first = false
+            return v
+          }
+          if (num) {
+            cur.paras.push(para('ChapterNumber', run(String(num)), before()))
+            cur.paras.push(para('ChapterRule', ''))
+          }
+          if (titleText) cur.paras.push(para('ChapterTitleModern', run(titleText, { caps: 1, spacing: Math.round(S.size * 1.2 * 0.24 * 20) }), before()))
+          if (slug) cur.paras.push(para('ChapterSlug', run(slug, { sc: 1 }), before()))
+        } else {
+          const lab = num ? chapterLabel(num, S.chLabel) : ''
+          cur.paras.push(para('ChapterLabel', lab ? run(lab, { sc: 1 }) : '', `<w:spacing w:before="${sinkTw}" w:after="${Math.round(line * 0.6)}"/>`))
+          if (titleText) cur.paras.push(para('ChapterTitle', run(titleText)))
+          if (slug) cur.paras.push(para('ChapterSlug', run(slug, { sc: 1 }), '<w:jc w:val="center"/>'))
+        }
+        // Space between the opening and the text, as on screen.
+        cur.paras.push(para('OpenerGap', ''))
+      }
+      drop = true
+      noind = true
+      continue
+    }
+    if (t === 'HR') {
+      if (b.classList.contains('pb')) cur.paras.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
+      else cur.paras.push(para('SceneBreak', run(S.orn || ' ')))
+      noind = true
+      continue
+    }
+    const al = b.classList.contains('al-c') ? 'center' : b.classList.contains('al-r') ? 'right' : b.classList.contains('al-l') ? 'left' : ''
+    const jc = al ? `<w:jc w:val="${al}"/><w:ind w:firstLine="0"/>` : ''
+    if (t === 'H2') {
+      cur.paras.push(para('SectionHeading', runsXML(runs(b)), jc))
+      noind = true
+      continue
+    }
+    if (t === 'BLOCKQUOTE') {
+      cur.paras.push(para('BlockQuote', runsXML(runs(b)), jc))
+      noind = true
+      continue
+    }
+    if (b.classList.contains('epi')) {
+      cur.paras.push(para('Epigraph', runsXML(runs(b)), jc))
+      noind = true
+      continue
+    }
+    if (b.classList.contains('attr')) {
+      cur.paras.push(para('EpigraphSource', run('— ') + runsXML(runs(b)), jc))
+      noind = true
+      continue
+    }
+    let rs = runs(b)
+    if (!(b.textContent || '').trim()) {
+      cur.paras.push(para('BodyText', ''))
+      noind = true
+      continue
+    }
+    let pre = ''
+    if (drop && S.opening === 'classic' && S.dropcap !== 'none') {
+      const ft = rs.findIndex(([x]) => x.trim())
+      const [x, f] = rs[ft]
+      const k = x.search(/\S/)
+      const m = (x.slice(k).match(/^[“"'‘(]*./u) || [x.charAt(k)])[0]
+      rs = [...rs.slice(0, ft), [x.slice(0, k), f], [x.slice(k + m.length), f], ...rs.slice(ft + 1)]
+      if (S.dropcap === 'raised') pre = run(m, { ...f, sz: hp(S.size * 2.6) })
+      else {
+        const n = +S.dropcap
+        cur.paras.push(
+          `<w:p><w:pPr><w:pStyle w:val="BodyFirst"/><w:framePr w:dropCap="drop" w:lines="${n}" w:wrap="around" w:vAnchor="text" w:hAnchor="text"/><w:spacing w:line="${line * n}" w:lineRule="exact"/></w:pPr>${run(m, { sz: hp(S.size * S.lead * n * 0.92) })}</w:p>`
+        )
+      }
+    }
+    if (drop && S.leadin) {
+      // Word has no "first line" style, so the first six words stand in for it.
+      let left = 6
+      rs = rs.flatMap(([x, f]): Run[] => {
+        if (left <= 0 || x === '\n') return [[x, f]]
+        let out = ''
+        let rest = ''
+        for (const p of x.split(/(\s+)/)) {
+          if (left > 0) {
+            out += p
+            if (p.trim()) left--
+          } else rest += p
+        }
+        return [
+          [out, { ...f, sc: 1 }],
+          [rest, f]
+        ]
+      })
+    }
+    cur.paras.push(para(noind ? 'BodyFirst' : 'BodyText', pre + runsXML(rs), jc))
+    drop = false
+    noind = false
+  }
+
+  const body = secs
+    .map((s, i) => {
+      const last = i === secs.length - 1
+      const sp = sectPr(s.chap, i === 0)
+      if (last) return s.paras.join('') + sp
+      const ps = s.paras.length ? s.paras : ['<w:p/>']
+      const lp = ps[ps.length - 1]
+      const withSect = lp.startsWith('<w:p><w:pPr>') ? lp.replace('</w:pPr>', sp + '</w:pPr>') : `<w:p><w:pPr>${sp}</w:pPr></w:p>`
+      return lp.startsWith('<w:p><w:pPr>') ? ps.slice(0, -1).join('') + withSect : ps.join('') + withSect
+    })
+    .join('')
+  const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+  const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${NS}><w:body>${body}</w:body></w:document>`
+  const ind = Math.round(S.indent * em)
+  const st = (id: string, name: string, ppr: string, rpr = '', based = 'Normal', next = ''): string =>
+    `<w:style w:type="paragraph" w:customStyle="1" w:styleId="${id}"><w:name w:val="${name}"/><w:basedOn w:val="${based}"/>${next ? `<w:next w:val="${next}"/>` : ''}<w:qFormat/><w:pPr>${ppr}</w:pPr><w:rPr>${rpr}</w:rPr></w:style>`
+  const exact = (pt: number): string => `<w:spacing w:line="${Math.round(pt * 20)}" w:lineRule="exact"/>`
+  const font = X(S.font)
+  const styles =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:cs="${font}" w:eastAsia="${font}"/><w:sz w:val="${hp(S.size)}"/><w:szCs w:val="${hp(S.size)}"/><w:lang w:val="en-US"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="${line}" w:lineRule="exact"/></w:pPr></w:pPrDefault></w:docDefaults>` +
+    `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr>${S.widows ? '<w:widowControl/>' : '<w:widowControl w:val="0"/>'}<w:jc w:val="${S.align === 'justify' ? 'both' : 'left'}"/></w:pPr></w:style>` +
+    st('BodyText', 'Body Text', `<w:ind w:firstLine="${ind}"/>`, '', 'Normal', 'BodyText') +
+    st('BodyFirst', 'Body Text First', '<w:ind w:firstLine="0"/>', '', 'Normal', 'BodyText') +
+    st('ChapterLabel', 'Chapter Label', '<w:keepNext/><w:jc w:val="center"/>', '<w:spacing w:val="40"/>', 'Normal', 'ChapterTitle') +
+    st('ChapterTitle', 'Chapter Title', `<w:keepNext/><w:jc w:val="center"/>${exact(S.size * 1.75 * 1.15)}<w:outlineLvl w:val="0"/>`, `<w:sz w:val="${hp(S.size * 1.75)}"/>`, 'Normal', 'BodyFirst') +
+    st('ChapterNumber', 'Chapter Number', `<w:keepNext/><w:jc w:val="left"/>${exact(S.size * 7.5)}`, `<w:sz w:val="${hp(S.size * 7.5)}"/><w:szCs w:val="${hp(S.size * 7.5)}"/>`, 'Normal', 'ChapterTitleModern') +
+    st('ChapterRule', 'Chapter Rule', `<w:keepNext/><w:spacing w:before="${Math.round(S.size * 1.33 * 20)}" w:line="20" w:lineRule="exact"/><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/></w:pBdr><w:ind w:right="${tw(S.w - S.mi - S.mo) - Math.round(S.size * 3.2 * 20)}"/>`, '<w:sz w:val="2"/>', 'Normal', 'ChapterTitleModern') +
+    st('ChapterTitleModern', 'Chapter Title (modern)', `<w:keepNext/><w:jc w:val="left"/><w:spacing w:before="${Math.round(S.size * 1.2 * 20)}" w:line="${Math.round(S.size * 1.2 * 1.3 * 20)}" w:lineRule="exact"/><w:outlineLvl w:val="0"/>`, `<w:sz w:val="${hp(S.size * 1.2)}"/>`, 'Normal', 'ChapterSlug') +
+    st('ChapterSlug', 'Chapter Time and Place', `<w:keepNext/><w:jc w:val="left"/><w:spacing w:before="${Math.round(S.size * 0.8 * 20)}"/>`, `<w:spacing w:val="20"/><w:sz w:val="${hp(S.size * 0.87)}"/>`, 'Normal', 'BodyFirst') +
+    st('OpenerGap', 'Chapter Opening Space', `<w:keepNext/><w:spacing w:line="${line * 2}" w:lineRule="exact"/>`, '', 'Normal', 'BodyFirst') +
+    st('SectionHeading', 'Section Heading', `<w:keepNext/><w:jc w:val="center"/><w:spacing w:before="${line}" w:after="${Math.round(line / 2)}"/><w:outlineLvl w:val="1"/>`, `<w:i/><w:sz w:val="${hp(S.size * 1.1)}"/>`, 'Normal', 'BodyFirst') +
+    st('BlockQuote', 'Block Quote', `<w:ind w:left="${Math.round(1.6 * em)}" w:right="${Math.round(1.6 * em)}"/><w:spacing w:before="${Math.round(line / 2)}" w:after="${Math.round(line / 2)}"/>`, `<w:sz w:val="${hp(S.size * 0.94)}"/>`, 'Normal', 'BodyFirst') +
+    st('Epigraph', 'Epigraph', `<w:keepNext/><w:ind w:left="${S.opening === 'modern' ? 0 : Math.round(2.2 * em)}" w:right="${Math.round(2.2 * em)}"/><w:jc w:val="left"/>`, '<w:i/>', 'Normal', 'EpigraphSource') +
+    st('EpigraphSource', 'Epigraph Source', `<w:ind w:left="${Math.round(2.2 * em)}" w:right="${Math.round(2.2 * em)}"/><w:jc w:val="right"/><w:spacing w:after="${line}"/>`, '<w:smallCaps/>', 'Normal', 'BodyFirst') +
+    st('SceneBreak', 'Scene Break', `<w:jc w:val="center"/><w:spacing w:before="${Math.round(line / 2)}" w:after="${Math.round(line / 2)}"/>`, '', 'Normal', 'BodyFirst') +
+    st('HeaderBW', 'Running Head', '<w:jc w:val="center"/>', `<w:sz w:val="${hp(S.size * 0.82)}"/>`) +
+    `</w:styles>`
+  const settings = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:mirrorMargins/>${S.hyph ? '<w:autoHyphenation/>' : ''}<w:evenAndOddHeaders/><w:defaultTabStop w:val="720"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`
+  const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdT" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>${Object.entries(hdrs)
+    .map(([id, h]) => `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${h.kind}" Target="${h.name}"/>`)
+    .join('')}</Relationships>`
+  const ct = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${Object.values(
+    hdrs
+  )
+    .map((h) => `<Override PartName="/word/${h.name}" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${h.kind}+xml"/>`)
+    .join('')}</Types>`
+  const core = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${XT(title)}</dc:title><dc:creator>${XT(author)}</dc:creator></cp:coreProperties>`
+  const z = new JSZip()
+  z.file('[Content_Types].xml', ct)
+  z.file(
+    '_rels/.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`
+  )
+  z.file('docProps/core.xml', core)
+  z.file('word/document.xml', doc)
+  z.file('word/styles.xml', styles)
+  z.file('word/settings.xml', settings)
+  z.file('word/_rels/document.xml.rels', rels)
+  for (const h of Object.values(hdrs)) z.file('word/' + h.name, h.xml)
+  return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
+}
+
+/** Plain text with Markdown-style chapter marks, as v1 exported. */
+export function buildText(blocks: HTMLElement[]): string {
+  return blocks
+    .map((b) => {
+      const t = (b.textContent || '').replace(/­/g, '')
+      if (b.tagName === 'HR') return b.classList.contains('pb') ? '' : '* * *'
+      if (b.tagName === 'H1') {
+        const head = [b.dataset.num ? `Chapter ${b.dataset.num}` : '', t].filter(Boolean).join(': ')
+        return '# ' + head + (b.dataset.slug ? '\n\n' + b.dataset.slug : '')
+      }
+      if (b.tagName === 'H2') return '## ' + t
+      if (b.tagName === 'BLOCKQUOTE') return '> ' + t
+      return t
+    })
+    .filter((x, i, a) => x || (i > 0 && a[i - 1]))
+    .join('\n\n')
+}
