@@ -1,7 +1,7 @@
 import { baseKeymap, setBlockType, toggleMark, chainCommands, exitCode } from 'prosemirror-commands'
 import { dropCursor } from 'prosemirror-dropcursor'
 import { gapCursor } from 'prosemirror-gapcursor'
-import { history, redo, undo } from 'prosemirror-history'
+import { closeHistory, history, redo, redoDepth, undo, undoDepth } from 'prosemirror-history'
 import { ellipsis, emDash, inputRules, smartQuotes } from 'prosemirror-inputrules'
 import { keymap } from 'prosemirror-keymap'
 import { Fragment, Node as PMNode, Slice, type MarkType } from 'prosemirror-model'
@@ -191,7 +191,7 @@ export function insertPageBreak(state: EditorState, dispatch?: (tr: Transaction)
   return true
 }
 
-export { undo, redo }
+export { undo, redo, undoDepth, redoDepth, closeHistory }
 
 /** Put the cursor at the start of the top-level block with this index. */
 export function focusBlock(view: EditorView, index: number): void {

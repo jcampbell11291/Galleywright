@@ -1,0 +1,498 @@
+// What Claude can do with a Galleywright book through the MCP server. Each
+// call reads the files fresh, so it sees whatever the app last saved, and
+// every scene Claude changes gets a snapshot first, so the writer can compare
+// and restore. Nothing here deletes anything.
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {
+  ID_RE,
+  chapterLabel,
+  docText,
+  mentions,
+  migrateCase,
+  migrateEntry,
+  newCase,
+  newChapter,
+  newEntry,
+  newId,
+  newScene,
+  newSnapshot,
+  now,
+  sceneLabel,
+  sceneWords,
+  type CaseFile,
+  type ChapterEntry,
+  type GlossaryEntry,
+  type ProjectData,
+  type SceneFile
+} from '../core/model'
+import { commentQuotes, docToMarkup, markComment, markupToDoc, replaceText } from '../editor/textops'
+import { isProjectFolder, listSnapshots, readProjectFolder, readScene, writeCase, writeEntry, writeProject, writeScene, writeSnapshot } from '../main/store'
+
+/* ---------- finding the book ---------- */
+
+/** The folder where the app keeps its recent-books list (Electron's userData for "Galleywright"). */
+export function appDataDir(): string {
+  if (process.env.GALLEY_USERDATA) return process.env.GALLEY_USERDATA
+  const home = os.homedir()
+  const base =
+    process.platform === 'win32'
+      ? process.env.APPDATA || path.join(home, 'AppData', 'Roaming')
+      : process.platform === 'darwin'
+        ? path.join(home, 'Library', 'Application Support')
+        : process.env.XDG_CONFIG_HOME || path.join(home, '.config')
+  return path.join(base, 'Galleywright')
+}
+
+/** A folder the person chose in Claude Desktop's settings for this extension, if any. */
+const configured = (): string => {
+  const v = (process.env.GALLEY_BOOK || '').trim()
+  return v && !v.startsWith('${') ? v : ''
+}
+
+export interface BookRef {
+  path: string
+  title: string
+  opened: string
+}
+
+/** Books Claude may open: the configured folder, and the app's recent books that still exist. */
+export async function listBooks(): Promise<BookRef[]> {
+  const out: BookRef[] = []
+  const conf = configured()
+  if (conf) {
+    // A folder that holds books (not a book itself) offers each book in it.
+    if (await isProjectFolder(conf)) out.push({ path: conf, title: await titleOf(conf), opened: '' })
+    else
+      for (const n of await fs.readdir(conf).catch(() => [] as string[])) {
+        const p = path.join(conf, n)
+        if (n.endsWith('.galley') && (await isProjectFolder(p))) out.push({ path: p, title: await titleOf(p), opened: '' })
+      }
+  }
+  try {
+    const list = JSON.parse(await fs.readFile(path.join(appDataDir(), 'recent.json'), 'utf8'))
+    if (Array.isArray(list))
+      for (const r of list)
+        if (r && typeof r.path === 'string' && !out.some((b) => b.path === r.path) && (await isProjectFolder(r.path)))
+          out.push({ path: r.path, title: typeof r.title === 'string' ? r.title : path.basename(r.path), opened: String(r.opened || '') })
+  } catch {
+    /* the app hasn't opened a book on this computer yet */
+  }
+  return out
+}
+
+async function titleOf(dir: string): Promise<string> {
+  try {
+    const j = JSON.parse(await fs.readFile(path.join(dir, 'project.json'), 'utf8'))
+    return typeof j.title === 'string' ? j.title : path.basename(dir)
+  } catch {
+    return path.basename(dir)
+  }
+}
+
+/** The book a tool call means: by title or path, or the most recently opened one. */
+export async function resolveBook(book?: string): Promise<string> {
+  const books = await listBooks()
+  if (!books.length)
+    throw new Error('No Galleywright book found. Open your book in Galleywright once (so it appears in its recent books), or choose the book folder in this extension’s settings in Claude Desktop.')
+  if (!book?.trim()) return books[0].path
+  const q = book.trim().toLowerCase()
+  const hit = books.find((b) => b.path.toLowerCase() === q) || books.find((b) => b.title.toLowerCase() === q) || books.find((b) => b.title.toLowerCase().includes(q))
+  if (!hit) throw new Error(`No book called “${book}”. Books available: ${books.map((b) => b.title).join(', ')}.`)
+  return hit.path
+}
+
+/* ---------- reading ---------- */
+
+interface Loaded extends ProjectData {
+  dir: string
+}
+
+async function load(book?: string): Promise<Loaded> {
+  const dir = await resolveBook(book)
+  const o = await readProjectFolder(dir)
+  return { dir, project: o.project, scenes: o.scenes, entries: o.entries, cases: o.cases }
+}
+
+/** Position-based reference for each scene, like "3.2" (third chapter in the book, second scene). */
+const refOf = (b: ChapterEntry[], sid: string): string => {
+  for (let c = 0; c < b.length; c++) {
+    const s = b[c].scenes.findIndex((x) => x.id === sid)
+    if (s >= 0) return `${c + 1}.${s + 1}`
+  }
+  return sid
+}
+
+function chapterName(d: ProjectData, ch: ChapterEntry): string {
+  let n = 0
+  for (const c of d.project.binder) {
+    if (c.kind === 'chapter') n++
+    if (c === ch) break
+  }
+  const label = ch.kind === 'chapter' ? chapterLabel(n, 'num') : 'Unnumbered section'
+  return ch.title.trim() ? `${label}: ${ch.title.trim()}` : label
+}
+
+function findChapter(d: ProjectData, ref: string): ChapterEntry {
+  const r = String(ref).trim()
+  const ch = /^\d+$/.test(r) ? d.project.binder[+r - 1] : d.project.binder.find((c) => c.id === r)
+  if (!ch) throw new Error(`No chapter “${ref}”. Use the chapter's position in get_outline (1, 2, 3…) or its id.`)
+  return ch
+}
+
+function findScene(d: ProjectData, ref: string): { ch: ChapterEntry; scene: SceneFile; index: number } {
+  const r = String(ref).trim()
+  let ch: ChapterEntry | undefined
+  let index = -1
+  const m = /^(\d+)\.(\d+)$/.exec(r)
+  if (m) {
+    ch = d.project.binder[+m[1] - 1]
+    index = +m[2] - 1
+    if (!ch || !ch.scenes[index]) ch = undefined
+  } else if (ID_RE.test(r)) {
+    ch = d.project.binder.find((c) => c.scenes.some((s) => s.id === r))
+    index = ch ? ch.scenes.findIndex((s) => s.id === r) : -1
+  }
+  if (!ch) throw new Error(`No scene “${ref}”. Use a reference from get_outline, such as 2.1 (chapter 2 in the outline, scene 1), or a scene id.`)
+  const scene = d.scenes[ch.scenes[index].id]
+  if (!scene) throw new Error(`Scene ${ref}’s file couldn’t be read, so it is left alone.`)
+  return { ch, scene, index }
+}
+
+export async function outline(book?: string): Promise<string> {
+  const d = await load(book)
+  const p = d.project
+  const lines = [`# ${p.title}${p.author ? ` by ${p.author}` : ''}`, `Folder: ${d.dir}`, '']
+  let total = 0
+  p.binder.forEach((ch, ci) => {
+    const words = ch.scenes.reduce((a, s) => a + sceneWords(d.scenes[s.id]), 0)
+    total += words
+    lines.push(`## ${ci + 1}. ${chapterName(d, ch)}${ch.slug ? ` (${ch.slug})` : ''} · ${words.toLocaleString('en-US')} words · id ${ch.id}`)
+    ch.scenes.forEach((ref, si) => {
+      const s = d.scenes[ref.id]
+      const c = s?.comments.length ? ` · ${s.comments.length} comment${s.comments.length === 1 ? '' : 's'}` : ''
+      lines.push(`- [${ci + 1}.${si + 1}] ${s ? sceneLabel(s, si) : 'Unreadable scene'} · ${sceneWords(s).toLocaleString('en-US')} words · ${s?.status || ''}${c} · id ${ref.id}`)
+    })
+  })
+  lines.push('', `Total: ${total.toLocaleString('en-US')} words${p.target ? ` of a ${p.target.toLocaleString('en-US')}-word goal` : ''}.`)
+  const lists = p.glossaries.map((g) => `${g.name} (${Object.values(d.entries).filter((e) => e.list === g.id).length})`)
+  lines.push(`Glossary lists: ${lists.join(', ') || 'none'}.`)
+  const cases = Object.values(d.cases)
+  lines.push(`Case files: ${cases.length ? cases.map((c) => `${c.title} [${c.status}] id ${c.id}`).join('; ') : 'none'}.`)
+  return lines.join('\n')
+}
+
+function sceneText(d: ProjectData, ch: ChapterEntry, scene: SceneFile, index: number): string {
+  const quotes = commentQuotes(scene.doc)
+  const head = `[${refOf(d.project.binder, scene.id)}] ${chapterName(d, ch)}, scene ${index + 1} of ${ch.scenes.length}${scene.title ? `: ${scene.title}` : ''} · ${sceneWords(scene)} words · ${scene.status} · id ${scene.id}`
+  const out = [head, '', docToMarkup(scene.doc)]
+  if (scene.comments.length) {
+    out.push('', '--- Margin comments ---')
+    for (const c of scene.comments) {
+      const q = quotes.get(c.id)
+      out.push(`- (${c.author === 'claude' ? 'Claude' : 'Author'}) on “${q ? q.slice(0, 120) : '(text deleted)'}”: ${c.text || '(empty)'}`)
+    }
+  }
+  return out.join('\n')
+}
+
+export async function readSceneTool(scene: string, book?: string): Promise<string> {
+  const d = await load(book)
+  const { ch, scene: s, index } = findScene(d, scene)
+  return sceneText(d, ch, s, index)
+}
+
+export async function readChapter(chapter: string, book?: string): Promise<string> {
+  const d = await load(book)
+  const ch = findChapter(d, chapter)
+  return ch.scenes
+    .map((ref, i) => (d.scenes[ref.id] ? sceneText(d, ch, d.scenes[ref.id], i) : `[scene ${i + 1}: file couldn’t be read]`))
+    .join('\n\n* * *\n\n')
+}
+
+export async function search(query: string, opts: { regex?: boolean; book?: string } = {}): Promise<string> {
+  const d = await load(opts.book)
+  let re: RegExp
+  try {
+    re = opts.regex ? new RegExp(query, 'giu') : new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu')
+  } catch (e) {
+    throw new Error('Bad regular expression: ' + (e as Error).message)
+  }
+  const hits: string[] = []
+  let total = 0
+  for (const ch of d.project.binder)
+    for (const ref of ch.scenes) {
+      const s = d.scenes[ref.id]
+      if (!s) continue
+      for (const para of docText(s.doc).split('\n')) {
+        for (const m of para.matchAll(re)) {
+          total++
+          if (hits.length >= 60) continue
+          const a = Math.max(0, m.index! - 70)
+          const b = Math.min(para.length, m.index! + m[0].length + 70)
+          hits.push(`[${refOf(d.project.binder, s.id)}] ${a ? '…' : ''}${para.slice(a, b)}${b < para.length ? '…' : ''}`)
+        }
+      }
+    }
+  if (!total) return `No matches for “${query}”.`
+  return `${total} match${total === 1 ? '' : 'es'}${total > hits.length ? ` (first ${hits.length} shown)` : ''}:\n` + hits.join('\n')
+}
+
+/* ---------- changing scenes ---------- */
+
+/**
+ * Keep a copy of the scene before Claude changes it. One copy covers a run of
+ * edits: a new one is taken only if Claude's last copy is over 30 minutes old.
+ */
+async function guard(dir: string, scene: SceneFile, why: string): Promise<void> {
+  const list = await listSnapshots(dir, scene.id)
+  const last = list[0]
+  if (last && last.by === 'claude' && Date.now() - Date.parse(last.created) < 30 * 60 * 1000) return
+  await writeSnapshot(dir, newSnapshot(scene, `Before Claude ${why}`, 'claude'))
+}
+
+async function saveScene(dir: string, s: SceneFile): Promise<void> {
+  s.updated = now()
+  await writeScene(dir, s)
+}
+
+export async function replaceInScene(a: { scene: string; find: string; replace: string; all?: boolean; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const { scene } = findScene(d, a.scene)
+  const r = replaceText(scene.doc, a.find, a.replace, !!a.all)
+  await guard(d.dir, scene, 'edited it')
+  scene.doc = r.doc
+  await saveScene(d.dir, scene)
+  return `Changed ${r.count} place${r.count === 1 ? '' : 's'} in scene ${refOf(d.project.binder, scene.id)}. A snapshot of the earlier text is in the scene's Snapshots.`
+}
+
+export async function writeSceneTool(a: { scene: string; text: string; title?: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const { scene } = findScene(d, a.scene)
+  await guard(d.dir, scene, 'rewrote it')
+  scene.doc = markupToDoc(a.text)
+  if (typeof a.title === 'string') scene.title = a.title
+  // Comments whose words were rewritten lose their anchor; keep the notes only if their words survive.
+  const kept = commentQuotes(scene.doc)
+  scene.comments = scene.comments.filter((c) => kept.has(c.id))
+  await saveScene(d.dir, scene)
+  return `Rewrote scene ${refOf(d.project.binder, scene.id)} (${sceneWords(scene)} words). The previous text is saved as a snapshot.`
+}
+
+export async function createScene(a: { chapter: string; text?: string; title?: string; after?: number; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const ch = findChapter(d, a.chapter)
+  const s = newScene(a.title || '', a.text ? markupToDoc(a.text) : undefined)
+  await writeScene(d.dir, s)
+  const at = typeof a.after === 'number' ? Math.max(0, Math.min(ch.scenes.length, a.after)) : ch.scenes.length
+  ch.scenes.splice(at, 0, { id: s.id })
+  d.project.updated = now()
+  await writeProject(d.dir, d.project)
+  return `Added scene ${refOf(d.project.binder, s.id)} (id ${s.id}).`
+}
+
+export async function createChapter(a: { title?: string; slug?: string; text?: string; after?: number; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const s = newScene('', a.text ? markupToDoc(a.text) : undefined)
+  await writeScene(d.dir, s)
+  const ch = newChapter(a.title || '', [s])
+  ch.slug = a.slug || ''
+  const at = typeof a.after === 'number' ? Math.max(0, Math.min(d.project.binder.length, a.after)) : d.project.binder.length
+  d.project.binder.splice(at, 0, ch)
+  d.project.updated = now()
+  await writeProject(d.dir, d.project)
+  return `Added chapter ${at + 1} (id ${ch.id}) with scene ${at + 1}.1.`
+}
+
+export async function addComment(a: { scene: string; quote: string; comment: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const { scene } = findScene(d, a.scene)
+  if (!a.comment.trim()) throw new Error('The comment is empty.')
+  const id = newId()
+  scene.doc = markComment(scene.doc, a.quote, id)
+  scene.comments.push({ id, text: a.comment.trim(), author: 'claude', created: now() })
+  await saveScene(d.dir, scene)
+  return `Added a margin comment in scene ${refOf(d.project.binder, scene.id)}.`
+}
+
+export async function snapshot(a: { scene: string; name?: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const { scene } = findScene(d, a.scene)
+  const snap = newSnapshot(scene, a.name || 'Snapshot by Claude', 'claude')
+  await writeSnapshot(d.dir, snap)
+  return `Saved a snapshot of scene ${refOf(d.project.binder, scene.id)}.`
+}
+
+export async function snapshots(a: { scene: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const { scene } = findScene(d, a.scene)
+  const list = await listSnapshots(d.dir, scene.id)
+  if (!list.length) return 'This scene has no snapshots.'
+  return list.map((s) => `- ${s.created} · ${s.name || 'Untitled'} · ${s.words} words · by ${s.by === 'claude' ? 'Claude' : 'the author'}`).join('\n')
+}
+
+/* ---------- glossary ---------- */
+
+function listOf(d: ProjectData, name?: string): string | undefined {
+  if (!name) return undefined
+  const q = name.trim().toLowerCase()
+  const g = d.project.glossaries.find((x) => x.id === name || x.name.toLowerCase() === q)
+  if (!g) throw new Error(`No glossary list “${name}”. Lists: ${d.project.glossaries.map((x) => x.name).join(', ')}.`)
+  return g.id
+}
+
+function findEntry(d: ProjectData, ref: string): GlossaryEntry {
+  const q = ref.trim().toLowerCase()
+  const e =
+    d.entries[ref.trim()] ||
+    Object.values(d.entries).find((x) => x.name.toLowerCase() === q) ||
+    Object.values(d.entries).find((x) => x.aliases.some((a) => a.toLowerCase() === q))
+  if (!e) throw new Error(`No glossary entry “${ref}”.`)
+  return e
+}
+
+export async function glossary(a: { list?: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const only = listOf(d, a.list)
+  const out: string[] = []
+  for (const g of d.project.glossaries) {
+    if (only && g.id !== only) continue
+    const es = Object.values(d.entries)
+      .filter((e) => e.list === g.id)
+      .sort((x, y) => x.name.localeCompare(y.name))
+    out.push(`## ${g.name} (${es.length})`)
+    for (const e of es) out.push(`- ${e.name}${e.aliases.length ? ` (also: ${e.aliases.join(', ')})` : ''}${e.summary ? ` — ${e.summary}` : ''} · id ${e.id}`)
+  }
+  return out.join('\n') || 'The glossary is empty.'
+}
+
+export async function readEntry(a: { entry: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const e = findEntry(d, a.entry)
+  const list = d.project.glossaries.find((g) => g.id === e.list)?.name || ''
+  const where = mentions(e, d).map((m) => `${refOf(d.project.binder, m.scene)} (${m.count}×)`)
+  return [
+    `# ${e.name} · ${list} · id ${e.id}`,
+    `Aliases: ${e.aliases.join(', ') || 'none'}`,
+    `Summary: ${e.summary || '(none)'}`,
+    `Notes:\n${e.notes || '(none)'}`,
+    `Appears in: ${where.join(', ') || 'not mentioned yet'}`
+  ].join('\n')
+}
+
+export async function createEntry(a: { list?: string; name: string; aliases?: string[]; summary?: string; notes?: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  if (!a.name.trim()) throw new Error('The entry needs a name.')
+  const list = listOf(d, a.list) || d.project.glossaries[0]?.id
+  if (!list) throw new Error('The book has no glossary lists yet. Add one in Galleywright first.')
+  const dup = Object.values(d.entries).find((e) => e.name.toLowerCase() === a.name.trim().toLowerCase())
+  if (dup) throw new Error(`“${dup.name}” is already in the glossary (id ${dup.id}). Use update_glossary_entry to change it.`)
+  const e = newEntry(list, a.name.trim())
+  e.aliases = (a.aliases || []).map((x) => x.trim()).filter(Boolean)
+  e.summary = a.summary || ''
+  e.notes = a.notes || ''
+  await writeEntry(d.dir, migrateEntry(e, e.id))
+  return `Added “${e.name}” to ${d.project.glossaries.find((g) => g.id === list)!.name} (id ${e.id}).`
+}
+
+export async function updateEntry(a: { entry: string; name?: string; aliases?: string[]; summary?: string; notes?: string; append_notes?: string; list?: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const e = findEntry(d, a.entry)
+  if (typeof a.name === 'string' && a.name.trim()) e.name = a.name.trim()
+  if (Array.isArray(a.aliases)) e.aliases = a.aliases.map((x) => x.trim()).filter(Boolean)
+  if (typeof a.summary === 'string') e.summary = a.summary
+  if (typeof a.notes === 'string') e.notes = a.notes
+  if (a.append_notes) e.notes = (e.notes ? e.notes.replace(/\s+$/, '') + '\n\n' : '') + a.append_notes
+  if (a.list) e.list = listOf(d, a.list)!
+  e.updated = now()
+  await writeEntry(d.dir, e)
+  return `Updated “${e.name}”.`
+}
+
+/* ---------- case files ---------- */
+
+function findCase(d: ProjectData, ref: string): CaseFile {
+  const q = ref.trim().toLowerCase()
+  const c = d.cases[ref.trim()] || Object.values(d.cases).find((x) => x.title.toLowerCase() === q) || Object.values(d.cases).find((x) => x.title.toLowerCase().includes(q))
+  if (!c) throw new Error(`No case “${ref}”. Cases: ${Object.values(d.cases).map((x) => x.title).join(', ') || 'none'}.`)
+  return c
+}
+
+export async function readCase(a: { case: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const c = findCase(d, a.case)
+  const sc = (id: string): string => (id ? refOf(d.project.binder, id) : '')
+  const L: string[] = [`# ${c.title} [${c.status}] · id ${c.id}`, `Summary: ${c.summary}`, `Victim: ${c.victim}`, `When: ${c.when}`, `Where: ${c.where}`]
+  L.push('', '## Suspects', ...c.suspects.map((s) => `- ${s.name} [${s.status}] motive: ${s.motive}; alibi: ${s.alibi} · row ${s.id}`))
+  L.push('', '## Evidence', ...c.evidence.map((e) => `- ${e.item}; found: ${e.found}${e.scene ? `; scene ${sc(e.scene)}` : ''}; ${e.notes} · row ${e.id}`))
+  L.push('', '## Clues', ...c.clues.map((x) => `- (${x.kind}) ${x.text}; planted ${sc(x.planted) || '?'}; revealed ${sc(x.revealed) || '?'} · row ${x.id}`))
+  L.push('', '## Open questions', ...c.questions.map((q) => `- [${q.answered ? 'x' : ' '}] ${q.text} · row ${q.id}`))
+  L.push('', '## Timeline', ...c.timeline.map((t) => `- ${t.when}: ${t.what}${t.scene ? ` (scene ${sc(t.scene)})` : ''} · row ${t.id}`))
+  L.push('', '## Notes', c.notes)
+  return L.join('\n')
+}
+
+type Rows = 'suspects' | 'evidence' | 'clues' | 'questions' | 'timeline'
+const ROWS: Rows[] = ['suspects', 'evidence', 'clues', 'questions', 'timeline']
+
+/** Scene references in case rows are stored as scene ids. */
+function sceneIds(d: ProjectData, row: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...row }
+  for (const k of ['scene', 'planted', 'revealed'])
+    if (typeof out[k] === 'string' && out[k]) out[k] = findScene(d, out[k] as string).scene.id
+  return out
+}
+
+export interface CaseChanges {
+  case?: string
+  title?: string
+  status?: 'open' | 'solved' | 'cold'
+  summary?: string
+  victim?: string
+  when?: string
+  where?: string
+  notes?: string
+  add?: Partial<Record<Rows, Record<string, unknown>[]>>
+  update?: { row: string; fields: Record<string, unknown> }[]
+  book?: string
+}
+
+function applyCase(d: ProjectData, c: CaseFile, a: CaseChanges): CaseFile {
+  const raw = JSON.parse(JSON.stringify(c)) as Record<string, unknown>
+  for (const k of ['title', 'status', 'summary', 'victim', 'when', 'where', 'notes'] as const) if (typeof a[k] === 'string') raw[k] = a[k]
+  for (const k of ROWS) for (const r of a.add?.[k] || []) (raw[k] as unknown[]).push({ ...sceneIds(d, r), id: newId() })
+  for (const u of a.update || []) {
+    const k = ROWS.find((k) => (raw[k] as { id: string }[]).some((r) => r.id === u.row))
+    if (!k) throw new Error(`No row ${u.row} in this case.`)
+    const rows = raw[k] as Record<string, unknown>[]
+    const i = rows.findIndex((r) => r.id === u.row)
+    rows[i] = { ...rows[i], ...sceneIds(d, u.fields), id: u.row }
+  }
+  const out = migrateCase(raw, c.id)
+  out.updated = now()
+  return out
+}
+
+export async function createCase(a: CaseChanges): Promise<string> {
+  const d = await load(a.book)
+  const c = applyCase(d, newCase(a.title || 'New case'), a)
+  await writeCase(d.dir, c)
+  return `Opened case “${c.title}” (id ${c.id}).`
+}
+
+export async function updateCase(a: CaseChanges): Promise<string> {
+  const d = await load(a.book)
+  if (!a.case) throw new Error('Say which case.')
+  const c = applyCase(d, findCase(d, a.case), a)
+  await writeCase(d.dir, c)
+  return `Updated case “${c.title}”.`
+}
+
+/** For tests: the scene id at a reference. */
+export async function sceneIdAt(ref: string, book?: string): Promise<string> {
+  const d = await load(book)
+  return findScene(d, ref).scene.id
+}
+
+export { readScene }

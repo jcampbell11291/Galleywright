@@ -9,7 +9,7 @@ export const SCHEMA = 1
 
 export type Align = 'justify' | 'left'
 export type Opening = 'modern' | 'classic'
-export type HeadSource = 'title' | 'author' | 'chapter' | 'none'
+export type HeadSource = 'title' | 'author' | 'chapter' | 'custom' | 'none'
 
 export interface BookSettings {
   trim: string
@@ -35,6 +35,9 @@ export interface BookSettings {
   orn: string
   headVerso: HeadSource
   headRecto: HeadSource
+  /** Text for a side whose header is set to 'custom'. */
+  headVersoText: string
+  headRectoText: string
   headStyle: 'sc' | 'it' | 'plain'
   folio: 'bc' | 'bo' | 'to' | 'none'
   openerHead: boolean
@@ -60,6 +63,8 @@ export interface ChapterEntry {
   title: string
   /** Time and place line under the chapter title, e.g. "Foggy Bottom station · Tuesday · 11:42 p.m." */
   slug: string
+  /** Running head for this chapter's pages, in place of its title. Empty: the title, or the book title when the chapter has none. */
+  head: string
   scenes: SceneRef[]
 }
 
@@ -152,6 +157,41 @@ export interface SceneFile {
   unreadable?: string
 }
 
+/** A saved copy of one scene's text, stored as snapshots/<scene>/<id>.json. */
+export interface Snapshot {
+  schema: number
+  id: string
+  scene: string
+  /** What the writer called it, e.g. "Before cutting the raid". */
+  name: string
+  created: string
+  /** Who took it: the writer, or Claude (automatically, before it edits a scene). */
+  by: 'me' | 'claude'
+  words: number
+  doc: DocJSON
+}
+
+export type SnapshotInfo = Omit<Snapshot, 'doc'>
+
+export function newSnapshot(scene: SceneFile, name: string, by: Snapshot['by'] = 'me'): Snapshot {
+  return { schema: SCHEMA, id: newId(), scene: scene.id, name, created: now(), by, words: sceneWords(scene), doc: JSON.parse(JSON.stringify(scene.doc)) }
+}
+
+export function migrateSnapshot(raw: unknown, scene: string, id: string): Snapshot {
+  const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<Snapshot>
+  const doc = s.doc && typeof s.doc === 'object' && s.doc.type === 'doc' ? s.doc : emptyDoc()
+  return {
+    schema: SCHEMA,
+    id,
+    scene,
+    name: typeof s.name === 'string' ? s.name.slice(0, 200) : '',
+    created: typeof s.created === 'string' ? s.created : now(),
+    by: s.by === 'claude' ? 'claude' : 'me',
+    words: typeof s.words === 'number' ? s.words : countWords(docText(doc, ' ')),
+    doc
+  }
+}
+
 export interface ProjectData {
   project: ProjectFile
   scenes: Record<string, SceneFile>
@@ -207,6 +247,8 @@ export const DEFAULT_SETTINGS: BookSettings = {
   orn: '❦',
   headVerso: 'author',
   headRecto: 'chapter',
+  headVersoText: '',
+  headRectoText: '',
   headStyle: 'sc',
   folio: 'bc',
   openerHead: false,
@@ -225,7 +267,7 @@ export function newScene(title = '', doc: DocJSON = emptyDoc()): SceneFile {
 }
 
 export function newChapter(title = 'New chapter', scenes: SceneFile[] = []): ChapterEntry {
-  return { id: newId(), kind: 'chapter', title, slug: '', scenes: scenes.map((s) => ({ id: s.id })) }
+  return { id: newId(), kind: 'chapter', title, slug: '', head: '', scenes: scenes.map((s) => ({ id: s.id })) }
 }
 
 export const defaultGlossaries = (): GlossaryList[] => [
@@ -268,9 +310,9 @@ export const ID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/
 export const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 const safeId = (v: unknown): string => (typeof v === 'string' && SAFE_ID_RE.test(v) ? v : newId())
 
-type Check = { num: [number, number] } | { one: readonly unknown[] } | { bool: true }
+type Check = { num: [number, number] } | { one: readonly unknown[] } | { bool: true } | { str: number }
 const ORNAMENTS = ['❦', '* * *', '⁂', '◆', '']
-const HEADS = ['title', 'author', 'chapter', 'none']
+const HEADS = ['title', 'author', 'chapter', 'custom', 'none']
 const SETTING_RULES: Record<keyof BookSettings, Check> = {
   trim: { one: [] }, // filled in below, once TRIMS exists
   w: { num: [3, 12] },
@@ -295,6 +337,8 @@ const SETTING_RULES: Record<keyof BookSettings, Check> = {
   orn: { one: ORNAMENTS },
   headVerso: { one: HEADS },
   headRecto: { one: HEADS },
+  headVersoText: { str: 200 },
+  headRectoText: { str: 200 },
   headStyle: { one: ['sc', 'it', 'plain'] },
   folio: { one: ['bc', 'bo', 'to', 'none'] },
   openerHead: { bool: true },
@@ -313,6 +357,8 @@ export function cleanSettings(raw: unknown): BookSettings {
       if (typeof v === 'number' && Number.isFinite(v)) out[k] = Math.min(rule.num[1], Math.max(rule.num[0], v))
     } else if ('bool' in rule) {
       if (typeof v === 'boolean') out[k] = v
+    } else if ('str' in rule) {
+      if (typeof v === 'string') out[k] = v.slice(0, rule.str)
     } else if (rule.one.includes(v)) out[k] = v
   }
   return out as unknown as BookSettings
@@ -352,6 +398,7 @@ export function migrateProject(raw: unknown): ProjectFile {
         kind: c.kind === 'unnumbered' ? 'unnumbered' : 'chapter',
         title: typeof c.title === 'string' ? c.title : '',
         slug: typeof c.slug === 'string' ? c.slug : '',
+        head: typeof c.head === 'string' ? c.head : '',
         scenes: Array.isArray(c.scenes) ? c.scenes.filter((s) => s && ID_RE.test(String(s.id))).map((s) => ({ id: s.id })) : []
       })),
     glossaries: Array.isArray(p.glossaries)
@@ -526,6 +573,62 @@ export function chapterLabel(n: number, style: BookSettings['chLabel']): string 
     default:
       return ''
   }
+}
+
+/**
+ * What a chapter's running head says when a page header is set to show the
+ * chapter: its own running head if one is set, else its title, else (for the
+ * many books whose chapters are only numbered) the book's title.
+ */
+export function chapterHead(ch: Pick<ChapterEntry, 'title' | 'head'>, bookTitle: string): string {
+  return (ch.head || '').trim() || ch.title.trim() || bookTitle.trim()
+}
+
+/** The text of a page header, given what that side is set to show. */
+export function headText(k: HeadSource, chapterHeadText: string, S: Pick<BookSettings, 'headVersoText' | 'headRectoText'>, recto: boolean, title: string, author: string): string {
+  switch (k) {
+    case 'chapter':
+      return chapterHeadText
+    case 'title':
+      return title
+    case 'author':
+      return author
+    case 'custom':
+      return (recto ? S.headRectoText : S.headVersoText) || ''
+    default:
+      return ''
+  }
+}
+
+/**
+ * Fold changes another program (Claude, through the MCP server) made to
+ * project.json into this window's copy, when this window has unsaved changes
+ * of its own: chapters, scenes and glossary lists that are new on disk are
+ * added; nothing of ours is removed or reordered.
+ */
+export function mergeProject(ours: ProjectFile, theirs: ProjectFile): ProjectFile {
+  const out: ProjectFile = JSON.parse(JSON.stringify(ours))
+  const have = new Set(out.binder.flatMap((c) => c.scenes.map((s) => s.id)))
+  theirs.binder.forEach((tc, ti) => {
+    let oc = out.binder.find((c) => c.id === tc.id)
+    if (!oc) {
+      const scenes = tc.scenes.filter((s) => !have.has(s.id))
+      if (!scenes.length) return
+      oc = { ...JSON.parse(JSON.stringify(tc)), scenes: [] } as ChapterEntry
+      // Put a new chapter after the chapter it follows on disk.
+      const prev = ti > 0 ? out.binder.findIndex((c) => c.id === theirs.binder[ti - 1].id) : -1
+      out.binder.splice(prev + 1, 0, oc)
+    }
+    tc.scenes.forEach((ts, si) => {
+      if (have.has(ts.id)) return
+      const prev = si > 0 ? oc!.scenes.findIndex((s) => s.id === tc.scenes[si - 1].id) : -1
+      oc!.scenes.splice(prev + 1, 0, { id: ts.id })
+      have.add(ts.id)
+    })
+  })
+  for (const g of theirs.glossaries) if (!out.glossaries.some((x) => x.id === g.id)) out.glossaries.push({ ...g })
+  for (const w of theirs.dictionary) if (!out.dictionary.includes(w)) out.dictionary.push(w)
+  return out
 }
 
 /** File-name-safe version of a title. */

@@ -1,0 +1,227 @@
+// Scene text as plain, readable markup, and small edits to a scene found by
+// its words. Used by the MCP server, so Claude can read and edit scenes
+// without seeing ProseMirror's JSON. No DOM needed.
+//
+// Markup, one block per paragraph, blocks separated by a blank line:
+//   ## Heading            > Block quote          [page break]
+//   [epigraph] Text       [source] Attribution
+//   [center] / [left] / [right] before any of these sets the alignment.
+// Inline: *italic*, **bold**, <u>underline</u>, ~~strike~~, <sc>small caps</sc>.
+// A single line break inside a block is a line break in the text.
+// A backslash makes the next character literal: \* \< \~ \\ \[ and a leading \# or \>.
+import { Fragment, Node as PMNode, type Mark } from 'prosemirror-model'
+import { EditorState } from 'prosemirror-state'
+import type { DocJSON } from '../core/model'
+import { readDoc, schema } from './editor'
+
+type MarkName = 'strong' | 'em' | 'underline' | 'strike' | 'smallcaps'
+const ALIGN_TAG: Record<string, string> = { c: 'center', l: 'left', r: 'right' }
+const TAG_ALIGN: Record<string, string> = { center: 'c', left: 'l', right: 'r' }
+
+const escText = (t: string): string => t.replace(/[\\*~]/g, (c) => '\\' + c).replace(/<(?=\/?(u|sc)>)/g, '\\<')
+
+function inlineToMarkup(block: PMNode): string {
+  let out = ''
+  let open = new Set<MarkName>()
+  const TOK: Record<MarkName, [string, string]> = {
+    strong: ['**', '**'],
+    em: ['*', '*'],
+    strike: ['~~', '~~'],
+    underline: ['<u>', '</u>'],
+    smallcaps: ['<sc>', '</sc>']
+  }
+  const setMarks = (marks: readonly Mark[]): void => {
+    const want = new Set(marks.map((m) => m.type.name).filter((n): n is MarkName => n in TOK))
+    for (const m of [...open].reverse()) if (!want.has(m)) out += TOK[m][1]
+    for (const m of want) if (!open.has(m)) out += TOK[m][0]
+    open = want
+  }
+  block.forEach((n) => {
+    if (n.isText) {
+      setMarks(n.marks)
+      out += escText(n.text || '')
+    } else if (n.type === schema.nodes.hard_break) {
+      setMarks([])
+      out += '\n'
+    }
+  })
+  setMarks([])
+  return out
+}
+
+/** A scene's document as markup text. */
+export function docToMarkup(json: DocJSON): string {
+  const doc = readDoc(json).doc
+  const blocks: string[] = []
+  doc.forEach((b) => {
+    if (b.type === schema.nodes.page_break) return void blocks.push('[page break]')
+    let pre = b.attrs.align ? `[${ALIGN_TAG[b.attrs.align]}] ` : ''
+    if (b.type === schema.nodes.heading) pre += '## '
+    else if (b.type === schema.nodes.blockquote) pre += '> '
+    else if (b.attrs.style === 'epi') pre += '[epigraph] '
+    else if (b.attrs.style === 'attr') pre += '[source] '
+    let body = inlineToMarkup(b)
+    // Text that would read as markup at the start of a block.
+    if (!pre && /^(##\s|>|\[)/.test(body)) body = '\\' + body
+    blocks.push(pre + body)
+  })
+  return blocks.join('\n\n')
+}
+
+/** Inline markup to ProseMirror inline nodes (text and line breaks). */
+export function parseInline(src: string): PMNode[] {
+  const out: PMNode[] = []
+  const on = new Set<MarkName>()
+  let buf = ''
+  const flush = (): void => {
+    if (!buf) return
+    out.push(schema.text(buf, [...on].map((n) => schema.marks[n].create())))
+    buf = ''
+  }
+  const toggle = (m: MarkName, state?: boolean): void => {
+    flush()
+    const want = state ?? !on.has(m)
+    if (want) on.add(m)
+    else on.delete(m)
+  }
+  for (let i = 0; i < src.length; ) {
+    const c = src[i]
+    if (c === '\\' && i + 1 < src.length) {
+      buf += src[i + 1]
+      i += 2
+      continue
+    }
+    if (src.startsWith('**', i)) (toggle('strong'), (i += 2))
+    else if (c === '*') (toggle('em'), (i += 1))
+    else if (src.startsWith('~~', i)) (toggle('strike'), (i += 2))
+    else if (src.startsWith('<u>', i)) (toggle('underline', true), (i += 3))
+    else if (src.startsWith('</u>', i)) (toggle('underline', false), (i += 4))
+    else if (src.startsWith('<sc>', i)) (toggle('smallcaps', true), (i += 4))
+    else if (src.startsWith('</sc>', i)) (toggle('smallcaps', false), (i += 5))
+    else if (c === '\n') {
+      flush()
+      out.push(schema.nodes.hard_break.create())
+      i++
+    } else {
+      buf += c
+      i++
+    }
+  }
+  flush()
+  return out
+}
+/** True if the text uses any inline markup or escapes. */
+const hasMarkup = (s: string): boolean => /[*\\~\n]|<\/?(u|sc)>/.test(s)
+
+/** Strip inline markup, leaving the words as they appear on the page. */
+export const plainOf = (s: string): string => parseInline(s).map((n) => (n.isText ? n.text : '\n')).join('')
+
+/** Markup text to a scene document (JSON). */
+export function markupToDoc(text: string): DocJSON {
+  const parts = text
+    .replace(/\r/g, '')
+    .split(/\n[ \t]*\n/)
+    .map((p) => p.replace(/^\n+|\n+$/g, ''))
+    .filter((p) => p.trim())
+  const blocks: PMNode[] = []
+  for (let p of parts) {
+    if (/^\[page break\]$/i.test(p.trim())) {
+      blocks.push(schema.nodes.page_break.create())
+      continue
+    }
+    let align = ''
+    const am = /^\[(center|left|right)\]\s?/i.exec(p)
+    if (am) {
+      align = TAG_ALIGN[am[1].toLowerCase()]
+      p = p.slice(am[0].length)
+    }
+    let m: RegExpExecArray | null
+    if ((m = /^##+\s+/.exec(p))) blocks.push(schema.nodes.heading.create({ align }, parseInline(p.slice(m[0].length))))
+    else if ((m = /^>\s?/.exec(p))) blocks.push(schema.nodes.blockquote.create({ align }, parseInline(p.slice(m[0].length).replace(/\n>\s?/g, '\n'))))
+    else if ((m = /^\[epigraph\]\s?/i.exec(p))) blocks.push(schema.nodes.paragraph.create({ style: 'epi', align }, parseInline(p.slice(m[0].length))))
+    else if ((m = /^\[source\]\s?/i.exec(p))) blocks.push(schema.nodes.paragraph.create({ style: 'attr', align }, parseInline(p.slice(m[0].length))))
+    else blocks.push(schema.nodes.paragraph.create({ align }, parseInline(p)))
+  }
+  if (!blocks.length) blocks.push(schema.nodes.paragraph.create())
+  return schema.node('doc', null, blocks).toJSON() as DocJSON
+}
+
+/* ---------- finding text ---------- */
+
+/** Curly quotes and dashes as plain ones, character for character, so offsets still line up. */
+const loose = (s: string): string => s.replace(/[‘’ʼ]/g, "'").replace(/[“”]/g, '"').replace(/[‐‑‒–—]/g, '-').replace(/ /g, ' ')
+
+export interface Hit {
+  from: number
+  to: number
+}
+
+/** Every place the words appear in the document, inside one block each. Line breaks count as "\n". */
+export function findAll(doc: PMNode, words: string): Hit[] {
+  const needle = plainOf(words)
+  if (!needle) return []
+  const scan = (norm: (s: string) => string): Hit[] => {
+    const hits: Hit[] = []
+    const n = norm(needle)
+    doc.descendants((node, pos) => {
+      if (!node.isTextblock) return true
+      let text = ''
+      const at: number[] = []
+      node.forEach((ch, off) => {
+        const p = pos + 1 + off
+        if (ch.isText) for (let i = 0; i < ch.text!.length; i++) (text += ch.text![i], at.push(p + i))
+        else (text += '\n', at.push(p))
+      })
+      at.push(pos + 1 + node.content.size)
+      const hay = norm(text)
+      for (let i = hay.indexOf(n); i >= 0; i = hay.indexOf(n, i + Math.max(1, n.length))) hits.push({ from: at[i], to: at[i + n.length - 1] + 1 })
+      return false
+    })
+    return hits
+  }
+  const exact = scan((s) => s)
+  return exact.length ? exact : scan(loose)
+}
+
+function locate(doc: PMNode, words: string, all: boolean): Hit[] {
+  const hits = findAll(doc, words)
+  if (!hits.length) throw new Error(`Couldn’t find “${plainOf(words).slice(0, 80)}” in the scene. Quote the text exactly as read_scene shows it, within one paragraph.`)
+  if (hits.length > 1 && !all) throw new Error(`“${plainOf(words).slice(0, 80)}” appears ${hits.length} times in the scene. Quote more of the sentence so it is unique, or set all to true.`)
+  return hits
+}
+
+/** Replace words in a scene. Returns the new document and how many places changed. */
+export function replaceText(json: DocJSON, find: string, replace: string, all = false): { doc: DocJSON; count: number } {
+  if (/\n[ \t]*\n/.test(replace)) throw new Error('The replacement has a blank line in it. To change paragraphs, use write_scene with the whole scene.')
+  let state = EditorState.create({ schema, doc: readDoc(json).doc })
+  const hits = locate(state.doc, find, all)
+  const tr = state.tr
+  for (const h of [...hits].reverse()) {
+    if (!hasMarkup(replace)) {
+      // Plain words keep the formatting of the text they replace.
+      const marks = state.doc.resolve(h.from).marksAcross(state.doc.resolve(h.to)) || state.doc.resolve(h.from + 1).marks()
+      tr.replaceWith(h.from, h.to, replace ? schema.text(replace, marks.filter((m) => m.type !== schema.marks.comment)) : Fragment.empty)
+    } else tr.replaceWith(h.from, h.to, Fragment.from(parseInline(replace)))
+  }
+  state = state.apply(tr)
+  return { doc: state.doc.toJSON() as DocJSON, count: hits.length }
+}
+
+/** Anchor a margin comment on the quoted words. */
+export function markComment(json: DocJSON, quote: string, id: string): DocJSON {
+  const doc = readDoc(json).doc
+  const [h] = locate(doc, quote, true)
+  const state = EditorState.create({ schema, doc })
+  return state.apply(state.tr.addMark(h.from, h.to, schema.marks.comment.create({ id }))).doc.toJSON() as DocJSON
+}
+
+/** The words each comment is anchored on, by comment id. */
+export function commentQuotes(json: DocJSON): Map<string, string> {
+  const out = new Map<string, string>()
+  readDoc(json).doc.descendants((node) => {
+    if (!node.isText) return true
+    for (const m of node.marks) if (m.type === schema.marks.comment) out.set(m.attrs.id, (out.get(m.attrs.id) || '') + node.text)
+    return false
+  })
+  return out
+}

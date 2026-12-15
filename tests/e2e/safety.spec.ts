@@ -14,7 +14,7 @@ let app: ElectronApplication | null = null
 async function launch(): Promise<Page> {
   app = await electron.launch({
     args: [root, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
-    env: { ...process.env, GALLEY_E2E_DIR: dir, GALLEY_E2E_CLAUDE: 'fake', ELECTRON_RENDERER_URL: '' }
+    env: { ...process.env, GALLEY_E2E_DIR: dir, ELECTRON_RENDERER_URL: '' }
   })
   return app.firstWindow()
 }

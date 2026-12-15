@@ -1,7 +1,7 @@
 // Word export: hand-built WordprocessingML, one section per chapter, ported
 // from the v1 page. Reads the same block list as the page preview.
 import JSZip from 'jszip'
-import { chapterLabel, type BookSettings } from '../core/model'
+import { chapterLabel, headText, type BookSettings } from '../core/model'
 
 type Fmt = { b?: 1; i?: 1; u?: 1; s?: 1; sc?: 1; caps?: 1; sz?: number; spacing?: number }
 type Run = [string, Fmt]
@@ -119,9 +119,8 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
   const hstyle: Fmt = S.headStyle === 'sc' ? { sc: 1 } : S.headStyle === 'it' ? { i: 1 } : {}
   const hfXML = (kind: string, inner: string): string =>
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:${kind} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${inner}</w:${kind}>`
-  const headTxt = (k: string, chap: string): string => (k === 'chapter' ? chap : k === 'title' ? title : k === 'author' ? author : '')
   function headerFor(odd: boolean, chap: string): string {
-    const t = headTxt(odd ? S.headRecto : S.headVerso, chap)
+    const t = headText(odd ? S.headRecto : S.headVerso, chap, S, odd, title, author)
     const r = run(t, { ...hstyle, sz: hp(S.size * 0.82) })
     if (S.folio === 'to')
       return `<w:p><w:pPr><w:pStyle w:val="HeaderBW"/>${tabs}</w:pPr>${odd ? `<w:r><w:tab/></w:r>${r}<w:r><w:tab/></w:r>${fld}` : `${fld}<w:r><w:tab/></w:r>${r}`}</w:p>`
@@ -159,7 +158,7 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
       const titleText = (b.textContent || '').trim()
       const num = b.dataset.num ? +b.dataset.num : 0
       const slug = (b.dataset.slug || '').trim()
-      cur.chap = titleText
+      cur.chap = b.dataset.head ?? titleText
       if (num || titleText) {
         if (S.opening === 'modern') {
           let first = true

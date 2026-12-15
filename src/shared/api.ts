@@ -1,8 +1,7 @@
 // The narrow bridge between the page and the main process. The page never gets
 // raw file-system access: every call names an action, and paths come from
 // native dialogs or the recent-books list kept by the main process.
-import type { ClaudeRequest } from '../core/claude'
-import type { CaseFile, GlossaryEntry, ProjectData, ProjectFile, SceneFile } from '../core/model'
+import type { CaseFile, GlossaryEntry, ProjectData, ProjectFile, SceneFile, Snapshot, SnapshotInfo } from '../core/model'
 
 export interface OpenedProject extends ProjectData {
   path: string
@@ -31,20 +30,13 @@ export interface PdfRequest {
   pages: string
 }
 
-export interface ClaudeStatus {
-  hasKey: boolean
-  /** Last four characters of the stored key, to tell keys apart. */
-  hint: string
-  model: string
-  /** True on Linux without a keyring, where the encryption is only obfuscation. */
-  weakStorage: boolean
-}
-
-export interface ClaudeAnswer {
-  text: string
-  model: string
-  usage: { input: number; output: number; cacheRead: number; cacheWrite: number }
-}
+/** A book file that another program (Claude, through the MCP server) changed. */
+export type ExternalChange =
+  | { kind: 'project'; id: ''; value: ProjectFile }
+  | { kind: 'scene'; id: string; value: SceneFile }
+  | { kind: 'entry'; id: string; value: GlossaryEntry }
+  | { kind: 'case'; id: string; value: CaseFile }
+  | { kind: 'snapshot'; id: string; value?: undefined }
 
 export type MenuAction =
   | 'new'
@@ -63,10 +55,16 @@ export type MenuAction =
   | 'add-chapter'
   | 'add-scene'
   | 'add-entry'
+  | 'reference'
   | 'toggle-theme'
   | 'typewriter'
   | 'add-comment'
-  | 'claude'
+  | 'undo'
+  | 'redo'
+  | 'snapshot'
+  | 'snapshots'
+  | 'export-manuscript'
+  | 'connect-claude'
   | 'proof'
   | 'about'
 
@@ -89,12 +87,14 @@ export interface GalleyApi {
   importFile(): Promise<{ name: string; text: string } | null>
   saveExport(defaultName: string, kind: 'docx' | 'txt' | 'pdf', data: Uint8Array | string): Promise<string | null>
   exportPdf(req: PdfRequest): Promise<string | null>
-  claudeStatus(): Promise<ClaudeStatus>
-  claudeSetKey(key: string): Promise<ClaudeStatus>
-  claudeClearKey(): Promise<ClaudeStatus>
-  claudeAsk(id: string, req: ClaudeRequest): Promise<ClaudeAnswer>
-  claudeCancel(id: string): Promise<void>
-  onClaudeDelta(cb: (id: string, text: string) => void): void
+  readScene(id: string): Promise<SceneFile | null>
+  listSnapshots(scene: string): Promise<SnapshotInfo[]>
+  readSnapshot(scene: string, id: string): Promise<Snapshot>
+  writeSnapshot(snap: Snapshot): Promise<void>
+  trashSnapshot(scene: string, id: string): Promise<void>
+  /** Open the Claude Desktop extension so Claude Desktop offers to install it. */
+  connectClaude(): Promise<{ ok: boolean; message: string; file: string }>
+  onExternal(cb: (c: ExternalChange) => void): void
   onMenu(cb: (action: MenuAction) => void): void
   /** Before the window closes: save, and return null if all is saved, otherwise what went wrong. */
   onFlush(cb: () => Promise<string | null>): void

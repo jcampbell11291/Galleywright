@@ -10,15 +10,15 @@
   "type": "module",
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "build": "electron-vite build && npm run build:mcp",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "e2e": "playwright test --trace off",
-    "dist": "electron-vite build && electron-builder --win --publish never",
-    "release": "electron-vite build && electron-builder --win --publish always"
+    "dist": "npm run build && electron-builder --win --publish never",
+    "release": "npm run build && electron-builder --win --publish always",
+    "build:mcp": "vite build -c vite.mcp.config.ts && node scripts/pack-mcpb.mjs"
   },
   "devDependencies": {
-    "@anthropic-ai/sdk": "^1.20.0",
     "@fontsource/alegreya": "^5.3.1",
     "@fontsource/cormorant-garamond": "^5.3.1",
     "@fontsource/crimson-pro": "^5.3.1",
@@ -29,6 +29,7 @@
     "@fontsource/literata": "^5.3.1",
     "@fontsource/lora": "^5.3.1",
     "@fontsource/source-serif-4": "^5.3.2",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@playwright/test": "^1.66.0",
     "@types/hyphen": "^1.14.0",
     "@types/node": "^26.6.12",
@@ -51,6 +52,7 @@
     "typescript": "^7.0.2",
     "ulid": "^3.0.2",
     "vite": "^8.4.3",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
   }
 }

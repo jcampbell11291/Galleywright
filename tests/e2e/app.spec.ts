@@ -17,7 +17,6 @@ test.beforeAll(async () => {
     env: {
       ...process.env,
       GALLEY_E2E_DIR: dir,
-      GALLEY_E2E_CLAUDE: 'fake',
       GALLEY_E2E_IMPORT: path.join(root, 'tests/fixtures/sample.book.json'),
       ELECTRON_RENDERER_URL: ''
     }
@@ -138,6 +137,60 @@ test('keeps a case file with suspects, clues and a timeline', async () => {
   await page.keyboard.press('Escape')
 })
 
+test('the Reference panel adds entries one after another and stays pinned beside the text', async () => {
+  await page.keyboard.press('Escape')
+  const names = () => page.evaluate(() => Object.values((window as any).__galleyTest.state().data.entries).map((e: any) => e.name).sort())
+  // Regression: + Glossary used to reuse the editor's old selection, so a
+  // second press reopened the same entry instead of adding a new one.
+  await page.locator('#ed .ProseMirror p').first().dblclick({ position: { x: 4, y: 8 } })
+  const word = await page.evaluate(() => getSelection()!.toString().trim())
+  expect(word.length).toBeGreaterThan(1)
+  await page.click('#iglo')
+  await expect(page.locator('#ename')).toHaveValue(word)
+  await page.click('#iglo')
+  await expect(page.locator('#ename')).toHaveValue('')
+  await expect(page.locator('#ename')).toBeFocused()
+  await page.keyboard.type('Detective Ruiz')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#esum')).toBeFocused()
+  await page.keyboard.type('Homicide, Second District')
+  await page.click('#eanother')
+  await page.keyboard.type('Marrow Street')
+  expect(await names()).toEqual(['Detective Ruiz', 'Marrow Street', 'Nell', word].sort())
+
+  // Pinned, the panel narrows the window's content instead of covering it.
+  await page.click('#rpin')
+  await expect(page.locator('body')).toHaveClass(/refpin/)
+  expect(await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.app')!).marginRight))).toBeGreaterThan(300)
+  await page.click('#rback')
+  await expect(page.locator('#ritems .ritem')).toHaveCount(4)
+  await page.fill('#rsearch', 'homicide')
+  await expect(page.locator('#ritems .ritem')).toHaveCount(1)
+  await expect(page.locator('#ritems .ritem b')).toHaveText('Detective Ruiz')
+  await page.fill('#rsearch', '')
+  await page.click('#rtabs [data-rtab="scene"]')
+  await expect(page.locator('#ritems .ritem b', { hasText: 'Nell' })).toHaveCount(1)
+  await page.click('#rtabs [data-rtab="cases"]')
+  await expect(page.locator('#ritems .ritem b')).toHaveText('The Ashgrove debt')
+
+  // Ctrl+click on a name shows it in the panel and leaves the cursor in the text.
+  await page.click('#ed .ProseMirror')
+  await page.locator('#ed .ProseMirror .gl', { hasText: 'Nell' }).first().click({ modifiers: ['Control'] })
+  await expect(page.locator('#ename')).toHaveValue('Nell')
+  expect(await page.evaluate(() => !!document.activeElement?.closest('.ProseMirror'))).toBe(true)
+  // Other panels and Escape leave a pinned panel open.
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#refp')).toHaveClass(/open/)
+  await page.screenshot({ path: path.join(dir, 'reference.png') })
+
+  await page.click('#xref')
+  await expect(page.locator('#refp')).not.toHaveClass(/open/)
+  await expect(page.locator('body')).not.toHaveClass(/refpin/)
+  await T('saveNow')
+  const book = path.join(dir, 'The Ledger of Harrow City.galley')
+  expect(readdirSync(path.join(book, 'research')).filter((f) => f.endsWith('.json'))).toHaveLength(4)
+})
+
 test('adds a margin comment beside the passage and saves it with the scene', async () => {
   await page.keyboard.press('Escape')
   await page.click('#ed .ProseMirror p:nth-of-type(3)')
@@ -192,43 +245,154 @@ test('underlines spelling and grammar, fixes on click, and accepts glossary name
   expect(proj.dictionary).toContain('Vorthane')
 })
 
-test('Claude panel: stores a key, checks continuity into margin comments, and chats', async () => {
-  await page.click('#bclaude')
-  await expect(page.locator('#claudep')).toHaveClass(/open/)
-  await expect(page.locator('#ckey')).toBeVisible()
-  await page.fill('#ckeyin', 'not a key')
-  await page.click('#ckeysave')
-  await expect(page.locator('#cstatus')).toContainText('sk-ant-')
-  await page.fill('#ckeyin', 'sk-ant-api03-TESTKEY0123456789abcdefWXYZ')
-  await page.click('#ckeysave')
-  await expect(page.locator('#cmain')).toBeVisible()
-  await expect(page.locator('#cwho')).toContainText('WXYZ')
-  // The key is stored encrypted, never in the book.
-  const keyFile = path.join(dir, 'userData', 'claude-key.bin')
-  expect(existsSync(keyFile)).toBe(true)
-  expect(readFileSync(keyFile).toString('latin1')).not.toContain('TESTKEY')
-  const book = path.join(dir, 'The Ledger of Harrow City.galley')
-  const all = readdirSync(book, { recursive: true, withFileTypes: true })
-    .filter((f) => f.isFile())
-    .map((f) => readFileSync(path.join(f.parentPath, f.name), 'latin1'))
-  expect(all.join('')).not.toContain('TESTKEY')
+const BOOK = (): string => path.join(dir, 'The Ledger of Harrow City.galley')
+const state = (): Promise<any> => page.evaluate(() => (window as any).__galleyTest.state())
+const sceneCount = async (): Promise<number> => (await state()).data.project.binder.reduce((n: number, c: any) => n + c.scenes.length, 0)
+const editor = (p: Page) => p.locator('#ed .ProseMirror')
 
-  const before = await page.locator('#rail .ccard').count()
-  await page.click('#ccheck')
-  await expect(page.locator('#rail .ccard.claude')).toHaveCount(1)
-  await expect(page.locator('#rail .ccard')).toHaveCount(before + 1)
-  await expect(page.locator('#ccheckout')).toContainText("couldn't be matched")
+test('Ctrl+Z undoes adding, moving and deleting scenes and glossary entries, in order with typing', async () => {
+  await page.keyboard.press('Escape')
+  const first = (await state()).data.project.binder[0].scenes[0].id
+  await T('openScene', first, 0)
+  const n0 = await sceneCount()
+  await T('addScene')
+  expect(await sceneCount()).toBe(n0 + 1)
+  await page.keyboard.press('Control+z')
+  expect(await sceneCount()).toBe(n0)
+  await page.keyboard.press('Control+y')
+  expect(await sceneCount()).toBe(n0 + 1)
+  await page.keyboard.press('Control+z')
+  expect(await sceneCount()).toBe(n0)
 
-  await page.fill('#cin', 'Who could have taken the ledger?')
-  await page.click('#csend')
-  await expect(page.locator('#cchat .cmsg.assistant')).toContainText('Test reply to: Who could have taken the ledger?')
-  await expect(page.locator('#cstatus')).toContainText('about $')
-  await page.screenshot({ path: path.join(dir, 'claude.png') })
+  // Typing, then a structural change: undo takes back the newer one first.
+  await T('openScene', first, 0)
+  await editor(page).click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type(' ZQXJ')
+  await expect(editor(page)).toContainText('ZQXJ')
+  const chapters = (await state()).data.project.binder.length
+  await T('addChapter')
+  expect((await state()).data.project.binder.length).toBe(chapters + 1)
+  await editor(page).click()
+  await page.keyboard.press('Control+z')
+  expect((await state()).data.project.binder.length).toBe(chapters)
+  expect((await state()).cur.scene).toBe(first)
+  await expect(editor(page)).toContainText('ZQXJ')
+  await page.keyboard.press('Control+z')
+  await expect(editor(page)).not.toContainText('ZQXJ')
 
-  await page.click('#cforget')
-  await expect(page.locator('#ckey')).toBeVisible()
-  expect(existsSync(keyFile)).toBe(false)
-  await page.click('#xclaude')
+  // A deleted scene comes back, file and all.
+  const victim = (await state()).data.project.binder[0].scenes[1].id
+  await T('deleteSceneNow', victim)
+  await T('saveNow')
+  expect(existsSync(path.join(BOOK(), 'manuscript', victim + '.json'))).toBe(false)
+  await page.click('#bundo')
+  expect((await state()).data.project.binder[0].scenes.map((s: any) => s.id)).toContain(victim)
+  await T('saveNow')
+  expect(existsSync(path.join(BOOK(), 'manuscript', victim + '.json'))).toBe(true)
+
+  // Glossary entries too. Inside a text box, Ctrl+Z is that box's own undo.
+  const entries = Object.keys((await state()).data.entries).length
+  await T('addEntry', '', 'Temporary person')
+  expect(Object.keys((await state()).data.entries).length).toBe(entries + 1)
+  await editor(page).click()
+  await page.keyboard.press('Control+z')
+  expect(Object.keys((await state()).data.entries).length).toBe(entries)
+  await page.keyboard.press('Escape')
+})
+
+test('snapshots: take one, compare it with the scene, and restore it', async () => {
+  const first = (await state()).data.project.binder[0].scenes[0].id
+  await T('openScene', first, 0)
+  await T('takeSnapshot', 'Before the new ending')
+  await editor(page).click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type(' A brand new closing line.')
+  await page.click('#bsnap')
+  await expect(page.locator('#snapp')).toHaveClass(/open/)
+  await expect(page.locator('#snlist li b').first()).toHaveText('Before the new ending')
+  await page.locator('#snlist [data-sncmp]').first().click()
+  await expect(page.locator('#sndiff ins')).toContainText('closing line')
+  await expect(page.locator('#snsum')).toContainText('5 words added')
+  await page.screenshot({ path: path.join(dir, 'snapshots.png') })
+  await page.click('#snrestore')
+  await expect(editor(page)).not.toContainText('closing line')
+  await expect(page.locator('#snlist li b').first()).toContainText('Before restoring')
+  await T('saveNow')
+  expect(readdirSync(path.join(BOOK(), 'snapshots', first))).toHaveLength(2)
+  // Restoring is undoable like any edit. (Click the text's left edge: on a
+  // small screen the open panel covers the middle of the page.)
+  await editor(page).locator('p').first().click({ position: { x: 4, y: 6 } })
+  await page.keyboard.press('Control+z')
+  await expect(editor(page)).toContainText('closing line')
+  await page.click('#xsnap')
+})
+
+test('shows changes Claude makes through the MCP server, and Ctrl+Z undoes them', async () => {
+  const B = await import('../../src/mcp/book')
+  process.env.GALLEY_BOOK = BOOK()
+  process.env.GALLEY_USERDATA = path.join(dir, 'userData')
+  await T('saveNow')
+  const first = (await state()).data.project.binder[0].scenes[0].id
+  await T('openScene', first, 0)
+  const para = (await editor(page).locator('p').first().textContent())!.trim()
+  const words = para.split(/\s+/).slice(0, 3).join(' ')
+  await B.replaceInScene({ scene: '1.1', find: words, replace: 'CLAUDE WAS HERE' })
+  await expect(editor(page)).toContainText('CLAUDE WAS HERE', { timeout: 10000 })
+  await B.addComment({ scene: '1.1', quote: 'CLAUDE WAS HERE', comment: 'Check this against chapter two.' })
+  await expect(page.locator('#rail .ccard.claude')).toHaveCount(1, { timeout: 10000 })
+  const ch2 = (await state()).data.project.binder[1].scenes.length
+  await B.createScene({ chapter: '2', text: 'A scene Claude drafted.' })
+  await expect(page.locator('#tree .row.scn', { hasText: 'A scene Claude drafted' })).toHaveCount(1, { timeout: 10000 })
+  await B.updateEntry({ entry: 'Nell', summary: 'Updated by Claude' })
+  await expect.poll(async () => Object.values((await state()).data.entries).some((e: any) => e.summary === 'Updated by Claude'), { timeout: 10000 }).toBe(true)
+  // The edit is in the scene's undo history; the snapshot Claude took is kept.
+  await editor(page).click()
+  await page.keyboard.press('Control+z')
+  await page.keyboard.press('Control+z')
+  await expect(editor(page)).not.toContainText('CLAUDE WAS HERE')
+  await expect(editor(page)).toContainText(words)
+  await T('saveNow')
+  expect(readdirSync(path.join(BOOK(), 'snapshots', first)).length).toBeGreaterThanOrEqual(3)
+  const proj = JSON.parse(readFileSync(path.join(BOOK(), 'project.json'), 'utf8'))
+  expect(proj.binder[1].scenes.length).toBe(ch2 + 1)
+  await page.screenshot({ path: path.join(dir, 'claude-edit.png') })
+})
+
+test('running heads show the book title for an untitled chapter, and can be changed', async () => {
+  const first = (await state()).data.project.binder[0].scenes[0].id
+  await T('openScene', first, 0)
+  await page.evaluate(() => {
+    const S = (window as any).__galleyTest.state().data.project.settings
+    S.headVerso = 'chapter'
+  })
+  await page.fill('#ctitle', '')
+  await T('render')
+  const heads = () => page.locator('#pages .page .rh').allTextContents()
+  expect(await heads()).toContain('The Ledger of Harrow City')
+  const setVerso = (k: string, t: string) =>
+    page.evaluate(([k, t]) => Object.assign((window as any).__galleyTest.state().data.project.settings, { headVerso: k, headVersoText: t }), [k, t])
+  await setVerso('custom', 'J. Q. WRITER')
+  await T('render')
+  expect(await heads()).toContain('J. Q. WRITER')
+  await setVerso('chapter', '')
+  await page.fill('#chead', 'Debts')
+  await T('render')
+  expect(await heads()).toContain('Debts')
+  expect(await heads()).not.toContain('The Ledger of Harrow City')
+  await page.fill('#chead', '')
+  await page.fill('#ctitle', 'Bad Debts')
+  await T('render')
+  expect(await heads()).toContain('Bad Debts')
+})
+
+test('exports a standard manuscript and prepares the Claude Desktop extension', async () => {
+  await T('exportManuscript')
+  const ms = readFileSync(path.join(dir, 'The Ledger of Harrow City - manuscript.docx'))
+  expect(ms.subarray(0, 2).toString()).toBe('PK')
+  const r = await T('connectClaude')
+  expect(r.ok).toBe(true)
+  expect(readFileSync(r.file).subarray(0, 2).toString()).toBe('PK')
 })
 
 test('exports PDF at the trim size and a Word file', async () => {

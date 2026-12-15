@@ -2,7 +2,7 @@
 // "stage" element to decide where each page ends, so it must run in a browser
 // (the app window), and the same pages are sent to the PDF exporter as HTML.
 import { hyphenateSync } from 'hyphen/en-us'
-import { chapterLabel, type BookSettings } from '../core/model'
+import { chapterLabel, headText, type BookSettings } from '../core/model'
 
 export interface Page {
   el: HTMLElement
@@ -214,7 +214,7 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
   blocks.forEach((b, i) => {
     const tag = b.tagName
     if (tag === 'H1') {
-      chap = (b.textContent || '').trim()
+      chap = b.dataset.head ?? (b.textContent || '').trim()
       if (pg.flow.childElementCount) newPage()
       if (S.recto && pg.n % 2 === 0) {
         pg.blank = true
@@ -284,7 +284,6 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
   while (pages.length > 1 && !pages[pages.length - 1].flow.childElementCount) pages.pop()!.el.remove()
 
   // Running heads and page numbers.
-  const src = (k: string): string => (k === 'title' ? title : k === 'author' ? author : '')
   for (const p of pages) {
     const recto = p.n % 2 === 1
     const hd = p.el.firstChild as HTMLElement
@@ -294,7 +293,7 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
       continue
     }
     const k = recto ? S.headRecto : S.headVerso
-    const txt = k === 'chapter' ? p.chap : src(k)
+    const txt = headText(k, p.chap, S, recto, title, author)
     const showHead = !p.opener || S.openerHead
     const showFo = !p.opener || S.openerFolio
     let pos = S.folio

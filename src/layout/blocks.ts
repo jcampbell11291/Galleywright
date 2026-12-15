@@ -2,7 +2,7 @@
 // shape the v1 page kept in its editor (h1 per chapter, hr.sb between scenes),
 // so pagination and Word export work on the whole book at once.
 import { DOMSerializer } from 'prosemirror-model'
-import type { ProjectData } from '../core/model'
+import { chapterHead, type ProjectData } from '../core/model'
 import { docFromJSON, schema } from '../editor/editor'
 
 export interface BlockRef {
@@ -27,6 +27,8 @@ export function bookBlocks(data: ProjectData, doc: Document = document): BookBlo
     if (ch.kind === 'chapter') h.dataset.num = String(++num)
     h.dataset.kind = ch.kind
     h.dataset.slug = ch.slug
+    // What this chapter's pages say in the running head.
+    h.dataset.head = chapterHead(ch, data.project.title)
     h.textContent = ch.title
     blocks.push(h)
     refs.push({ chapter: ch.id, scene: ch.scenes[0]?.id ?? null, index: -1 })

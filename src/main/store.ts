@@ -5,15 +5,27 @@
 //     manuscript/<id>.json    one file per scene
 //     research/<id>.json      glossary entries (characters, places, terms…)
 //     research/cases/<id>.json  case files
+//     snapshots/<scene>/<id>.json  saved copies of a scene's text
 //     trash/<id>.json         scenes and entries that were deleted
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { ID_RE, migrateCase, migrateEntry, migrateProject, migrateScene, type CaseFile, type GlossaryEntry, type ProjectData, type ProjectFile, type SceneFile } from '../core/model'
+import { ID_RE, migrateCase, migrateEntry, migrateProject, migrateScene, migrateSnapshot, type CaseFile, type GlossaryEntry, type ProjectData, type ProjectFile, type SceneFile, type Snapshot, type SnapshotInfo } from '../core/model'
 import type { OpenedProject } from '../shared/api'
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 let tmpSeq = 0
+
+/**
+ * Called with each book file's path and new contents just before it is written.
+ * The app uses it to tell its own saves from changes another program made.
+ */
+let onWrite: ((file: string, data: string) => void) | null = null
+export const setWriteHook = (f: typeof onWrite): void => void (onWrite = f)
+const writeBookFile = async (file: string, data: string): Promise<void> => {
+  onWrite?.(file, data)
+  await writeAtomic(file, data)
+}
 
 /**
  * Write to a temp file, flush it to the disk, then rename it over the target, so
@@ -57,6 +69,15 @@ const sceneFile = (root: string, id: string): string => {
 const entryFile = (root: string, id: string): string => {
   if (!ID_RE.test(id)) throw new Error('Bad entry id')
   return path.join(root, 'research', id + '.json')
+}
+
+const snapDir = (root: string, scene: string): string => {
+  if (!ID_RE.test(scene)) throw new Error('Bad scene id')
+  return path.join(root, 'snapshots', scene)
+}
+const snapFile = (root: string, scene: string, id: string): string => {
+  if (!ID_RE.test(id)) throw new Error('Bad snapshot id')
+  return path.join(snapDir(root, scene), id + '.json')
 }
 
 const caseFile = (root: string, id: string): string => {
@@ -156,25 +177,25 @@ export async function readProjectFolder(dir: string): Promise<OpenedProject> {
 
 export async function writeProject(dir: string, project: ProjectFile): Promise<void> {
   const clean = migrateProject(project)
-  await writeAtomic(path.join(dir, 'project.json'), JSON.stringify(clean, null, 2))
+  await writeBookFile(path.join(dir, 'project.json'), JSON.stringify(clean, null, 2))
 }
 
 export async function writeScene(dir: string, scene: SceneFile): Promise<void> {
   const clean = migrateScene(scene, scene.id)
   await fs.mkdir(path.join(dir, 'manuscript'), { recursive: true })
-  await writeAtomic(sceneFile(dir, scene.id), JSON.stringify(clean, null, 1))
+  await writeBookFile(sceneFile(dir, scene.id), JSON.stringify(clean, null, 1))
 }
 
 export async function writeEntry(dir: string, entry: GlossaryEntry): Promise<void> {
   const clean = migrateEntry(entry, entry.id)
   await fs.mkdir(path.join(dir, 'research'), { recursive: true })
-  await writeAtomic(entryFile(dir, entry.id), JSON.stringify(clean, null, 1))
+  await writeBookFile(entryFile(dir, entry.id), JSON.stringify(clean, null, 1))
 }
 
 export async function writeCase(dir: string, c: CaseFile): Promise<void> {
   const clean = migrateCase(c, c.id)
   await fs.mkdir(path.join(dir, 'research', 'cases'), { recursive: true })
-  await writeAtomic(caseFile(dir, c.id), JSON.stringify(clean, null, 1))
+  await writeBookFile(caseFile(dir, c.id), JSON.stringify(clean, null, 1))
 }
 
 export async function trashCase(dir: string, id: string): Promise<void> {
@@ -217,4 +238,59 @@ async function moveToTrash(from: string, id: string): Promise<void> {
 /** Scenes are moved to trash/ rather than deleted, so nothing typed is ever lost by a click. */
 export async function trashScene(dir: string, id: string): Promise<void> {
   await moveToTrash(sceneFile(dir, id), id)
+}
+
+/** One scene file as it is on disk, or null if it can't be read. */
+export async function readScene(dir: string, id: string): Promise<SceneFile | null> {
+  try {
+    return migrateScene(JSON.parse(await fs.readFile(sceneFile(dir, id), 'utf8')), id)
+  } catch {
+    return null
+  }
+}
+
+/* ---------- snapshots ---------- */
+
+/** A scene's snapshots, newest first, without their text. */
+export async function listSnapshots(dir: string, scene: string): Promise<SnapshotInfo[]> {
+  const sdir = snapDir(dir, scene)
+  let names: string[] = []
+  try {
+    names = await fs.readdir(sdir)
+  } catch {
+    return []
+  }
+  const out: SnapshotInfo[] = []
+  for (const n of names) {
+    const id = n.replace(/\.json$/, '')
+    if (!n.endsWith('.json') || !ID_RE.test(id)) continue
+    try {
+      const { doc: _doc, ...info } = migrateSnapshot(JSON.parse(await fs.readFile(snapFile(dir, scene, id), 'utf8')), scene, id)
+      out.push(info)
+    } catch {
+      /* a half-synced or damaged snapshot is skipped, not deleted */
+    }
+  }
+  return out.sort((a, b) => b.created.localeCompare(a.created) || b.id.localeCompare(a.id))
+}
+
+export async function readSnapshot(dir: string, scene: string, id: string): Promise<Snapshot> {
+  return migrateSnapshot(JSON.parse(await fs.readFile(snapFile(dir, scene, id), 'utf8')), scene, id)
+}
+
+export async function writeSnapshot(dir: string, snap: Snapshot): Promise<void> {
+  const clean = migrateSnapshot(snap, snap.scene, snap.id)
+  await fs.mkdir(snapDir(dir, snap.scene), { recursive: true })
+  await writeAtomic(snapFile(dir, snap.scene, snap.id), JSON.stringify(clean, null, 1))
+}
+
+/** Deleted snapshots go to trash/ like everything else. */
+export async function trashSnapshot(dir: string, scene: string, id: string): Promise<void> {
+  const trash = path.join(dir, 'trash')
+  await fs.mkdir(trash, { recursive: true })
+  try {
+    await fs.rename(snapFile(dir, scene, id), await freeName(path.join(trash, `snapshot-${scene}-${id}`)))
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+  }
 }

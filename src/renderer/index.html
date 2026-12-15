@@ -42,8 +42,9 @@
  <button id="bredo" title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
 </div>
  <div class="side right">
-  <button id="bclaude" title="Claude: continuity, notes and brainstorming (Ctrl+Shift+K)">Claude</button>
-  <button id="btheme" title="Light or dark (Ctrl+Shift+L)" aria-label="Light or dark">◐</button>
+  <button id="bref" title="Reference: glossary and cases (Ctrl+Shift+R)">Reference</button>
+  <button id="bsnap" title="Snapshots of this scene (Ctrl+Shift+5)">Snapshots</button>
+   <button id="btheme" title="Light or dark (Ctrl+Shift+L)" aria-label="Light or dark">◐</button>
   <button id="bfile">File</button>
   <button id="bsetup">Book setup</button>
  </div>
@@ -60,7 +61,7 @@
   <ul id="gloss"></ul>
   <div class="ghead"><h3>Cases</h3><button id="addcase" title="Add a case file">+ Case</button></div>
   <ul id="cases"></ul>
-  <p class="note">Names from the glossary are underlined in the text. Hover for the summary; Ctrl+click to open the entry.</p>
+  <p class="note">Names from the glossary are underlined in the text. Hover for the summary; Ctrl+click to open the entry in the Reference panel, which you can pin open beside the text.</p>
  </aside>
  <section class="writer" aria-label="Manuscript">
   <div class="wwrap">
@@ -72,6 +73,7 @@
      <label class="tick"><input type="checkbox" id="cnum"> Numbered</label>
     </div>
     <input id="cslug" type="text" aria-label="Time and place" placeholder="Time and place, e.g. Foggy Bottom station · Tuesday · 11:42 p.m.">
+    <input id="chead" type="text" aria-label="Running head for this chapter" spellcheck="true">
     <div class="srow"><span id="sname">Scene 1</span><input id="stitle" type="text" aria-label="Scene title" placeholder="Scene title (for the sidebar only)"></div>
    </div>
    <div id="ed" lang="en"></div>
@@ -108,6 +110,11 @@
   <p class="note">To keep a copy in Google Drive or OneDrive, create or move the book’s folder inside your synced Drive or OneDrive folder.</p>
   <h3>Export</h3>
   <div class="badd"><button id="xpdf" class="pri">PDF</button><button id="xdocx">Word (.docx)</button><button id="xtxt">Plain text</button></div>
+  <div class="badd"><button id="xms">Standard manuscript…</button></div>
+  <p class="note">The standard manuscript is the double-spaced Word file agents and editors ask for.</p>
+  <h3>Claude</h3>
+  <p class="note">Use Claude Desktop with this book on your own Claude plan: it can read and search the manuscript, add margin comments, make edits you ask for, and keep the glossary and case files up to date. No API key; your book stays on this computer.</p>
+  <div class="badd"><button id="fclaude">Connect Claude Desktop…</button></div>
   <p class="note">The PDF is made at the trim size with every font embedded, page for page as the preview shows it.</p>
   <h3>Import</h3>
   <p class="note">Add chapters from a .txt or .md draft (# for chapters, *** for scene breaks) or an .html file to the end of this book. A Book Writer (.book.json) file opens as a new book.</p>
@@ -115,48 +122,61 @@
  </div>
 </aside>
 
-<aside class="setup" id="entryp" aria-label="Glossary entry">
- <div class="hd2"><h2 id="ehead">Entry</h2><button id="xentry">Close</button></div>
- <label class="f v"><span>Name</span><input type="text" id="ename"></label>
- <label class="f v"><span>Also called (separate with commas)</span><input type="text" id="ealias" placeholder="e.g. Quill, the detective"></label>
- <label class="f v"><span>List</span><select id="elist"></select></label>
- <label class="f v"><span>Summary (shown when you hover the name)</span><input type="text" id="esum"></label>
- <label class="f v"><span>Notes</span><textarea id="enotes" rows="10"></textarea></label>
- <h3>Appears in</h3>
- <div id="ementions" class="mentions"></div>
- <div class="badd" style="margin-top:18px"><button id="edel">Delete entry</button></div>
+<aside class="setup ref" id="refp" aria-label="Reference">
+ <div class="hd2"><h2>Reference</h2><div class="hbtns"><button id="rpin" aria-pressed="false" title="Keep the reference open beside the text">Pin</button><button id="xref">Close</button></div></div>
+ <div id="rhome">
+  <div class="rtools"><input id="rsearch" type="search" placeholder="Search names, aliases, notes" aria-label="Search the reference"><button id="rnew" class="pri">+ New</button></div>
+  <div class="rtabs" id="rtabs" role="group" aria-label="Show"></div>
+  <ul id="ritems" class="ritems"></ul>
+ </div>
+ <div id="rentry" hidden>
+  <div class="rnav"><button id="rback">← Back to list</button><button id="eanother" title="Add another entry to the same list">+ Add another</button></div>
+  <h2 id="ehead">Entry</h2>
+  <label class="f v"><span>Name</span><input type="text" id="ename"></label>
+  <label class="f v"><span>Also called (separate with commas)</span><input type="text" id="ealias" placeholder="e.g. Quill, the detective"></label>
+  <label class="f v"><span>List</span><select id="elist"></select></label>
+  <label class="f v"><span>Summary (shown when you hover the name)</span><input type="text" id="esum"></label>
+  <label class="f v"><span>Notes</span><textarea id="enotes" rows="10"></textarea></label>
+  <h3>Appears in</h3>
+  <div id="ementions" class="mentions"></div>
+  <div class="badd" style="margin-top:18px"><button id="edel">Delete entry</button></div>
+ </div>
+</aside>
+
+<aside class="setup wide" id="snapp" aria-label="Snapshots">
+ <div class="hd2"><h2>Snapshots</h2><button id="xsnap">Close</button></div>
+ <p class="note" id="snwhich"></p>
+ <div id="snhome">
+  <div class="rtools"><input id="snname" type="text" placeholder="Name it (optional), e.g. Before cutting the raid" aria-label="Snapshot name"><button id="sntake" class="pri">Take snapshot</button></div>
+  <p class="note">A snapshot keeps a copy of this scene as it is now. Compare it with the text later, or put it back. Ctrl+5 takes one without asking for a name.</p>
+  <ul id="snlist" class="snlist"></ul>
+ </div>
+ <div id="sncmp" hidden>
+  <div class="rnav"><button id="snback">← All snapshots</button><button id="snrestore" class="pri">Restore this version</button></div>
+  <p class="note" id="snsum"></p>
+  <p class="note tiny"><del>Struck through</del>: in the snapshot, not in the scene now. <ins>Underlined</ins>: added since.</p>
+  <div id="sndiff" class="sndiff"></div>
+ </div>
+</aside>
+
+<aside class="setup" id="msp" aria-label="Standard manuscript">
+ <div class="hd2"><h2>Standard manuscript</h2><button id="xms2">Close</button></div>
+ <p class="note">A Word file in standard manuscript format (after William Shunn's guide): title page with your contact details and word count, 12 pt type, double spaced, one-inch margins, “Surname / Title / page” at the top of each page, each chapter on a new page, # between scenes. Your details stay on this computer, not in the book.</p>
+ <label class="f v"><span>Your legal name</span><input type="text" id="ms-name" autocomplete="name"></label>
+ <label class="f v"><span>Address (one line each)</span><textarea id="ms-address" rows="3"></textarea></label>
+ <label class="f v"><span>Phone</span><input type="text" id="ms-phone"></label>
+ <label class="f v"><span>Email</span><input type="text" id="ms-email"></label>
+ <label class="f v"><span>Byline (blank: the book's author)</span><input type="text" id="ms-byline"></label>
+ <label class="f v"><span>Surname for the page header (blank: last word of the byline)</span><input type="text" id="ms-surname"></label>
+ <label class="f v"><span>Short title for the page header (blank: the full title)</span><input type="text" id="ms-shortTitle"></label>
+ <label class="f v"><span>Typeface</span><select id="ms-font"><option>Times New Roman</option><option>Courier New</option></select></label>
+ <label class="f c"><input type="checkbox" id="ms-underline"><span>Underline instead of italics (older Courier style)</span></label>
+ <div class="badd"><button id="msgo" class="pri">Export manuscript…</button></div>
 </aside>
 
 <aside class="setup wide" id="casep" aria-label="Case file">
  <div class="hd2"><input type="text" id="ctitle2" class="htitle" aria-label="Case name"><button id="xcase">Close</button></div>
  <div id="caseform"></div>
-</aside>
-
-<aside class="setup" id="claudep" aria-label="Claude">
- <div class="hd2"><h2>Claude</h2><button id="xclaude">Close</button></div>
- <div id="ckey">
-  <p class="note">Claude can check a scene for continuity, give notes on a passage, and brainstorm with you about the book. It's off until you add your own Anthropic API key, and nothing is sent until you press a button here. Anthropic bills your account for what you use.</p>
-  <p class="note">Make a key at console.anthropic.com, under API keys. Galleywright encrypts it with your computer's own protection and keeps it in its app data folder, never in your book.</p>
-  <label class="f v"><span>Anthropic API key</span><input type="password" id="ckeyin" placeholder="sk-ant-…" autocomplete="off" spellcheck="false"></label>
-  <div class="badd"><button id="ckeysave" class="pri">Save key</button></div>
- </div>
- <div id="cmain" hidden>
-  <p class="note tiny" id="cwho"></p>
-  <p class="note tiny">Each request sends your glossary, case files, outline and the text up to this scene to Anthropic.</p>
-  <h3>Continuity</h3>
-  <p class="note">Checks this scene's names, facts, timeline and case details against your glossary, case files and earlier chapters. Problems appear as comments beside the text.</p>
-  <div class="badd"><button id="ccheck" class="pri" data-ask>Check this scene</button></div>
-  <div id="ccheckout"></div>
-  <h3>Notes on the selected text</h3>
-  <div class="crow"><select id="cmode" aria-label="Kind of notes"><option value="tighten">Tighten it</option><option value="alternatives">Other ways to say it</option><option value="critique">Critique it</option></select><button id="cnote" data-ask>Get notes</button></div>
-  <div id="cnotesout"></div>
-  <h3>Brainstorm</h3>
-  <div id="cchat" class="cchat" aria-live="polite"></div>
-  <textarea id="cin" rows="3" placeholder="Ask about plot, motives, what happens next… (Ctrl+Enter sends)"></textarea>
-  <div class="badd"><button id="csend" class="pri" data-ask>Send</button><button id="cclear">New chat</button></div>
-  <p class="note tiny" style="margin-top:18px"><button id="cforget" class="linkb">Forget my key</button></p>
- </div>
- <div class="cstat"><span id="cstatus" role="status"></span><button id="cstop" hidden>Stop</button></div>
 </aside>
 
 <div class="proofmenu" id="proofmenu" role="dialog" aria-label="Spelling and grammar" hidden></div>
