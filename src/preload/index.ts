@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { GalleyApi, MenuAction } from '../shared/api'
+import type { ExternalChange, GalleyApi, MenuAction } from '../shared/api'
 
 // Electron wraps errors thrown in ipcMain.handle as
 // "Error invoking remote method 'x': Error: message". Keep only the message.
@@ -31,13 +31,14 @@ const api: GalleyApi = {
   importFile: () => call('file:import'),
   saveExport: (name, kind, data) => call('file:save-export', name, kind, data),
   exportPdf: (req) => call('file:export-pdf', req),
-  claudeStatus: () => call('claude:status'),
-  claudeSetKey: (k) => call('claude:set-key', k),
-  claudeClearKey: () => call('claude:clear-key'),
-  claudeAsk: (id, req) => call('claude:ask', id, req),
-  claudeCancel: (id) => call('claude:cancel', id),
-  onClaudeDelta: (cb) => {
-    ipcRenderer.on('claude:delta', (_e, id: string, t: string) => cb(id, t))
+  readScene: (id) => call('scene:read', id),
+  listSnapshots: (scene) => call('snap:list', scene),
+  readSnapshot: (scene, id) => call('snap:read', scene, id),
+  writeSnapshot: (snap) => call('snap:write', snap),
+  trashSnapshot: (scene, id) => call('snap:trash', scene, id),
+  connectClaude: () => call('claude:connect'),
+  onExternal: (cb) => {
+    ipcRenderer.on('external', (_e, c: ExternalChange) => cb(c))
   },
   onMenu: (cb) => {
     ipcRenderer.on('menu', (_e, a: MenuAction) => cb(a))

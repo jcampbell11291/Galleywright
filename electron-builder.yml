@@ -11,6 +11,9 @@ files:
 extraResources:
   - from: THIRD-PARTY-NOTICES.md
     to: THIRD-PARTY-NOTICES.md
+  # The Claude Desktop extension (Book > Connect Claude Desktop).
+  - from: out/mcp/galleywright.mcpb
+    to: galleywright.mcpb
 win:
   icon: build/icon.png
   target:

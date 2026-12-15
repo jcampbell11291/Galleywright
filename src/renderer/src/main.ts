@@ -2,13 +2,16 @@ import './fonts'
 import './styles/app.css'
 import './styles/book.css'
 import { Fragment, Slice } from 'prosemirror-model'
-import { EditorState } from 'prosemirror-state'
+import { EditorState, type Transaction } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import {
   APP_NAME,
   FONTS,
   TRIMS,
   mentions,
+  mergeProject,
+  newSnapshot,
+  docText,
   newCase,
   newChapter,
   newId,
@@ -28,7 +31,9 @@ import {
   type GlossaryEntry,
   type ProjectData,
   type ProjectFile,
-  type SceneComment
+  type SceneComment,
+  type SceneFile,
+  type SnapshotInfo
 } from '../../core/model'
 import { parseImport } from '../../core/import'
 import {
@@ -40,11 +45,14 @@ import {
   makeState,
   markActive,
   redo,
+  redoDepth,
+  closeHistory,
   schema,
   setAlign,
   setBlock,
   toggle,
   undo,
+  undoDepth,
   type BlockKind
 } from '../../editor/editor'
 import type { BlockAlign } from '../../editor/schema'
@@ -54,9 +62,10 @@ import { glossaryKey, glossaryPlugin, makeMatcher, type GlossaryMatcher } from '
 import { bookBlocks, type BlockRef } from '../../layout/blocks'
 import { bookVars, paginate, type Page } from '../../layout/paginate'
 import { buildDocx, buildText } from '../../export/docx'
-import type { MenuAction, OpenedProject } from '../../shared/api'
+import { buildManuscript, DEFAULT_MS, type ManuscriptInfo } from '../../export/manuscript'
+import { compareParas, diffStats } from '../../core/diff'
+import type { ExternalChange, MenuAction, OpenedProject } from '../../shared/api'
 import { loadFont } from './fonts'
-import { initClaude } from './claude'
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string): T => document.querySelector(s) as T
 const $$ = <T extends HTMLElement = HTMLElement>(s: string): T[] => Array.from(document.querySelectorAll(s)) as T[]
@@ -143,13 +152,269 @@ const fail = (what: string) => (e: unknown): void => {
 const chapterOf = (id: string): ChapterEntry | undefined => P().binder.find((c) => c.id === id)
 const chapterOfScene = (sid: string): ChapterEntry | undefined => P().binder.find((c) => c.scenes.some((s) => s.id === sid))
 
+/* ---------- undo ---------- */
+
+// Ctrl+Z undoes whichever came last: typing in the open scene (ProseMirror's
+// own history), or a change to the book's structure: adding, moving or deleting
+// chapters and scenes, glossary entries and lists, and cases. Structural steps
+// keep the book's shape before and after; undo puts the earlier shape back.
+
+interface Shape {
+  binder: string
+  glossaries: string
+  scenes: Map<string, SceneFile>
+  entries: Map<string, GlossaryEntry>
+  cases: Map<string, CaseFile>
+  /** Scene texts the step changed (splitting a scene), by scene id. */
+  docs: Map<string, DocJSON>
+}
+interface Step {
+  label: string
+  at: number
+  before: Shape
+  after: Shape
+}
+const structUndo: Step[] = []
+const structRedo: Step[] = []
+/** When each undoable (and redoable) group of typing happened, per scene, oldest first. */
+const textUndoAt = new Map<string, number[]>()
+const textRedoAt = new Map<string, number[]>()
+let historyOp: '' | 'undo' | 'redo' = ''
+const listOf = <K, V>(m: Map<K, V[]>, k: K): V[] => {
+  let v = m.get(k)
+  if (!v) m.set(k, (v = []))
+  return v
+}
+
+/** Keep the timestamps in step with ProseMirror's history after a transaction in scene `id`. */
+function noteHistory(id: string, prev: EditorState, next: EditorState, tr: Transaction): void {
+  if (!tr.docChanged || tr.getMeta('addToHistory') === false) return
+  const u = listOf(textUndoAt, id)
+  const r = listOf(textRedoAt, id)
+  const t = Date.now()
+  if (historyOp === 'undo') r.push(u.pop() ?? t)
+  else if (historyOp === 'redo') u.push(r.pop() ?? t)
+  else {
+    if (undoDepth(next) > undoDepth(prev) || !u.length) u.push(t)
+    else u[u.length - 1] = t
+    r.length = 0
+  }
+  while (u.length > undoDepth(next)) u.shift()
+}
+
+function shape(docsFor: string[] = []): Shape {
+  const d = data!
+  const scenes = new Map<string, SceneFile>()
+  for (const c of P().binder) for (const r of c.scenes) if (d.scenes[r.id]) scenes.set(r.id, d.scenes[r.id])
+  return {
+    binder: JSON.stringify(P().binder),
+    glossaries: JSON.stringify(P().glossaries),
+    scenes,
+    entries: new Map(Object.entries(d.entries)),
+    cases: new Map(Object.entries(d.cases)),
+    docs: new Map(docsFor.filter((id) => d.scenes[id]).map((id) => [id, d.scenes[id].doc]))
+  }
+}
+const sameShape = (a: Shape, b: Shape): boolean =>
+  a.binder === b.binder &&
+  a.glossaries === b.glossaries &&
+  [...a.entries.keys()].join() === [...b.entries.keys()].join() &&
+  [...a.cases.keys()].join() === [...b.cases.keys()].join() &&
+  [...a.docs].every(([id, doc]) => b.docs.get(id) === doc)
+
+/** Run a change to the book's structure as one undoable step. `fn` returns false if it was cancelled. */
+async function structural(label: string, fn: () => void | boolean | Promise<void | boolean>, docsFor: string[] = []): Promise<void> {
+  if (!data) return
+  const d = data
+  const before = shape(docsFor)
+  if ((await fn()) === false || data !== d) return
+  const after = shape(docsFor)
+  if (sameShape(before, after)) return
+  structUndo.push({ label, at: Date.now(), before, after })
+  if (structUndo.length > 200) structUndo.shift()
+  structRedo.length = 0
+  syncToolbar()
+}
+
+/**
+ * Change a scene's text to `json` with the smallest edit that gets there, so
+ * the scene's own undo history stays usable. `history: false` keeps the change
+ * out of Ctrl+Z (used when a structural step is undone); `external` marks text
+ * that's already saved on disk (a change Claude made).
+ */
+function setSceneDoc(id: string, json: DocJSON, opts: { history: boolean; external?: boolean }): void {
+  const sc = data?.scenes[id]
+  if (!sc || sc.unreadable) return
+  const live = id === cur.scene && view
+  const st = live ? view!.state : states.get(id)
+  if (!st) {
+    sc.doc = json
+    if (!opts.external) dirtyScenes.add(id)
+    return
+  }
+  const target = readDoc(json).doc
+  const start = st.doc.content.findDiffStart(target.content)
+  if (start == null) return
+  let { a: endA, b: endB } = st.doc.content.findDiffEnd(target.content)!
+  const overlap = start - Math.min(endA, endB)
+  if (overlap > 0) {
+    endA += overlap
+    endB += overlap
+  }
+  const tr = st.tr.replace(start, endA, target.slice(start, endB))
+  // Its own undo step, never merged into typing just before it.
+  if (opts.history) closeHistory(tr)
+  else tr.setMeta('addToHistory', false)
+  if (opts.external) tr.setMeta('external', true)
+  if (live) return void view!.dispatch(tr)
+  const next = st.apply(tr)
+  noteHistory(id, st, next, tr)
+  states.set(id, next)
+  sc.doc = next.doc.toJSON() as DocJSON
+  if (!opts.external) dirtyScenes.add(id)
+}
+
+/** Put the book back into a saved shape: binder, lists, and which scenes, entries and cases exist. */
+function applyShape(sh: Shape): void {
+  const d = data!
+  const had = new Set(P().binder.flatMap((c) => c.scenes.map((r) => r.id)))
+  P().binder = JSON.parse(sh.binder)
+  P().glossaries = JSON.parse(sh.glossaries)
+  for (const [id, sc] of sh.scenes)
+    if (d.scenes[id] !== sc) {
+      d.scenes[id] = sc
+      states.delete(id)
+      if (!sc.unreadable) dirtyScenes.add(id)
+    }
+  for (const id of had)
+    if (!sh.scenes.has(id)) {
+      dirtyScenes.delete(id)
+      states.delete(id)
+      delete d.scenes[id]
+      void api.trashScene(id).catch(fail('Couldn’t move a scene to trash'))
+    }
+  for (const [id, doc] of sh.docs) setSceneDoc(id, doc, { history: false })
+  for (const [id, e] of sh.entries)
+    if (d.entries[id] !== e) {
+      d.entries[id] = e
+      dirtyEntries.add(id)
+    }
+  for (const id of Object.keys(d.entries))
+    if (!sh.entries.has(id)) {
+      dirtyEntries.delete(id)
+      delete d.entries[id]
+      void api.trashEntry(id).catch(fail('Couldn’t move an entry to trash'))
+    }
+  for (const [id, c] of sh.cases)
+    if (d.cases[id] !== c) {
+      d.cases[id] = c
+      dirtyCases.add(id)
+    }
+  for (const id of Object.keys(d.cases))
+    if (!sh.cases.has(id)) {
+      dirtyCases.delete(id)
+      delete d.cases[id]
+      void api.trashCase(id).catch(fail('Couldn’t move a case to trash'))
+    }
+  afterBinderChange()
+  refreshMatcher()
+  renderGlossary()
+  renderCases()
+  syncEntryLists()
+  if (curEntry && !d.entries[curEntry]) refHome()
+  else if (curEntry) openEntry(curEntry)
+  else renderRef()
+  if (curCase && !d.cases[curCase]) {
+    curCase = ''
+    panel('casep', false)
+  }
+  scheduleSave()
+}
+
+function undoStruct(): void {
+  const st = structUndo.pop()
+  if (!st || !data) return
+  applyShape(st.before)
+  structRedo.push(st)
+  toast('Undone: ' + st.label)
+  syncToolbar()
+}
+function redoStruct(): void {
+  const st = structRedo.pop()
+  if (!st || !data) return
+  applyShape(st.after)
+  structUndo.push(st)
+  toast('Redone: ' + st.label)
+  syncToolbar()
+}
+const top = (a: number[] | undefined): number => (a && a.length ? a[a.length - 1] : 0)
+const canUndoText = (): boolean => !!(view && cur.scene && undoDepth(view.state) > 0)
+const canRedoText = (): boolean => !!(view && cur.scene && redoDepth(view.state) > 0)
+const canUndo = (): boolean => canUndoText() || structUndo.length > 0
+const canRedo = (): boolean => canRedoText() || structRedo.length > 0
+
+function undoAny(): void {
+  if (!data) return
+  const s = structUndo[structUndo.length - 1]
+  if (s && (!canUndoText() || s.at >= top(textUndoAt.get(cur.scene)))) return undoStruct()
+  if (!canUndoText()) return
+  historyOp = 'undo'
+  try {
+    undo(view!.state, view!.dispatch)
+  } finally {
+    historyOp = ''
+  }
+  view!.focus()
+}
+function redoAny(): void {
+  if (!data) return
+  const s = structRedo[structRedo.length - 1]
+  // The most recently undone thing is the oldest at the top of the redo stacks.
+  if (s && (!canRedoText() || s.at <= top(textRedoAt.get(cur.scene)))) return redoStruct()
+  if (!canRedoText()) return
+  historyOp = 'redo'
+  try {
+    redo(view!.state, view!.dispatch)
+  } finally {
+    historyOp = ''
+  }
+  view!.focus()
+}
+const inField = (el: EventTarget | null): boolean => {
+  const e = el as HTMLElement | null
+  return !!e && (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA' || e.tagName === 'SELECT' || !!e.closest?.('dialog'))
+}
+// Undo keys: text fields keep their own undo; everywhere else (the scene text,
+// the sidebar, the pages) gets the combined undo.
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+    const k = e.key.toLowerCase()
+    const isUndo = k === 'z' && !e.shiftKey
+    const isRedo = k === 'y' || (k === 'z' && e.shiftKey)
+    if ((!isUndo && !isRedo) || inField(e.target)) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (isUndo) undoAny()
+    else redoAny()
+  },
+  true
+)
+function menuUndo(redoIt: boolean): void {
+  if (inField(document.activeElement)) return void document.execCommand(redoIt ? 'redo' : 'undo')
+  if (redoIt) redoAny()
+  else undoAny()
+}
+
 /* ---------- settings ---------- */
 
 type Field = [key: string, label: string, type: 'text' | 'num' | 'sel' | 'chk', opts?: unknown]
 const HS: [string, string][] = [
   ['title', 'Book title'],
   ['author', 'Author'],
-  ['chapter', 'Chapter title'],
+  ['chapter', 'Chapter (its title, or the book title if it has none)'],
+  ['custom', 'Custom text'],
   ['none', 'Nothing']
 ]
 const SPEC: [string, Field[]][] = [
@@ -194,7 +459,9 @@ const SPEC: [string, Field[]][] = [
     'Running heads and page numbers',
     [
       ['headVerso', 'Left page header', 'sel', HS],
+      ['headVersoText', 'Left page custom text', 'text'],
       ['headRecto', 'Right page header', 'sel', HS],
+      ['headRectoText', 'Right page custom text', 'text'],
       ['headStyle', 'Header style', 'sel', [['sc', 'Small caps'], ['it', 'Italic'], ['plain', 'Plain']]],
       ['folio', 'Page number', 'sel', [['bc', 'Bottom, centered'], ['bo', 'Bottom, outside corner'], ['to', 'Top, outside corner'], ['none', 'None']]],
       ['openerHead', 'Headers on chapter opening pages', 'chk'],
@@ -236,6 +503,8 @@ function syncForm(): void {
   const classic = S().opening === 'classic'
   $('#r-chLabel').classList.toggle('dim', !classic)
   $('#r-dropcap').classList.toggle('dim', !classic)
+  $('#r-headVersoText').hidden = S().headVerso !== 'custom'
+  $('#r-headRectoText').hidden = S().headRecto !== 'custom'
 }
 buildForm()
 $('#form').addEventListener('input', (e) => {
@@ -286,16 +555,21 @@ function mountEditor(): void {
       if (!view) return
       // A scene whose file couldn't be read is shown locked: nothing may change it.
       if (tr.docChanged && locked()) return
-      const next = view.state.apply(tr)
+      const prev = view.state
+      const next = prev.apply(tr)
       view.updateState(next)
       if (!cur.scene || !data) return
       states.set(cur.scene, next)
+      noteHistory(cur.scene, prev, next, tr)
       if (tr.docChanged) {
         const sc = data.scenes[cur.scene]
         sc.doc = next.doc.toJSON() as DocJSON
-        sc.updated = new Date().toISOString()
-        dirtyScenes.add(cur.scene)
-        scheduleSave()
+        // A change Claude made is already on disk; anything else needs saving.
+        if (!tr.getMeta('external')) {
+          sc.updated = new Date().toISOString()
+          dirtyScenes.add(cur.scene)
+          scheduleSave()
+        }
         schedule()
         proofer.schedule()
       }
@@ -532,6 +806,7 @@ function openScene(sceneId: string, block?: number): void {
   syncToolbar()
   treeCur()
   followCaret(true)
+  if (snapOpen() && snapScene !== sceneId) void renderSnaps()
 }
 
 function syncSceneHead(): void {
@@ -542,6 +817,9 @@ function syncSceneHead(): void {
   if (document.activeElement !== ct) ct.value = ch.title
   const cs = $<HTMLInputElement>('#cslug')
   if (document.activeElement !== cs) cs.value = ch.slug
+  const chh = $<HTMLInputElement>('#chead')
+  if (document.activeElement !== chh) chh.value = ch.head
+  chh.placeholder = `Running head: ${ch.title.trim() ? 'the chapter title' : `“${P().title}” (the book title)`}. Type to change it for this chapter.`
   $<HTMLInputElement>('#cnum').checked = ch.kind === 'chapter'
   const si = ch.scenes.findIndex((s) => s.id === sc.id)
   $('#sname').textContent = `Scene ${si + 1} of ${ch.scenes.length}`
@@ -561,12 +839,20 @@ $('#ctitle').addEventListener('input', (e) => {
   ch.title = (e.target as HTMLInputElement).value
   projectChanged()
   renderTree()
+  syncSceneHead()
   schedule()
 })
 $('#cslug').addEventListener('input', (e) => {
   const ch = chapterOf(cur.chapter)
   if (!ch) return
   ch.slug = (e.target as HTMLInputElement).value
+  projectChanged()
+  schedule()
+})
+$('#chead').addEventListener('input', (e) => {
+  const ch = chapterOf(cur.chapter)
+  if (!ch) return
+  ch.head = (e.target as HTMLInputElement).value
   projectChanged()
   schedule()
 })
@@ -587,7 +873,7 @@ $('#stitle').addEventListener('input', (e) => {
   scheduleSave()
   renderTree()
 })
-for (const id of ['#ctitle', '#cslug', '#stitle']) {
+for (const id of ['#ctitle', '#cslug', '#chead', '#stitle']) {
   $(id).addEventListener('keydown', (e) => {
     if ((e as KeyboardEvent).key === 'Enter') {
       e.preventDefault()
@@ -614,8 +900,8 @@ $('.tools').addEventListener('click', (e) => {
 })
 $<HTMLSelectElement>('#blk').addEventListener('change', (e) => run(setBlock((e.target as HTMLSelectElement).value as BlockKind)))
 $('#ipb').onclick = (): void => run(insertPageBreak)
-$('#bundo').onclick = (): void => run(undo)
-$('#bredo').onclick = (): void => run(redo)
+$('#bundo').onclick = (): void => undoAny()
+$('#bredo').onclick = (): void => redoAny()
 $('#isplit').onclick = (): void => splitScene()
 
 function syncToolbar(): void {
@@ -626,8 +912,9 @@ function syncToolbar(): void {
   const node = st.selection.$from.parent
   const al = (node.attrs && (node.attrs.align as string)) || ''
   for (const b of $$('.tools [data-al]')) b.classList.toggle('on', b.dataset.al === al)
-  $<HTMLButtonElement>('#bundo').disabled = !undo(st)
-  $<HTMLButtonElement>('#bredo').disabled = !redo(st)
+  $<HTMLButtonElement>('#bundo').disabled = !canUndo()
+  $<HTMLButtonElement>('#bredo').disabled = !canRedo()
+  void st
 }
 
 /* ---------- binder ---------- */
@@ -733,6 +1020,9 @@ $('#tree').addEventListener('drop', (e) => {
   if (!r || !d || !data) return
   const k = dropKind(r, e) || (d.s === null ? null : 'into')
   if (!k) return
+  void structural(d.s === null ? 'move chapter' : 'move scene', () => moveInBinder(d, r, k))
+})
+function moveInBinder(d: { c: string; s: string | null }, r: HTMLElement, k: 'before' | 'after' | 'into'): boolean {
   const before = JSON.stringify(P().binder)
   const B = P().binder
   if (d.s === null) {
@@ -743,7 +1033,7 @@ $('#tree').addEventListener('drop', (e) => {
     B.splice(k === 'after' ? to + 1 : to, 0, moved)
   } else {
     const src = chapterOf(d.c)!
-    if (r.dataset.s === d.s) return
+    if (r.dataset.s === d.s) return false
     const si = src.scenes.findIndex((s) => s.id === d.s)
     const [moved] = src.scenes.splice(si, 1)
     const dst = chapterOf(r.dataset.c!)!
@@ -754,13 +1044,11 @@ $('#tree').addEventListener('drop', (e) => {
     }
     if (!src.scenes.length) src.scenes.push(addSceneFile())
   }
-  if (JSON.stringify(B) === before) return
+  if (JSON.stringify(B) === before) return false
   afterBinderChange()
-  toast('Moved.', () => {
-    P().binder = JSON.parse(before)
-    afterBinderChange()
-  })
-})
+  toast('Moved. Ctrl+Z undoes it.', undoStruct)
+  return true
+}
 
 function addSceneFile(): { id: string } {
   const s = newScene()
@@ -780,6 +1068,9 @@ function afterBinderChange(): void {
 }
 
 function addChapter(): void {
+  void structural('add chapter', addChapterNow)
+}
+function addChapterNow(): void {
   if (!data) return
   const idx = P().binder.findIndex((c) => c.id === cur.chapter)
   const ch = newChapter('New chapter', [])
@@ -792,6 +1083,9 @@ function addChapter(): void {
   t.select()
 }
 function addScene(): void {
+  void structural('add scene', addSceneNow)
+}
+function addSceneNow(): void {
   if (!data) return
   const ch = chapterOf(cur.chapter)
   if (!ch) return
@@ -816,43 +1110,59 @@ function splitScene(): void {
   let cut = 0
   for (let i = 0; i < index; i++) cut += st.doc.child(i).nodeSize
   if (cut >= st.doc.content.size) return toast('Put the cursor where the new scene should start.')
-  const tail = st.doc.slice(cut, st.doc.content.size).content
-  const json = schema.node('doc', null, tail.size ? tail : Fragment.from(schema.node('paragraph'))).toJSON() as DocJSON
-  const tr = st.tr.replace(cut, st.doc.content.size, cut === 0 ? new Slice(Fragment.from(schema.node('paragraph')), 0, 0) : Slice.empty)
-  view.dispatch(tr)
-  const ch = chapterOf(cur.chapter)!
-  const s = newScene('', json)
-  data.scenes[s.id] = s
-  dirtyScenes.add(s.id)
-  ch.scenes.splice(ch.scenes.findIndex((x) => x.id === cur.scene) + 1, 0, { id: s.id })
-  afterBinderChange()
-  openScene(s.id, 0)
-  toast('Started a new scene at the cursor.')
+  const from = cur.scene
+  void structural(
+    'split scene',
+    () => {
+      const st = view!.state
+      const tail = st.doc.slice(cut, st.doc.content.size).content
+      const json = schema.node('doc', null, tail.size ? tail : Fragment.from(schema.node('paragraph'))).toJSON() as DocJSON
+      // The cut is part of the structural step, not the scene's own typing history.
+      const tr = st.tr.replace(cut, st.doc.content.size, cut === 0 ? new Slice(Fragment.from(schema.node('paragraph')), 0, 0) : Slice.empty)
+      view!.dispatch(tr.setMeta('addToHistory', false))
+      const ch = chapterOf(cur.chapter)!
+      const s = newScene('', json)
+      data!.scenes[s.id] = s
+      dirtyScenes.add(s.id)
+      ch.scenes.splice(ch.scenes.findIndex((x) => x.id === from) + 1, 0, { id: s.id })
+      afterBinderChange()
+      openScene(s.id, 0)
+      toast('Started a new scene at the cursor. Ctrl+Z puts it back.')
+    },
+    [from]
+  )
 }
-async function deleteScene(sid: string): Promise<void> {
+function deleteScene(sid: string): Promise<void> {
+  if (data && chapterOfScene(sid)?.scenes.length === 1) return deleteChapter(chapterOfScene(sid)!.id)
+  return structural('delete scene', () => deleteSceneNow(sid))
+}
+async function deleteSceneNow(sid: string): Promise<boolean> {
   const ch = chapterOfScene(sid)
-  if (!ch || !data) return
+  if (!ch || !data) return false
   const sc = data.scenes[sid]
   const words = sceneWords(sc)
-  if (ch.scenes.length === 1) return deleteChapter(ch.id)
-  const ok = await ask(`Delete the scene “${sceneLabel(sc, 0)}”${words ? ` (${words.toLocaleString()} words)` : ''}? Its file moves to the book’s trash folder.`, 'Delete')
-  if (ok === null) return
+  const ok = await ask(`Delete the scene “${sceneLabel(sc, 0)}”${words ? ` (${words.toLocaleString()} words)` : ''}? Its file moves to the book’s trash folder, and Ctrl+Z brings it back.`, 'Delete')
+  if (ok === null) return false
   ch.scenes = ch.scenes.filter((s) => s.id !== sid)
   await api.trashScene(sid).catch(fail('Couldn’t move the scene to trash'))
   dirtyScenes.delete(sid)
   states.delete(sid)
   delete data.scenes[sid]
   afterBinderChange()
+  return true
 }
-async function deleteChapter(cid: string): Promise<void> {
+function deleteChapter(cid: string): Promise<void> {
+  return structural('delete chapter', () => deleteChapterNow(cid))
+}
+async function deleteChapterNow(cid: string): Promise<boolean> {
   const ch = chapterOf(cid)
-  if (!ch || !data) return
+  if (!ch || !data) return false
   const words = ch.scenes.reduce((a, s) => a + sceneWords(data!.scenes[s.id]), 0)
   const ok = await ask(
     `Delete “${ch.title || 'this chapter'}” and its ${ch.scenes.length === 1 ? 'scene' : ch.scenes.length + ' scenes'}${words ? ` (${words.toLocaleString()} words)` : ''}? The scene files move to the book’s trash folder.`,
     'Delete'
   )
-  if (ok === null) return
+  if (ok === null) return false
   P().binder = P().binder.filter((c) => c.id !== cid)
   for (const s of ch.scenes) {
     await api.trashScene(s.id).catch(fail('Couldn’t move a scene to trash'))
@@ -866,6 +1176,7 @@ async function deleteChapter(cid: string): Promise<void> {
     P().binder.push(c)
   }
   afterBinderChange()
+  return true
 }
 $('#addch').onclick = addChapter
 $('#addsc').onclick = addScene
@@ -1083,6 +1394,11 @@ if (localStorage.getItem('galley:refpin')) {
 }
 
 function addEntry(list: string, name: string): GlossaryEntry | undefined {
+  let e: GlossaryEntry | undefined
+  void structural('add glossary entry', () => void (e = addEntryNow(list, name)))
+  return e
+}
+function addEntryNow(list: string, name: string): GlossaryEntry | undefined {
   if (!data) return
   if (!P().glossaries.length) P().glossaries.push({ id: newId(), name: 'Characters' })
   const e = newEntry(list || P().glossaries[0].id, name)
@@ -1114,7 +1430,7 @@ async function renameList(id: string): Promise<void> {
   if (!g) return
   const name = await ask('Rename this list', 'Rename', { input: g.name, label: 'Name' })
   if (!name?.trim()) return
-  g.name = name.trim()
+  void structural('rename list', () => void (g.name = name.trim()))
   projectChanged()
   renderGlossary()
   syncEntryLists()
@@ -1127,13 +1443,16 @@ $('#addlist').onclick = async (): Promise<void> => {
     label: 'Name'
   })
   if (!name?.trim()) return
-  P().glossaries.push({ id: newId(), name: name.trim() })
+  void structural('add list', () => void P().glossaries.push({ id: newId(), name: name.trim() }))
   projectChanged()
   renderGlossary()
   syncEntryLists()
   renderRef()
 }
-async function deleteList(id: string): Promise<void> {
+function deleteList(id: string): Promise<void> {
+  return structural('delete list', () => deleteListNow(id))
+}
+async function deleteListNow(id: string): Promise<boolean | void> {
   const g = P().glossaries.find((x) => x.id === id)
   if (!g) return
   const list = entriesIn(id)
@@ -1144,7 +1463,7 @@ async function deleteList(id: string): Promise<void> {
       : `Delete the empty list “${g.name}”?`,
     'Delete'
   )
-  if (ok === null) return
+  if (ok === null) return false
   P().glossaries = P().glossaries.filter((x) => x.id !== id)
   for (const e of list) await removeEntry(e.id)
   projectChanged()
@@ -1249,16 +1568,17 @@ $('#elist').addEventListener('change', (ev) => {
   entryEdited((e) => (e.list = (ev.target as HTMLSelectElement).value))
   openEntry(curEntry)
 })
-$('#edel').onclick = async (): Promise<void> => {
-  const e = data?.entries[curEntry]
-  if (!e) return
-  const ok = await ask(`Delete “${e.name || 'this entry'}” from the glossary? Its file moves to the book’s trash folder.`, 'Delete')
-  if (ok === null) return
-  await removeEntry(e.id)
-  refreshMatcher()
-  renderGlossary()
-  renderRef()
-}
+$('#edel').onclick = (): Promise<void> =>
+  structural('delete glossary entry', async () => {
+    const e = data?.entries[curEntry]
+    if (!e) return false
+    const ok = await ask(`Delete “${e.name || 'this entry'}” from the glossary? Its file moves to the book’s trash folder, and Ctrl+Z brings it back.`, 'Delete')
+    if (ok === null) return false
+    await removeEntry(e.id)
+    refreshMatcher()
+    renderGlossary()
+    renderRef()
+  })
 
 /* ---------- case files ---------- */
 
@@ -1307,6 +1627,11 @@ $('#cases').addEventListener('click', (ev) => {
 })
 $('#addcase').onclick = (): void => void addCase()
 function addCase(): CaseFile | undefined {
+  let c: CaseFile | undefined
+  void structural('add case', () => void (c = addCaseNow()))
+  return c
+}
+function addCaseNow(): CaseFile | undefined {
   if (!data) return
   const c = newCase()
   data.cases[c.id] = c
@@ -1316,10 +1641,13 @@ function addCase(): CaseFile | undefined {
   $<HTMLInputElement>('#ctitle2').select()
   return c
 }
-async function deleteCase(id: string): Promise<void> {
+function deleteCase(id: string): Promise<void> {
+  return structural('delete case', () => deleteCaseNow(id))
+}
+async function deleteCaseNow(id: string): Promise<boolean | void> {
   const c = data?.cases[id]
-  if (!c) return
-  if ((await ask(`Delete the case “${c.title}”? Its file moves to the book’s trash folder.`, 'Delete')) === null) return
+  if (!c) return false
+  if ((await ask(`Delete the case “${c.title}”? Its file moves to the book’s trash folder, and Ctrl+Z brings it back.`, 'Delete')) === null) return false
   await api.trashCase(id).catch(fail('Couldn’t move the case to trash'))
   dirtyCases.delete(id)
   delete data!.cases[id]
@@ -1676,24 +2004,9 @@ const panel = (id: string, on: boolean): void => {
   $('#' + id).classList.toggle('open', on)
 }
 const closePanels = (): void => {
-  ;['setup', 'filep', 'casep'].forEach((p) => panel(p, false))
+  ;['setup', 'filep', 'casep', 'snapp', 'msp'].forEach((p) => panel(p, false))
   if (!refPinned()) panel('refp', false)
-  claude.close()
 }
-const claude = initClaude({
-  data: () => data,
-  view: () => view,
-  scene: () => cur.scene,
-  addComment: (text, author, range) => addComment(text, author, range),
-  toast,
-  esc
-})
-const toggleClaude = (): void => {
-  const on = !$('#claudep').classList.contains('open')
-  closePanels()
-  if (on && data) claude.open()
-}
-$('#bclaude').onclick = toggleClaude
 $('#bsetup').onclick = (): void => {
   const on = !$('#setup').classList.contains('open')
   closePanels()
@@ -1709,6 +2022,277 @@ $('#xfile').onclick = (): void => panel('filep', false)
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closePanels()
 })
+
+/* ---------- snapshots ---------- */
+
+let snapScene = ''
+let snapShown = ''
+let snapList: SnapshotInfo[] = []
+const snapOpen = (): boolean => $('#snapp').classList.contains('open')
+const fmtWhen = (iso: string): string => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+
+function toggleSnaps(): void {
+  if (!data) return
+  if (snapOpen()) return panel('snapp', false)
+  closePanels()
+  panel('snapp', true)
+  void renderSnaps()
+}
+async function renderSnaps(): Promise<void> {
+  const sc = sceneNow()
+  if (!sc || !snapOpen()) return
+  snapScene = sc.id
+  $('#snwhich').textContent = `Scene: ${sceneLabel(sc, chapterOf(cur.chapter)?.scenes.findIndex((x) => x.id === sc.id) ?? 0)}`
+  $('#snhome').hidden = false
+  $('#sncmp').hidden = true
+  snapList = await api.listSnapshots(sc.id).catch((e) => (fail('Couldn’t list snapshots')(e), []))
+  if (snapScene !== sc.id) return
+  $('#snlist').innerHTML = snapList.length
+    ? snapList
+        .map(
+          (x) =>
+            `<li><div><b>${esc(x.name || 'Snapshot')}</b><small>${esc(fmtWhen(x.created))} · ${x.words.toLocaleString()} words${x.by === 'claude' ? ' · by Claude' : ''}</small></div><button data-sncmp="${esc(x.id)}">Compare</button><button data-snrst="${esc(x.id)}">Restore</button><button data-sndel="${esc(x.id)}" aria-label="Delete snapshot" title="Delete snapshot">×</button></li>`
+        )
+        .join('')
+    : '<li class="note">No snapshots of this scene yet.</li>'
+}
+async function takeSnapshot(name: string): Promise<boolean> {
+  const sc = sceneNow()
+  if (!sc || sc.unreadable) return false
+  try {
+    await api.writeSnapshot(newSnapshot(sc, name.trim() || 'Snapshot'))
+  } catch (e) {
+    fail('Couldn’t save the snapshot')(e)
+    return false
+  }
+  toast(`Snapshot saved: ${name.trim() || 'Snapshot'}, ${fmtWhen(new Date().toISOString())}.`)
+  void renderSnaps()
+  return true
+}
+const paras = (doc: DocJSON): string[] => docText(doc).split('\n')
+async function compareSnap(id: string): Promise<void> {
+  const sc = sceneNow()
+  if (!sc) return
+  const snap = await api.readSnapshot(sc.id, id).catch((e) => void fail('Couldn’t read the snapshot')(e))
+  if (!snap) return
+  snapShown = id
+  const d = compareParas(paras(snap.doc), paras(sc.doc))
+  const st = diffStats(d)
+  const out: string[] = []
+  let same: string[] = []
+  const flushSame = (end: boolean): void => {
+    // Long runs of unchanged paragraphs fold down to the ones next to a change.
+    if (same.length > 3) {
+      const head = out.length > 0
+      if (head) out.push(`<p class="same">${esc(same[0])}</p>`)
+      const n = same.length - (head ? 1 : 0) - (end ? 0 : 1)
+      out.push(`<p class="skip">${n} unchanged paragraph${n === 1 ? '' : 's'}</p>`)
+      if (!end) out.push(`<p class="same">${esc(same[same.length - 1])}</p>`)
+    } else for (const t of same) out.push(`<p class="same">${esc(t)}</p>`)
+    same = []
+  }
+  for (const p of d) {
+    if (p.kind === 'same') {
+      same.push(p.text)
+      continue
+    }
+    flushSame(false)
+    if (p.kind === 'added') out.push(`<p class="add">${esc(p.text) || '&nbsp;'}</p>`)
+    else if (p.kind === 'removed') out.push(`<p class="del">${esc(p.text) || '&nbsp;'}</p>`)
+    else out.push('<p>' + p.parts.map((x) => (x.op === '=' ? esc(x.items.join('')) : x.op === '+' ? `<ins>${esc(x.items.join(''))}</ins>` : `<del>${esc(x.items.join(''))}</del>`)).join('') + '</p>')
+  }
+  flushSame(true)
+  $('#sndiff').innerHTML = out.join('')
+  $('#snsum').textContent =
+    st.added || st.removed
+      ? `“${snap.name || 'Snapshot'}”, ${fmtWhen(snap.created)}. Since then: ${st.added.toLocaleString()} words added, ${st.removed.toLocaleString()} removed.`
+      : `“${snap.name || 'Snapshot'}”, ${fmtWhen(snap.created)}. The scene hasn’t changed since.`
+  $('#snhome').hidden = true
+  $('#sncmp').hidden = false
+}
+async function restoreSnap(id: string): Promise<void> {
+  const sc = sceneNow()
+  if (!sc || sc.unreadable) return
+  const snap = await api.readSnapshot(sc.id, id).catch((e) => void fail('Couldn’t read the snapshot')(e))
+  if (!snap) return
+  // The text as it is now is kept too, so restoring never loses anything.
+  try {
+    await api.writeSnapshot(newSnapshot(sc, `Before restoring “${snap.name || 'Snapshot'}”`))
+  } catch (e) {
+    return fail('Couldn’t keep a copy of the current text, so nothing was restored')(e)
+  }
+  setSceneDoc(sc.id, snap.doc, { history: true })
+  scheduleSave()
+  renderTree()
+  toast(`Restored “${snap.name || 'Snapshot'}”. The text from before is saved as a snapshot, and Ctrl+Z undoes it.`)
+  void renderSnaps()
+}
+$('#bsnap').onclick = toggleSnaps
+$('#xsnap').onclick = (): void => panel('snapp', false)
+$('#sntake').onclick = async (): Promise<void> => {
+  if (await takeSnapshot($<HTMLInputElement>('#snname').value)) $<HTMLInputElement>('#snname').value = ''
+}
+$('#snname').addEventListener('keydown', (e) => {
+  if ((e as KeyboardEvent).key === 'Enter') $<HTMLButtonElement>('#sntake').click()
+})
+$('#snback').onclick = (): void => void renderSnaps()
+$('#snrestore').onclick = (): void => void restoreSnap(snapShown)
+$('#snlist').addEventListener('click', async (ev) => {
+  const t = ev.target as HTMLElement
+  const c = t.closest('[data-sncmp]') as HTMLElement | null
+  if (c) return void compareSnap(c.dataset.sncmp!)
+  const r = t.closest('[data-snrst]') as HTMLElement | null
+  if (r) return void restoreSnap(r.dataset.snrst!)
+  const del = t.closest('[data-sndel]') as HTMLElement | null
+  if (!del || !sceneNow()) return
+  const x = snapList.find((y) => y.id === del.dataset.sndel)
+  if ((await ask(`Delete the snapshot “${x?.name || 'Snapshot'}”? It moves to the book’s trash folder.`, 'Delete')) === null) return
+  await api.trashSnapshot(sceneNow()!.id, del.dataset.sndel!).catch(fail('Couldn’t delete the snapshot'))
+  void renderSnaps()
+})
+
+/* ---------- standard manuscript ---------- */
+
+const msFields = Object.keys(DEFAULT_MS) as (keyof ManuscriptInfo)[]
+function msInfo(): ManuscriptInfo {
+  try {
+    return { ...DEFAULT_MS, ...JSON.parse(localStorage.getItem('galley:ms') || '{}') }
+  } catch {
+    return { ...DEFAULT_MS }
+  }
+}
+function openManuscript(): void {
+  if (!data) return
+  closePanels()
+  const info = msInfo()
+  for (const k of msFields) {
+    const el = document.getElementById('ms-' + k) as HTMLInputElement
+    if (el.type === 'checkbox') el.checked = !!info[k]
+    else el.value = String(info[k] ?? '')
+  }
+  panel('msp', true)
+}
+$('#msp').addEventListener('input', () => {
+  const info = { ...DEFAULT_MS } as Record<string, unknown>
+  for (const k of msFields) {
+    const el = document.getElementById('ms-' + k) as HTMLInputElement
+    info[k] = el.type === 'checkbox' ? el.checked : el.value
+  }
+  // Kept in this app's own storage on this computer, not in the book folder.
+  localStorage.setItem('galley:ms', JSON.stringify(info))
+})
+async function exportManuscript(): Promise<void> {
+  if (!data) return
+  status('Making manuscript…')
+  try {
+    const bytes = await buildManuscript({ blocks: bookBlocks(data).blocks, title: P().title, author: P().author, words: bookWordCount(data), info: msInfo() })
+    const p = await api.saveExport(`${P().title} - manuscript`, 'docx', bytes)
+    status(p ? 'Exported ' + p.split(/[\\/]/).pop() : 'Export cancelled')
+  } catch (e) {
+    fail('Manuscript export failed')(e)
+  }
+}
+$('#xms').onclick = openManuscript
+$('#xms2').onclick = (): void => panel('msp', false)
+$('#msgo').onclick = (): void => void exportManuscript()
+
+/* ---------- Claude Desktop ---------- */
+
+async function connectClaude(): Promise<void> {
+  const r = await api.connectClaude().catch((e) => void fail('Couldn’t prepare the Claude Desktop extension')(e))
+  if (!r) return
+  if (r.ok)
+    return void ask(
+      'Claude Desktop should now show “Galleywright” with an Install button. Install it, then start a chat in Claude Desktop and ask about your book, for example “Read chapter 2 and add margin comments on continuity.”\n\nClaude works on the book you last opened here. Every scene it changes gets a snapshot first (Book → Snapshots), and its changes appear here as you write.',
+      'OK'
+    )
+  await ask(
+    `Claude Desktop didn’t open the extension (${r.message}). If Claude Desktop is installed, open its Settings → Extensions → Advanced settings → Install Extension…, and choose this file:\n\n${r.file}\n\nThe folder with the file is open now.`,
+    'OK'
+  )
+}
+$('#fclaude').onclick = (): void => void connectClaude()
+
+/* ---------- changes Claude makes (through Claude Desktop) ---------- */
+
+api.onExternal((c) => void onExternal(c).catch((e) => console.error('Outside change', e)))
+async function onExternal(c: ExternalChange): Promise<void> {
+  if (!data) return
+  const d = data
+  // An earlier structural undo could otherwise remove what Claude added.
+  if (c.kind !== 'scene' && c.kind !== 'snapshot') {
+    structUndo.length = 0
+    structRedo.length = 0
+  }
+  switch (c.kind) {
+    case 'scene': {
+      const sc = d.scenes[c.id]
+      if (!sc || sc.unreadable) {
+        d.scenes[c.id] = c.value
+        states.delete(c.id)
+        if (sc && cur.scene === c.id) openScene(c.id)
+        renderTree()
+        return
+      }
+      if (dirtyScenes.has(c.id)) {
+        // Both changed it at once: what's on screen wins (it saves next), and
+        // Claude's version is kept as a snapshot to compare and take from.
+        await api.writeSnapshot(newSnapshot(c.value, 'Claude’s version (you were typing in this scene at the same time)', 'claude')).catch(fail('Couldn’t keep Claude’s version'))
+        toast(`Claude changed “${sceneLabel(sc, 0)}” while you were typing in it. Your text stays; Claude’s version is in this scene’s Snapshots.`)
+        return
+      }
+      sc.title = c.value.title
+      sc.status = c.value.status
+      sc.comments = c.value.comments
+      sc.updated = c.value.updated
+      setSceneDoc(c.id, c.value.doc, { history: true, external: true })
+      if (c.id === cur.scene) {
+        syncSceneHead()
+        renderRail()
+      }
+      renderTree()
+      wordsFoot()
+      schedule()
+      toast(`Claude changed “${sceneLabel(sc, 0)}”.${c.id === cur.scene ? ' Ctrl+Z undoes it.' : ''}`)
+      return
+    }
+    case 'project': {
+      const before = JSON.stringify(P().binder)
+      if (dirtyProject) d.project = mergeProject(P(), c.value)
+      else d.project = { ...c.value, view: P().view, settings: P().settings }
+      for (const ch of P().binder)
+        for (const r of ch.scenes)
+          if (!d.scenes[r.id]) d.scenes[r.id] = (await api.readScene(r.id).catch(() => null)) || unreadableScene(r.id, 'missing file')
+      if (data !== d) return
+      afterBinderChange()
+      renderGlossary()
+      syncEntryLists()
+      renderRef()
+      if (JSON.stringify(P().binder) !== before) toast('Claude added to the book.')
+      return
+    }
+    case 'entry': {
+      if (dirtyEntries.has(c.id)) return void toast(`Claude changed the glossary entry “${c.value.name}” while you were editing it; your version stays.`)
+      d.entries[c.id] = c.value
+      refreshMatcher()
+      renderGlossary()
+      if (curEntry === c.id) openEntry(c.id)
+      else renderRef()
+      return
+    }
+    case 'case': {
+      if (dirtyCases.has(c.id)) return void toast(`Claude changed the case “${c.value.title}” while you were editing it; your version stays.`)
+      d.cases[c.id] = c.value
+      renderCases()
+      if (curCase === c.id) renderCaseForm()
+      renderRef()
+      return
+    }
+    case 'snapshot':
+      if (snapOpen() && snapScene === c.id && !$('#snhome').hidden) void renderSnaps()
+      return
+  }
+}
 
 /* ---------- saving ---------- */
 
@@ -1791,6 +2375,10 @@ function load(o: OpenedProject): void {
   for (const c of o.project.binder) for (const r of c.scenes) if (!data.scenes[r.id]) data.scenes[r.id] = unreadableScene(r.id, unreadable[r.id] || 'missing file')
   bookPath = o.path
   states.clear()
+  structUndo.length = 0
+  structRedo.length = 0
+  textUndoAt.clear()
+  textRedoAt.clear()
   dirtyScenes.clear()
   dirtyEntries.clear()
   dirtyCases.clear()
@@ -1900,25 +2488,18 @@ async function importDraft(): Promise<void> {
     if (o) load(o)
     return
   }
-  const before = JSON.stringify(P().binder)
-  for (const s of r.scenes!) {
-    data.scenes[s.id] = s
-    dirtyScenes.add(s.id)
-  }
-  P().binder.push(...r.chapters)
-  afterBinderChange()
-  openScene(r.chapters[0].scenes[0].id, 0)
-  toast(`Added ${r.chapters.length} chapter(s) from ${f.name}.`, () => {
-    P().binder = JSON.parse(before)
-    // The imported scene files go to the book's trash, like a deleted scene.
-    for (const sc of r.scenes!) {
-      dirtyScenes.delete(sc.id)
-      states.delete(sc.id)
-      delete data!.scenes[sc.id]
-      void api.trashScene(sc.id).catch(() => {})
+  const d = data
+  const chapters = r.chapters
+  await structural('import', () => {
+    for (const s of r.scenes!) {
+      d.scenes[s.id] = s
+      dirtyScenes.add(s.id)
     }
+    P().binder.push(...chapters)
     afterBinderChange()
+    openScene(chapters[0].scenes[0].id, 0)
   })
+  toast(`Added ${chapters.length} chapter(s) from ${f.name}.`, undoStruct)
 }
 
 async function showWelcome(): Promise<void> {
@@ -2017,6 +2598,18 @@ api.onMenu((a: MenuAction) => {
       return void importDraft()
     case 'save':
       return void saveNow()
+    case 'snapshot':
+      return void takeSnapshot('')
+    case 'snapshots':
+      return toggleSnaps()
+    case 'export-manuscript':
+      return openManuscript()
+    case 'connect-claude':
+      return void connectClaude()
+    case 'undo':
+      return menuUndo(false)
+    case 'redo':
+      return menuUndo(true)
     case 'show-folder':
       return void api.showProjectFolder()
     case 'export-pdf':
@@ -2045,8 +2638,6 @@ api.onMenu((a: MenuAction) => {
       return toggleRef()
     case 'add-comment':
       return void addComment()
-    case 'claude':
-      return toggleClaude()
     case 'proof':
       return toggleProof()
     case 'toggle-theme':
@@ -2084,12 +2675,27 @@ if (api.testMode) (window as unknown as Record<string, unknown>).__galleyTest = 
   addEntry: (list: string, name: string) => addEntry(list, name),
   addCase: () => addCase(),
   addComment: (text: string) => addComment(text),
-  claude: () => claude.test,
-  openClaude: () => claude.open(),
   proofRun: () => proofer.run(),
   openEntry: (id: string) => openEntry(id),
   toggleRef,
   addChapter,
   addScene,
-  openScene
+  openScene,
+  undo: undoAny,
+  redo: redoAny,
+  takeSnapshot,
+  compareSnap,
+  restoreSnap,
+  exportManuscript,
+  connectClaude: () => api.connectClaude(),
+  // Deletes without asking, for the tests.
+  deleteSceneNow: (id: string) =>
+    structural('delete scene', () => {
+      const ch = chapterOfScene(id)!
+      ch.scenes = ch.scenes.filter((s) => s.id !== id)
+      delete data!.scenes[id]
+      states.delete(id)
+      void api.trashScene(id)
+      afterBinderChange()
+    })
 }

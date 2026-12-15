@@ -1,11 +1,30 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, shell, type MenuItemConstructorOptions } from 'electron'
-import { promises as fs } from 'node:fs'
+import { promises as fs, watch, type FSWatcher } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { APP_NAME, PROJECT_EXT, safeName, type CaseFile, type GlossaryEntry, type ProjectData, type ProjectFile, type SceneFile } from '../core/model'
-import type { MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
-import { registerClaude } from './claude'
-import { assertBook, backupScene, createProjectFolder, isProjectFolder, readProjectFolder, trashCase, trashEntry, trashScene, writeAtomic, writeCase, writeEntry, writeProject, writeScene } from './store'
+import { APP_NAME, ID_RE, PROJECT_EXT, migrateCase, migrateEntry, migrateProject, migrateScene, safeName, type CaseFile, type GlossaryEntry, type ProjectData, type ProjectFile, type SceneFile, type Snapshot } from '../core/model'
+import type { ExternalChange, MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
+import {
+  assertBook,
+  backupScene,
+  createProjectFolder,
+  isProjectFolder,
+  listSnapshots,
+  readProjectFolder,
+  readScene,
+  readSnapshot,
+  setWriteHook,
+  trashCase,
+  trashEntry,
+  trashScene,
+  trashSnapshot,
+  writeAtomic,
+  writeCase,
+  writeEntry,
+  writeProject,
+  writeScene,
+  writeSnapshot
+} from './store'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const preloadPath = path.join(here, '../preload/index.cjs')
@@ -60,9 +79,86 @@ async function addRecent(p: string, title: string): Promise<void> {
   await writeAtomic(recentFile(), JSON.stringify(list.slice(0, 12), null, 1))
 }
 
+/* ---------- changes made outside the app (Claude, through the MCP server) ---------- */
+
+// What this app last wrote to each book file, so its own saves aren't mistaken
+// for someone else's change.
+const ownWrites = new Map<string, string>()
+setWriteHook((file, data) => {
+  ownWrites.set(path.resolve(file), data)
+  if (ownWrites.size > 5000) ownWrites.delete(ownWrites.keys().next().value!)
+})
+let watcher: FSWatcher | null = null
+const pendingChecks = new Map<string, ReturnType<typeof setTimeout>>()
+
+/** Which book file a changed path is, if it's one the app shows. */
+function classify(rel: string): { kind: ExternalChange['kind']; id: string } | null {
+  const parts = rel.split(/[\\/]/)
+  const id = (parts[parts.length - 1] || '').replace(/\.json$/, '')
+  if (rel === 'project.json') return { kind: 'project', id: '' }
+  if (!parts[parts.length - 1]?.endsWith('.json') || !ID_RE.test(id)) return null
+  if (parts.length === 2 && parts[0] === 'manuscript') return { kind: 'scene', id }
+  if (parts.length === 2 && parts[0] === 'research') return { kind: 'entry', id }
+  if (parts.length === 3 && parts[0] === 'research' && parts[1] === 'cases') return { kind: 'case', id }
+  if (parts.length === 3 && parts[0] === 'snapshots') return { kind: 'snapshot', id: parts[1] }
+  return null
+}
+
+async function checkChange(dir: string, rel: string): Promise<void> {
+  const what = classify(rel)
+  if (!what || projectDir !== dir || !win) return
+  const file = path.resolve(dir, rel)
+  if (what.kind === 'snapshot') return void win.webContents.send('external', { kind: 'snapshot', id: what.id })
+  let text: string
+  try {
+    text = await fs.readFile(file, 'utf8')
+  } catch {
+    return // moved to trash or not there yet
+  }
+  if (ownWrites.get(file) === text) return
+  let value: unknown
+  try {
+    const raw = JSON.parse(text)
+    value =
+      what.kind === 'project' ? migrateProject(raw) : what.kind === 'scene' ? migrateScene(raw, what.id) : what.kind === 'entry' ? migrateEntry(raw, what.id) : migrateCase(raw, what.id)
+  } catch {
+    return // half-written by a sync client; the next event will have it whole
+  }
+  // From now on this is what the file holds; saving the same thing back isn't a change.
+  ownWrites.set(file, text)
+  win.webContents.send('external', { kind: what.kind, id: what.id, value } as ExternalChange)
+}
+
+function watchBook(dir: string): void {
+  watcher?.close()
+  watcher = null
+  try {
+    watcher = watch(dir, { recursive: true }, (_ev, name) => {
+      if (!name) return
+      const rel = String(name)
+      if (/\.tmp$/.test(rel) || rel.startsWith('trash')) return
+      clearTimeout(pendingChecks.get(rel))
+      pendingChecks.set(
+        rel,
+        setTimeout(() => {
+          pendingChecks.delete(rel)
+          void checkChange(dir, rel)
+        }, 150)
+      )
+    })
+    watcher.on('error', () => {
+      watcher?.close()
+      watcher = null
+    })
+  } catch {
+    /* no file watching on this system: changes from Claude show when the book is reopened */
+  }
+}
+
 async function openAt(dir: string): Promise<OpenedProject> {
   const data = await readProjectFolder(dir)
   projectDir = dir
+  watchBook(dir)
   await addRecent(dir, data.project.title)
   win?.setTitle(`${data.project.title} · ${APP_NAME}`)
   return data
@@ -194,13 +290,30 @@ function buildMenu(): void {
         { label: 'Export PDF…', accelerator: 'CmdOrCtrl+P', click: send('export-pdf') },
         { label: 'Export Word (.docx)…', click: send('export-docx') },
         { label: 'Export plain text…', click: send('export-text') },
+        { label: 'Export standard manuscript (.docx)…', click: send('export-manuscript') },
         { type: 'separator' },
         { label: 'Book setup', accelerator: 'CmdOrCtrl+,', click: send('setup') },
         { type: 'separator' },
         isMac ? { role: 'close' } : { role: 'quit', label: 'Exit' }
       ]
     },
-    { role: 'editMenu' },
+    {
+      label: '&Edit',
+      submenu: [
+        // Undo and redo go to the page, which decides between the text's own
+        // undo and undoing a change to chapters, scenes or the glossary.
+        // The keys themselves are handled by the page (registerAccelerator: false),
+        // so typing in a text box keeps its own undo; the menu items still work.
+        { label: 'Undo', accelerator: 'CmdOrCtrl+Z', registerAccelerator: false, click: send('undo') },
+        { label: 'Redo', accelerator: process.platform === 'darwin' ? 'Cmd+Shift+Z' : 'CmdOrCtrl+Y', registerAccelerator: false, click: send('redo') },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'pasteAndMatchStyle' },
+        { role: 'selectAll' }
+      ]
+    },
     {
       label: '&Book',
       submenu: [
@@ -210,7 +323,10 @@ function buildMenu(): void {
         { label: 'Reference', accelerator: 'CmdOrCtrl+Shift+R', click: send('reference') },
         { label: 'Comment', accelerator: 'CmdOrCtrl+Alt+M', click: send('add-comment') },
         { type: 'separator' },
-        { label: 'Claude…', accelerator: 'CmdOrCtrl+Shift+K', click: send('claude') }
+        { label: 'Take snapshot of this scene', accelerator: 'CmdOrCtrl+5', click: send('snapshot') },
+        { label: 'Snapshots…', accelerator: 'CmdOrCtrl+Shift+5', click: send('snapshots') },
+        { type: 'separator' },
+        { label: 'Connect Claude Desktop…', click: send('connect-claude') }
       ]
     },
     {
@@ -237,7 +353,7 @@ function buildMenu(): void {
       role: 'help',
       submenu: [
         { label: `About ${APP_NAME}`, click: send('about') },
-        { label: 'Source code and licence', click: () => shell.openExternal('https://github.com/jcampbell11291/electron') }
+        { label: 'Source code and licence', click: () => shell.openExternal('https://github.com/jcampbell11291/Galleywright') }
       ]
     }
   ]
@@ -257,6 +373,30 @@ async function askSavePath(defaultName: string, kind: 'docx' | 'txt' | 'pdf'): P
   const base = projectDir ? path.dirname(projectDir) : app.getPath('documents')
   const r = await dialog.showSaveDialog(win!, { defaultPath: path.join(base, defaultName), filters: FILTERS[kind] })
   return r.canceled || !r.filePath ? null : r.filePath
+}
+
+/* ---------- Claude Desktop ---------- */
+
+/** The packed MCP extension: shipped beside the app, or built into out/mcp in development. */
+const mcpbPath = (): string => (app.isPackaged ? path.join(process.resourcesPath, 'galleywright.mcpb') : path.join(here, '../mcp/galleywright.mcpb'))
+
+/**
+ * Hand the extension to Claude Desktop, which shows its own install screen.
+ * Returns what happened, for the page to show.
+ */
+async function connectClaude(): Promise<{ ok: boolean; message: string; file: string }> {
+  const src = mcpbPath()
+  // Copy it somewhere stable and readable, named so Claude Desktop shows a sensible file name.
+  const dst = path.join(app.getPath('userData'), 'galleywright.mcpb')
+  await fs.mkdir(path.dirname(dst), { recursive: true })
+  await fs.copyFile(src, dst)
+  if (testDir) return { ok: true, message: 'test', file: dst }
+  const err = await shell.openPath(dst)
+  if (err) {
+    shell.showItemInFolder(dst)
+    return { ok: false, message: err, file: dst }
+  }
+  return { ok: true, message: '', file: dst }
 }
 
 /* ---------- PDF ---------- */
@@ -287,7 +427,12 @@ async function renderPdf(req: PdfRequest): Promise<Uint8Array> {
 /* ---------- IPC ---------- */
 
 function handlers(): void {
-  registerClaude()
+  ipcMain.handle('scene:read', async (_e, id: string) => readScene(await requireProject(), id))
+  ipcMain.handle('snap:list', async (_e, scene: string) => listSnapshots(await requireProject(), scene))
+  ipcMain.handle('snap:read', async (_e, scene: string, id: string) => readSnapshot(await requireProject(), scene, id))
+  ipcMain.handle('snap:write', async (_e, snap: Snapshot) => writeSnapshot(await requireProject(), snap))
+  ipcMain.handle('snap:trash', async (_e, scene: string, id: string) => trashSnapshot(await requireProject(), scene, id))
+  ipcMain.handle('claude:connect', () => connectClaude())
   ipcMain.handle('project:create', async (_e, data: ProjectData): Promise<OpenedProject | null> => {
     const name = safeName(data.project.title) + PROJECT_EXT
     let dir: string | null
@@ -407,6 +552,9 @@ else {
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false))
     session.defaultSession.setPermissionCheckHandler(() => false)
     handlers()
+    // Earlier versions kept an Anthropic API key here for the in-app Claude
+    // panel, which Claude Desktop has replaced. Don't leave it lying around.
+    void fs.rm(path.join(app.getPath('userData'), 'claude-key.bin'), { force: true }).catch(() => {})
     buildMenu()
     createWindow()
     app.on('activate', () => {

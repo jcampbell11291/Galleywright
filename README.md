@@ -47,17 +47,33 @@ anyway**.
   Names in your glossary are accepted automatically; click an underline for
   suggestions, *Add to dictionary* (saved with the book) or *Ignore*. Turn it
   off or on with F7.
-- **Claude** (optional, off until you add your own Anthropic API key): check a
-  scene for continuity against your glossary, case files and earlier chapters,
-  with problems added as margin comments; get notes on a selected passage
-  (tighten, alternatives or a critique), applied only when you choose; and
-  brainstorm in a chat that knows the book. The key is encrypted with the
-  operating system's protection (Windows DPAPI) and kept in the app's data
-  folder, never in a book or this repository. Requests go to Anthropic only
-  when you press a button, and each shows its token use and rough cost.
+- **Claude, through Claude Desktop** (optional): Book → *Connect Claude
+  Desktop…* installs a Claude Desktop extension (`galleywright.mcpb`, a local
+  MCP server). Claude can then read and search the manuscript, add margin
+  comments, make the edits you ask for, add scenes and chapters, and keep the
+  glossary and case files up to date. It runs on your own Claude plan; there
+  is no API key, and the book never leaves your computer except as the text
+  Claude reads in your chats. Every scene Claude changes gets a snapshot of the
+  earlier text first, and its changes appear in the open app as they happen
+  (Ctrl+Z undoes them). The extension never deletes anything.
+- **Undo for everything**: Ctrl+Z undoes typing and also adding, moving,
+  splitting and deleting chapters, scenes, glossary entries, lists and cases,
+  in the order they happened. Ctrl+Y redoes.
+- **Snapshots** of a scene (Ctrl+5, or the Snapshots button): compare any
+  snapshot with the scene as it is now, word by word, and restore it. Restoring
+  keeps a snapshot of the text it replaces.
+- **Running heads**: each side can show the book title, the author, the
+  chapter, custom text or nothing. A chapter with no title shows the book
+  title, and any chapter can have its own shorter running head.
+- **Standard manuscript** (File → Export standard manuscript): a Word file
+  after William Shunn's manuscript format, for agents and editors: title page
+  with your contact details and rounded word count, 12 pt Times New Roman or
+  Courier, double spaced, one-inch margins, "Surname / Title / page" header,
+  chapters on new pages, `#` scene breaks, END. Your contact details are kept
+  on your computer, not in the book.
 - **Import**: Book Writer v1 files (`.book.json`) open as new books; `.txt`,
   `.md` and `.html` drafts are added as chapters.
-- Works offline (except the optional Claude features). Ten typefaces are bundled.
+- Works offline. Ten typefaces are bundled.
 
 ## Where books are saved
 
@@ -71,6 +87,7 @@ My Book.galley/
   manuscript/<id>.json  one file per scene (ProseMirror JSON)
   research/<id>.json    glossary entries
   research/cases/<id>.json  case files
+  snapshots/<scene>/<id>.json  saved copies of a scene
   trash/<id>.json       deleted scenes and entries, kept in case you want them back
 ```
 
@@ -86,6 +103,7 @@ npm install
 npm run dev          # run the app with live reload
 npm test             # unit tests
 npm run build && npm run e2e   # end-to-end tests against the built app
+                     # (build also packs out/mcp/galleywright.mcpb)
 npm run dist         # Windows installer in dist/ (run on Windows)
 ```
 
@@ -98,10 +116,11 @@ Release with the installer attached.
 ```
 src/main/       Electron main process: window, menus, dialogs, file storage, PDF
 src/preload/    the narrow bridge the page may call (named actions only)
-src/core/       project model, migrations, importers (no Electron)
-src/editor/     ProseMirror schema and commands
+src/core/       project model, migrations, importers, text compare (no Electron)
+src/mcp/        the Claude Desktop extension (MCP server over stdio)
+src/editor/     ProseMirror schema and commands; scene text as plain markup
 src/layout/     book blocks and pagination
-src/export/     Word and plain-text export
+src/export/     Word, standard manuscript and plain-text export
 src/renderer/   the app window and the hidden PDF window
 tests/          unit tests (Vitest) and end-to-end tests (Playwright + Electron)
 ```
@@ -112,9 +131,7 @@ paths come from native dialogs or the recent-books list.
 
 ## Roadmap
 
-- Snapshots of a scene, with compare and restore
 - Writing goals per day and session
-- Standard manuscript format export
 - Code signing and automatic updates
 - EPUB export
 

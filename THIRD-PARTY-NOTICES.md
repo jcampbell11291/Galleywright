@@ -6,7 +6,6 @@ The app also ships Electron (MIT), which includes Chromium and Node.js; their no
 
 | Package | Version | Licence |
 |---|---|---|
-| @anthropic-ai/sdk | 1.20.0 | Apache-2.0 |
 | @fontsource/alegreya | 5.3.1 | OFL-1.1 |
 | @fontsource/cormorant-garamond | 5.3.1 | OFL-1.1 |
 | @fontsource/crimson-pro | 5.3.1 | OFL-1.1 |
@@ -17,10 +16,7 @@ The app also ships Electron (MIT), which includes Chromium and Node.js; their no
 | @fontsource/literata | 5.3.1 | OFL-1.1 |
 | @fontsource/lora | 5.3.1 | OFL-1.1 |
 | @fontsource/source-serif-4 | 5.3.2 | OFL-1.1 |
-| @opentelemetry/api | 1.10.0 | Apache-2.0 |
-| @stablelib/base64 | 1.0.1 | MIT |
 | core-util-is | 1.0.3 | MIT |
-| fast-sha256 | 1.3.0 | Unlicense |
 | harper.js | 3.2.0 | Apache-2.0 |
 | hyphen | 1.14.1 | ISC |
 | immediate | 3.0.6 | MIT |
@@ -52,3 +48,24 @@ The app also ships Electron (MIT), which includes Chromium and Node.js; their no
 | w3c-keyname | 2.2.8 | MIT |
 
 harper.js includes the Harper grammar checker compiled to WebAssembly (Apache-2.0, https://github.com/automattic/harper), with its English dictionary.
+
+## Claude Desktop extension
+
+The Claude Desktop extension (`galleywright.mcpb`, shipped beside the app) bundles these packages:
+
+| Package | Version | Licence |
+|---|---|---|
+| @modelcontextprotocol/sdk | 1.32.2 | MIT |
+| zod | 4.6.7 | MIT |
+| zod-to-json-schema | 3.25.2 | ISC |
+| ajv | 8.20.0 | MIT |
+| ajv-formats | 3.0.1 | MIT |
+| fast-uri | 3.1.9 | BSD-3-Clause |
+| fast-deep-equal | 3.1.3 | MIT |
+| json-schema-traverse | 1.0.0 | MIT |
+| prosemirror-model | 1.25.13 | MIT |
+| prosemirror-state | 1.4.4 | MIT |
+| prosemirror-transform | 1.13.0 | MIT |
+| prosemirror-commands | 1.7.2 | MIT |
+| orderedmap | 2.1.1 | MIT |
+| ulid | 3.0.2 | MIT |

@@ -1,0 +1,166 @@
+// Galleywright's MCP server, for Claude Desktop. It runs on this computer,
+// started by Claude Desktop (packaged as galleywright.mcpb), and talks to it
+// over stdin/stdout. It reads and writes the book's files directly; the app,
+// if open, notices the changes and shows them. Nothing goes over the network
+// from here, and no API key is involved: Claude Desktop runs the model on the
+// person's own Claude plan.
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { z } from 'zod'
+import * as B from './book'
+
+declare const __APP_VERSION__: string
+
+const INSTRUCTIONS = `Galleywright is the author's book-writing app. These tools read and change the author's manuscript on their computer.
+
+- Start with get_outline. Chapters are numbered by position in the outline; scenes are referred to as "chapter.scene", e.g. "3.2". Prologues and other unnumbered sections count as positions too, so use the [x.y] references the outline shows.
+- Scene text uses light markup: blank lines between paragraphs, *italic*, **bold**, "## " headings, "> " block quotes, [epigraph], [source], [page break], [center]. Write a literal asterisk as \\*.
+- Prefer margin comments (add_comment) for suggestions, notes and continuity problems. Change the author's text only when they ask you to.
+- For small edits use replace_in_scene; use write_scene only to rewrite a whole scene. Every scene you change gets a snapshot of the earlier text first, which the author can compare and restore in the app.
+- The app saves about a second after the author types, so very recent typing may not be in the files yet.
+- Nothing here deletes anything.`
+
+const book = z.string().optional().describe('Book title or folder. Leave out for the book the author opened most recently.')
+const sceneRef = z.string().describe('Scene reference from get_outline, such as "2.1", or a scene id.')
+
+const text = (t: string): { content: { type: 'text'; text: string }[] } => ({ content: [{ type: 'text', text: t }] })
+const run =
+  <A>(f: (a: A) => Promise<string>) =>
+  async (a: A): Promise<{ content: { type: 'text'; text: string }[]; isError?: boolean }> => {
+    try {
+      return text(await f(a))
+    } catch (e) {
+      return { ...text(String((e as Error)?.message || e)), isError: true }
+    }
+  }
+
+const RO = { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+const WR = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+
+export function makeServer(): McpServer {
+  const s = new McpServer({ name: 'galleywright', version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0' }, { instructions: INSTRUCTIONS })
+
+  s.registerTool('list_books', { title: 'List books', description: 'Galleywright books on this computer that Claude can open.', inputSchema: {}, annotations: RO }, run(async () => {
+    const list = await B.listBooks()
+    return list.length ? list.map((b, i) => `${i === 0 ? '(default) ' : ''}${b.title} — ${b.path}`).join('\n') : 'No books found. Open a book in Galleywright first.'
+  }))
+
+  s.registerTool('get_outline', { title: 'Book outline', description: 'Chapters and scenes with references, word counts and comment counts, plus glossary lists and case files.', inputSchema: { book }, annotations: RO }, run((a: { book?: string }) => B.outline(a.book)))
+
+  s.registerTool('read_scene', { title: 'Read a scene', description: 'One scene’s text (in markup) and its margin comments.', inputSchema: { scene: sceneRef, book }, annotations: RO }, run((a: { scene: string; book?: string }) => B.readSceneTool(a.scene, a.book)))
+
+  s.registerTool('read_chapter', { title: 'Read a chapter', description: 'Every scene in a chapter.', inputSchema: { chapter: z.string().describe('Chapter position from get_outline (1, 2, 3…) or chapter id.'), book }, annotations: RO }, run((a: { chapter: string; book?: string }) => B.readChapter(a.chapter, a.book)))
+
+  s.registerTool('search_text', { title: 'Search the manuscript', description: 'Find words or a regular expression across all scenes; returns scene references with context.', inputSchema: { query: z.string(), regex: z.boolean().optional(), book }, annotations: RO }, run((a: { query: string; regex?: boolean; book?: string }) => B.search(a.query, a)))
+
+  s.registerTool(
+    'replace_in_scene',
+    {
+      title: 'Edit words in a scene',
+      description: 'Replace an exact passage (within one paragraph) with new words. Fails if the passage is not found or appears more than once (unless all is true). Takes a snapshot first.',
+      inputSchema: { scene: sceneRef, find: z.string().describe('Exact text to replace, as read_scene shows it.'), replace: z.string().describe('New text. May use inline markup; no blank lines.'), all: z.boolean().optional(), book },
+      annotations: WR
+    },
+    run(B.replaceInScene)
+  )
+
+  s.registerTool(
+    'write_scene',
+    {
+      title: 'Rewrite a scene',
+      description: 'Replace a whole scene’s text with new markup text. Takes a snapshot first. Comments whose words no longer exist are dropped.',
+      inputSchema: { scene: sceneRef, text: z.string(), title: z.string().optional().describe('Scene title (shown only in the sidebar).'), book },
+      annotations: { ...WR, destructiveHint: true }
+    },
+    run(B.writeSceneTool)
+  )
+
+  s.registerTool(
+    'create_scene',
+    {
+      title: 'Add a scene',
+      description: 'Add a new scene to a chapter.',
+      inputSchema: { chapter: z.string(), text: z.string().optional(), title: z.string().optional(), after: z.number().int().optional().describe('Put it after this many scenes (0 = first). Default: at the end.'), book },
+      annotations: WR
+    },
+    run(B.createScene)
+  )
+
+  s.registerTool(
+    'create_chapter',
+    {
+      title: 'Add a chapter',
+      description: 'Add a new chapter with one scene.',
+      inputSchema: { title: z.string().optional(), slug: z.string().optional().describe('Time and place line, e.g. "Foggy Bottom · Tuesday · 11:42 p.m."'), text: z.string().optional(), after: z.number().int().optional().describe('Put it after this many chapters. Default: at the end.'), book },
+      annotations: WR
+    },
+    run(B.createChapter)
+  )
+
+  s.registerTool(
+    'add_comment',
+    {
+      title: 'Add a margin comment',
+      description: 'Attach a note to a passage, shown beside the text in the app and marked as from Claude. Does not change the text.',
+      inputSchema: { scene: sceneRef, quote: z.string().describe('The exact words to attach the note to, within one paragraph.'), comment: z.string(), book },
+      annotations: WR
+    },
+    run(B.addComment)
+  )
+
+  s.registerTool('take_snapshot', { title: 'Snapshot a scene', description: 'Save a copy of a scene’s current text.', inputSchema: { scene: sceneRef, name: z.string().optional(), book }, annotations: WR }, run(B.snapshot))
+  s.registerTool('list_snapshots', { title: 'List snapshots', description: 'Saved copies of a scene.', inputSchema: { scene: sceneRef, book }, annotations: RO }, run(B.snapshots))
+
+  s.registerTool('list_glossary', { title: 'Glossary', description: 'Glossary entries (characters, places, terms…) with aliases and summaries.', inputSchema: { list: z.string().optional().describe('Only this list, e.g. "Characters".'), book }, annotations: RO }, run(B.glossary))
+  s.registerTool('read_glossary_entry', { title: 'Read a glossary entry', description: 'An entry’s full notes and the scenes that mention it.', inputSchema: { entry: z.string().describe('Name, alias or id.'), book }, annotations: RO }, run(B.readEntry))
+  s.registerTool(
+    'create_glossary_entry',
+    {
+      title: 'Add a glossary entry',
+      description: 'Add a character, place, term or other entry.',
+      inputSchema: { list: z.string().optional().describe('List name, e.g. "Characters". Default: the first list.'), name: z.string(), aliases: z.array(z.string()).optional(), summary: z.string().optional(), notes: z.string().optional(), book },
+      annotations: WR
+    },
+    run(B.createEntry)
+  )
+  s.registerTool(
+    'update_glossary_entry',
+    {
+      title: 'Change a glossary entry',
+      description: 'Change fields of an entry. Fields left out stay as they are. append_notes adds a paragraph to the notes.',
+      inputSchema: { entry: z.string(), name: z.string().optional(), aliases: z.array(z.string()).optional(), summary: z.string().optional(), notes: z.string().optional(), append_notes: z.string().optional(), list: z.string().optional(), book },
+      annotations: WR
+    },
+    run(B.updateEntry)
+  )
+
+  const row = z.record(z.string(), z.unknown())
+  const caseFields = {
+    title: z.string().optional(),
+    status: z.enum(['open', 'solved', 'cold']).optional(),
+    summary: z.string().optional(),
+    victim: z.string().optional(),
+    when: z.string().optional(),
+    where: z.string().optional(),
+    notes: z.string().optional(),
+    add: z
+      .object({ suspects: z.array(row).optional(), evidence: z.array(row).optional(), clues: z.array(row).optional(), questions: z.array(row).optional(), timeline: z.array(row).optional() })
+      .optional()
+      .describe(
+        'Rows to add. suspects: {name, motive, alibi, status: suspect|cleared|culprit}; evidence: {item, found, scene, notes}; clues: {text, kind: clue|red herring, planted, revealed}; questions: {text, answered}; timeline: {when, what, scene}. Scene fields take scene references like "2.1".'
+      ),
+    update: z.array(z.object({ row: z.string(), fields: row })).optional().describe('Change existing rows by their row id (from read_case).'),
+    book
+  }
+  s.registerTool('read_case', { title: 'Read a case file', description: 'A case file: victim, suspects, evidence, clues, open questions, timeline, notes. get_outline lists the cases.', inputSchema: { case: z.string().describe('Case title or id.'), book }, annotations: RO }, run(B.readCase))
+  s.registerTool('create_case', { title: 'Open a case file', description: 'Start a new case file.', inputSchema: caseFields, annotations: WR }, run(B.createCase))
+  s.registerTool('update_case', { title: 'Change a case file', description: 'Change a case file’s fields, add rows, or change rows.', inputSchema: { case: z.string(), ...caseFields }, annotations: WR }, run(B.updateCase))
+
+  return s
+}
+
+// Started directly (by Claude Desktop): serve over stdio.
+if (process.env.GALLEY_MCP_NO_START !== '1') {
+  const server = makeServer()
+  await server.connect(new StdioServerTransport())
+}
