@@ -42,6 +42,7 @@
  <button id="bredo" title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
 </div>
  <div class="side right">
+  <button id="bref" title="Reference: glossary and cases (Ctrl+Shift+R)">Reference</button>
   <button id="bclaude" title="Claude: continuity, notes and brainstorming (Ctrl+Shift+K)">Claude</button>
   <button id="btheme" title="Light or dark (Ctrl+Shift+L)" aria-label="Light or dark">◐</button>
   <button id="bfile">File</button>
@@ -60,7 +61,7 @@
   <ul id="gloss"></ul>
   <div class="ghead"><h3>Cases</h3><button id="addcase" title="Add a case file">+ Case</button></div>
   <ul id="cases"></ul>
-  <p class="note">Names from the glossary are underlined in the text. Hover for the summary; Ctrl+click to open the entry.</p>
+  <p class="note">Names from the glossary are underlined in the text. Hover for the summary; Ctrl+click to open the entry in the Reference panel, which you can pin open beside the text.</p>
  </aside>
  <section class="writer" aria-label="Manuscript">
   <div class="wwrap">
@@ -115,16 +116,25 @@
  </div>
 </aside>
 
-<aside class="setup" id="entryp" aria-label="Glossary entry">
- <div class="hd2"><h2 id="ehead">Entry</h2><button id="xentry">Close</button></div>
- <label class="f v"><span>Name</span><input type="text" id="ename"></label>
- <label class="f v"><span>Also called (separate with commas)</span><input type="text" id="ealias" placeholder="e.g. Quill, the detective"></label>
- <label class="f v"><span>List</span><select id="elist"></select></label>
- <label class="f v"><span>Summary (shown when you hover the name)</span><input type="text" id="esum"></label>
- <label class="f v"><span>Notes</span><textarea id="enotes" rows="10"></textarea></label>
- <h3>Appears in</h3>
- <div id="ementions" class="mentions"></div>
- <div class="badd" style="margin-top:18px"><button id="edel">Delete entry</button></div>
+<aside class="setup ref" id="refp" aria-label="Reference">
+ <div class="hd2"><h2>Reference</h2><div class="hbtns"><button id="rpin" aria-pressed="false" title="Keep the reference open beside the text">Pin</button><button id="xref">Close</button></div></div>
+ <div id="rhome">
+  <div class="rtools"><input id="rsearch" type="search" placeholder="Search names, aliases, notes" aria-label="Search the reference"><button id="rnew" class="pri">+ New</button></div>
+  <div class="rtabs" id="rtabs" role="group" aria-label="Show"></div>
+  <ul id="ritems" class="ritems"></ul>
+ </div>
+ <div id="rentry" hidden>
+  <div class="rnav"><button id="rback">← Back to list</button><button id="eanother" title="Add another entry to the same list">+ Add another</button></div>
+  <h2 id="ehead">Entry</h2>
+  <label class="f v"><span>Name</span><input type="text" id="ename"></label>
+  <label class="f v"><span>Also called (separate with commas)</span><input type="text" id="ealias" placeholder="e.g. Quill, the detective"></label>
+  <label class="f v"><span>List</span><select id="elist"></select></label>
+  <label class="f v"><span>Summary (shown when you hover the name)</span><input type="text" id="esum"></label>
+  <label class="f v"><span>Notes</span><textarea id="enotes" rows="10"></textarea></label>
+  <h3>Appears in</h3>
+  <div id="ementions" class="mentions"></div>
+  <div class="badd" style="margin-top:18px"><button id="edel">Delete entry</button></div>
+ </div>
 </aside>
 
 <aside class="setup wide" id="casep" aria-label="Case file">

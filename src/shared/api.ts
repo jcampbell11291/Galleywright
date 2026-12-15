@@ -63,6 +63,7 @@ export type MenuAction =
   | 'add-chapter'
   | 'add-scene'
   | 'add-entry'
+  | 'reference'
   | 'toggle-theme'
   | 'typewriter'
   | 'add-comment'

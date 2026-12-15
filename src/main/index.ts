@@ -207,6 +207,7 @@ function buildMenu(): void {
         { label: 'Add chapter', accelerator: 'CmdOrCtrl+Shift+N', click: send('add-chapter') },
         { label: 'Add scene', accelerator: 'CmdOrCtrl+Shift+M', click: send('add-scene') },
         { label: 'Add to glossary', accelerator: 'CmdOrCtrl+Shift+G', click: send('add-entry') },
+        { label: 'Reference', accelerator: 'CmdOrCtrl+Shift+R', click: send('reference') },
         { label: 'Comment', accelerator: 'CmdOrCtrl+Alt+M', click: send('add-comment') },
         { type: 'separator' },
         { label: 'Claude…', accelerator: 'CmdOrCtrl+Shift+K', click: send('claude') }

@@ -944,28 +944,169 @@ $('#gloss').addEventListener('keydown', (e) => {
   if ((e as KeyboardEvent).key === 'Enter' && t.classList.contains('row')) t.click()
 })
 
+/* ---------- reference panel ---------- */
+
+// The Reference panel lists every glossary entry and case, shows one entry to
+// read or edit, and can be pinned so it stays open beside the text.
+let refTab = 'all' // 'all' | 'scene' | 'cases' | a glossary list id
+const refp = $('#refp')
+const refOpen = (): boolean => refp.classList.contains('open')
+const refPinned = (): boolean => document.body.classList.contains('refpin')
+function setRefPin(on: boolean): void {
+  document.body.classList.toggle('refpin', on)
+  $('#rpin').setAttribute('aria-pressed', String(on))
+  $('#rpin').textContent = on ? 'Unpin' : 'Pin'
+  localStorage.setItem('galley:refpin', on ? '1' : '')
+  if (on) panel('refp', true)
+  schedule(50)
+}
+function showRef(): void {
+  if (!refOpen()) {
+    closePanels()
+    panel('refp', true)
+  }
+}
+function closeRef(): void {
+  panel('refp', false)
+  if (refPinned()) setRefPin(false)
+}
+function toggleRef(): void {
+  if (!data) return
+  if (refOpen()) return closeRef()
+  showRef()
+  refHome()
+}
+/** Back to the list of entries. */
+function refHome(): void {
+  curEntry = ''
+  $('#rhome').hidden = false
+  $('#rentry').hidden = true
+  renderRef()
+  renderGlossary()
+}
+
+/** Entries named in the scene being edited, most-mentioned first. */
+function entriesInScene(): GlossaryEntry[] {
+  if (!view || !matcher.re) return []
+  const text = view.state.doc.textBetween(0, view.state.doc.content.size, '\n', ' ')
+  const counts = new Map<string, number>()
+  for (const m of text.matchAll(matcher.re)) {
+    const e = matcher.byName.get(m[0])
+    if (e) counts.set(e.id, (counts.get(e.id) || 0) + 1)
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => data!.entries[id]).filter(Boolean)
+}
+
+function renderRef(): void {
+  if (!data || !refOpen() || $('#rhome').hidden) return
+  const lists = P().glossaries
+  if (refTab !== 'all' && refTab !== 'scene' && refTab !== 'cases' && !lists.some((g) => g.id === refTab)) refTab = 'all'
+  const tab = (id: string, label: string): string =>
+    `<button data-rtab="${esc(id)}" aria-pressed="${refTab === id}"${refTab === id ? ' class="on"' : ''}>${esc(label)}</button>`
+  $('#rtabs').innerHTML = [tab('all', 'All'), tab('scene', 'In this scene'), ...lists.map((g) => tab(g.id, g.name)), tab('cases', 'Cases')].join('')
+  $('#rnew').textContent = refTab === 'cases' ? '+ New case' : '+ New entry'
+
+  const q = $<HTMLInputElement>('#rsearch').value.trim().toLowerCase()
+  const has = (...xs: string[]): boolean => !q || xs.some((x) => x.toLowerCase().includes(q))
+  const listName = new Map(lists.map((g) => [g.id, g.name]))
+  let html = ''
+  if (refTab === 'cases') {
+    const cs = Object.values(data.cases)
+      .filter((c) => has(c.title, c.summary, c.victim, c.where))
+      .sort((a, b) => a.title.localeCompare(b.title))
+    html = cs
+      .map(
+        (c) =>
+          `<li><button class="ritem" data-rcase="${esc(c.id)}"><b>${esc(c.title || 'Untitled case')}</b><small>${esc(c.status)}</small><span>${esc(c.summary)}</span></button></li>`
+      )
+      .join('')
+    if (!html) html = `<li class="note">${q ? 'No case matches.' : 'No cases yet.'}</li>`
+  } else {
+    const pool =
+      refTab === 'scene'
+        ? entriesInScene()
+        : Object.values(data.entries)
+            .filter((e) => refTab === 'all' || e.list === refTab)
+            .sort((a, b) => (a.name || '￿').localeCompare(b.name || '￿'))
+    const shown = pool.filter((e) => has(e.name, e.summary, e.notes, ...e.aliases))
+    html = shown
+      .map(
+        (e) =>
+          `<li><button class="ritem" data-rent="${esc(e.id)}"><b>${esc(e.name || 'Unnamed')}</b><small>${esc(listName.get(e.list) || '')}</small>${
+            e.aliases.length ? `<i>${esc(e.aliases.join(', '))}</i>` : ''
+          }<span>${esc(e.summary)}</span></button></li>`
+      )
+      .join('')
+    if (!html)
+      html = `<li class="note">${
+        q ? 'Nothing matches.' : refTab === 'scene' ? 'No glossary names in this scene yet.' : 'No entries yet. Press + New entry to add one.'
+      }</li>`
+  }
+  $('#ritems').innerHTML = html
+}
+$('#rtabs').addEventListener('click', (ev) => {
+  const b = (ev.target as HTMLElement).closest('[data-rtab]') as HTMLElement | null
+  if (!b) return
+  refTab = b.dataset.rtab!
+  renderRef()
+})
+$('#rsearch').addEventListener('input', renderRef)
+$('#ritems').addEventListener('click', (ev) => {
+  const t = ev.target as HTMLElement
+  const e = t.closest('[data-rent]') as HTMLElement | null
+  if (e) return openEntry(e.dataset.rent!)
+  const c = t.closest('[data-rcase]') as HTMLElement | null
+  if (c) openCase(c.dataset.rcase!)
+})
+$('#rnew').onclick = (): void => {
+  if (refTab === 'cases') return void addCase()
+  addEntry(refTab === 'all' || refTab === 'scene' ? '' : refTab, '')
+}
+$('#rback').onclick = refHome
+$('#eanother').onclick = (): void => void addEntry(data?.entries[curEntry]?.list || '', '')
+$('#rpin').onclick = (): void => setRefPin(!refPinned())
+$('#xref').onclick = closeRef
+$('#bref').onclick = toggleRef
+// Enter in the name field moves on to the summary, so a list can be typed in quickly.
+$('#ename').addEventListener('keydown', (ev) => {
+  if ((ev as KeyboardEvent).key === 'Enter') $<HTMLInputElement>('#esum').focus()
+})
+$('#esum').addEventListener('keydown', (ev) => {
+  if ((ev as KeyboardEvent).key === 'Enter' && (ev as KeyboardEvent).ctrlKey) $<HTMLButtonElement>('#eanother').click()
+})
+// A pinned panel starts below the toolbar, so the toolbar keeps its full width.
+new ResizeObserver(() => document.body.style.setProperty('--barh', $('#bar').offsetHeight + 'px')).observe($('#bar'))
+if (localStorage.getItem('galley:refpin')) {
+  document.body.classList.add('refpin')
+  $('#rpin').setAttribute('aria-pressed', 'true')
+  $('#rpin').textContent = 'Unpin'
+}
+
 function addEntry(list: string, name: string): GlossaryEntry | undefined {
   if (!data) return
-  const e = newEntry(list || P().glossaries[0]?.id || '', name)
+  if (!P().glossaries.length) P().glossaries.push({ id: newId(), name: 'Characters' })
+  const e = newEntry(list || P().glossaries[0].id, name)
   data.entries[e.id] = e
   dirtyEntries.add(e.id)
   scheduleSave()
   open['g' + e.list] = true
   refreshMatcher()
-  renderGlossary()
   openEntry(e.id)
   $<HTMLInputElement>(name ? '#esum' : '#ename').focus()
   return e
 }
 async function addFromSelection(): Promise<void> {
   if (!data) return
-  if (!P().glossaries.length) P().glossaries.push({ id: newId(), name: 'Characters' })
-  const sel = view ? view.state.doc.textBetween(view.state.selection.from, view.state.selection.to, ' ').trim() : ''
+  // Use the selected text only while the editor has focus. Otherwise an old
+  // selection left in the editor would reopen the same entry every time.
+  const sel = view && view.hasFocus() ? view.state.doc.textBetween(view.state.selection.from, view.state.selection.to, ' ').trim() : ''
   const name = sel.length <= 80 ? sel : ''
   const existing = name && matcher.byName.get(name)
   if (existing) return openEntry(existing.id)
-  addEntry(P().glossaries[0].id, name)
+  addEntry('', name)
 }
+// Keep the editor's focus (and its selection) when the toolbar button is pressed.
+$('#iglo').addEventListener('mousedown', (e) => e.preventDefault())
 $('#iglo').onclick = (): void => void addFromSelection()
 
 async function renameList(id: string): Promise<void> {
@@ -977,6 +1118,7 @@ async function renameList(id: string): Promise<void> {
   projectChanged()
   renderGlossary()
   syncEntryLists()
+  renderRef()
 }
 $('#addlist').onclick = async (): Promise<void> => {
   if (!data) return
@@ -989,6 +1131,7 @@ $('#addlist').onclick = async (): Promise<void> => {
   projectChanged()
   renderGlossary()
   syncEntryLists()
+  renderRef()
 }
 async function deleteList(id: string): Promise<void> {
   const g = P().glossaries.find((x) => x.id === id)
@@ -1008,15 +1151,13 @@ async function deleteList(id: string): Promise<void> {
   refreshMatcher()
   renderGlossary()
   syncEntryLists()
+  renderRef()
 }
 async function removeEntry(id: string): Promise<void> {
   await api.trashEntry(id).catch(fail('Couldn’t move the entry to trash'))
   dirtyEntries.delete(id)
   delete data!.entries[id]
-  if (curEntry === id) {
-    curEntry = ''
-    panel('entryp', false)
-  }
+  if (curEntry === id) refHome()
 }
 
 function syncEntryLists(): void {
@@ -1028,14 +1169,19 @@ function syncEntryLists(): void {
   const e = data.entries[curEntry]
   if (e) sel.value = e.list
 }
+/** Shows an entry in the Reference panel. It doesn't move the keyboard focus, so
+ *  Ctrl+clicking a name in the text leaves you writing where you were. */
 function openEntry(id: string): void {
   const e = data?.entries[id]
   if (!e) return
   curEntry = id
-  closePanels()
-  panel('entryp', true)
+  showRef()
+  $('#rhome').hidden = true
+  $('#rentry').hidden = false
+  refp.scrollTop = 0
   syncEntryLists()
   $('#ehead').textContent = e.name || 'New entry'
+  $('#eanother').textContent = `+ Add another to ${P().glossaries.find((g) => g.id === e.list)?.name || 'this list'}`
   $<HTMLInputElement>('#ename').value = e.name
   $<HTMLInputElement>('#ealias').value = e.aliases.join(', ')
   $<HTMLInputElement>('#esum').value = e.summary
@@ -1099,12 +1245,10 @@ $('#ealias').addEventListener('input', (ev) =>
 )
 $('#esum').addEventListener('input', (ev) => entryEdited((e) => (e.summary = (ev.target as HTMLInputElement).value), true))
 $('#enotes').addEventListener('input', (ev) => entryEdited((e) => (e.notes = (ev.target as HTMLTextAreaElement).value)))
-$('#elist').addEventListener('change', (ev) => entryEdited((e) => (e.list = (ev.target as HTMLSelectElement).value)))
-$('#xentry').onclick = (): void => {
-  panel('entryp', false)
-  curEntry = ''
-  renderGlossary()
-}
+$('#elist').addEventListener('change', (ev) => {
+  entryEdited((e) => (e.list = (ev.target as HTMLSelectElement).value))
+  openEntry(curEntry)
+})
 $('#edel').onclick = async (): Promise<void> => {
   const e = data?.entries[curEntry]
   if (!e) return
@@ -1113,6 +1257,7 @@ $('#edel').onclick = async (): Promise<void> => {
   await removeEntry(e.id)
   refreshMatcher()
   renderGlossary()
+  renderRef()
 }
 
 /* ---------- case files ---------- */
@@ -1335,6 +1480,7 @@ function render(): void {
   layout()
   renderTree()
   if (curEntry) renderMentions()
+  renderRef()
   lastCur = null
   followCaret()
 }
@@ -1530,7 +1676,8 @@ const panel = (id: string, on: boolean): void => {
   $('#' + id).classList.toggle('open', on)
 }
 const closePanels = (): void => {
-  ;['setup', 'filep', 'entryp', 'casep'].forEach((p) => panel(p, false))
+  ;['setup', 'filep', 'casep'].forEach((p) => panel(p, false))
+  if (!refPinned()) panel('refp', false)
   claude.close()
 }
 const claude = initClaude({
@@ -1674,6 +1821,9 @@ function load(o: OpenedProject): void {
   render()
   renderGlossary()
   renderCases()
+  // A new book starts at the Reference list, still open if it was pinned.
+  panel('refp', refPinned())
+  refHome()
   loadFont(S().font, S().size).then(render)
   status('Opened ' + o.project.title)
   document.title = `${o.project.title} · ${APP_NAME}`
@@ -1891,6 +2041,8 @@ api.onMenu((a: MenuAction) => {
       return addScene()
     case 'add-entry':
       return void addFromSelection()
+    case 'reference':
+      return toggleRef()
     case 'add-comment':
       return void addComment()
     case 'claude':
@@ -1936,6 +2088,7 @@ if (api.testMode) (window as unknown as Record<string, unknown>).__galleyTest = 
   openClaude: () => claude.open(),
   proofRun: () => proofer.run(),
   openEntry: (id: string) => openEntry(id),
+  toggleRef,
   addChapter,
   addScene,
   openScene

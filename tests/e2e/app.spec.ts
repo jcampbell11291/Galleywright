@@ -138,6 +138,60 @@ test('keeps a case file with suspects, clues and a timeline', async () => {
   await page.keyboard.press('Escape')
 })
 
+test('the Reference panel adds entries one after another and stays pinned beside the text', async () => {
+  await page.keyboard.press('Escape')
+  const names = () => page.evaluate(() => Object.values((window as any).__galleyTest.state().data.entries).map((e: any) => e.name).sort())
+  // Regression: + Glossary used to reuse the editor's old selection, so a
+  // second press reopened the same entry instead of adding a new one.
+  await page.locator('#ed .ProseMirror p').first().dblclick({ position: { x: 4, y: 8 } })
+  const word = await page.evaluate(() => getSelection()!.toString().trim())
+  expect(word.length).toBeGreaterThan(1)
+  await page.click('#iglo')
+  await expect(page.locator('#ename')).toHaveValue(word)
+  await page.click('#iglo')
+  await expect(page.locator('#ename')).toHaveValue('')
+  await expect(page.locator('#ename')).toBeFocused()
+  await page.keyboard.type('Detective Ruiz')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#esum')).toBeFocused()
+  await page.keyboard.type('Homicide, Second District')
+  await page.click('#eanother')
+  await page.keyboard.type('Marrow Street')
+  expect(await names()).toEqual(['Detective Ruiz', 'Marrow Street', 'Nell', word].sort())
+
+  // Pinned, the panel narrows the window's content instead of covering it.
+  await page.click('#rpin')
+  await expect(page.locator('body')).toHaveClass(/refpin/)
+  expect(await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.app')!).marginRight))).toBeGreaterThan(300)
+  await page.click('#rback')
+  await expect(page.locator('#ritems .ritem')).toHaveCount(4)
+  await page.fill('#rsearch', 'homicide')
+  await expect(page.locator('#ritems .ritem')).toHaveCount(1)
+  await expect(page.locator('#ritems .ritem b')).toHaveText('Detective Ruiz')
+  await page.fill('#rsearch', '')
+  await page.click('#rtabs [data-rtab="scene"]')
+  await expect(page.locator('#ritems .ritem b', { hasText: 'Nell' })).toHaveCount(1)
+  await page.click('#rtabs [data-rtab="cases"]')
+  await expect(page.locator('#ritems .ritem b')).toHaveText('The Ashgrove debt')
+
+  // Ctrl+click on a name shows it in the panel and leaves the cursor in the text.
+  await page.click('#ed .ProseMirror')
+  await page.locator('#ed .ProseMirror .gl', { hasText: 'Nell' }).first().click({ modifiers: ['Control'] })
+  await expect(page.locator('#ename')).toHaveValue('Nell')
+  expect(await page.evaluate(() => !!document.activeElement?.closest('.ProseMirror'))).toBe(true)
+  // Other panels and Escape leave a pinned panel open.
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#refp')).toHaveClass(/open/)
+  await page.screenshot({ path: path.join(dir, 'reference.png') })
+
+  await page.click('#xref')
+  await expect(page.locator('#refp')).not.toHaveClass(/open/)
+  await expect(page.locator('body')).not.toHaveClass(/refpin/)
+  await T('saveNow')
+  const book = path.join(dir, 'The Ledger of Harrow City.galley')
+  expect(readdirSync(path.join(book, 'research')).filter((f) => f.endsWith('.json'))).toHaveLength(4)
+})
+
 test('adds a margin comment beside the passage and saves it with the scene', async () => {
   await page.keyboard.press('Escape')
   await page.click('#ed .ProseMirror p:nth-of-type(3)')
