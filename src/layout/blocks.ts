@@ -17,24 +17,37 @@ export interface BookBlocks {
   refs: BlockRef[]
 }
 
-export function bookBlocks(data: ProjectData, doc: Document = document): BookBlocks {
+/** Part of the book to lay out: some chapters, or one scene. Chapter numbers still count the whole book. */
+export interface BlockScope {
+  chapters?: string[]
+  scene?: string
+}
+
+export function bookBlocks(data: ProjectData, doc: Document = document, scope: BlockScope = {}): BookBlocks {
   const ser = DOMSerializer.fromSchema(schema)
   const blocks: HTMLElement[] = []
   const refs: BlockRef[] = []
   let num = 0
   for (const ch of data.project.binder) {
+    if (ch.kind === 'chapter') num++
+    if (scope.chapters && !scope.chapters.includes(ch.id)) continue
+    if (scope.scene && !ch.scenes.some((s) => s.id === scope.scene)) continue
     const h = doc.createElement('h1')
-    if (ch.kind === 'chapter') h.dataset.num = String(++num)
-    h.dataset.kind = ch.kind
-    h.dataset.slug = ch.slug
+    // One scene on its own has no chapter opening, only the chapter's running head.
+    if (!scope.scene) {
+      if (ch.kind === 'chapter') h.dataset.num = String(num)
+      h.dataset.slug = ch.slug
+      h.textContent = ch.title
+    }
+    h.dataset.kind = scope.scene ? 'unnumbered' : ch.kind
     // What this chapter's pages say in the running head.
     h.dataset.head = chapterHead(ch, data.project.title)
-    h.textContent = ch.title
     blocks.push(h)
     refs.push({ chapter: ch.id, scene: ch.scenes[0]?.id ?? null, index: -1 })
     ch.scenes.forEach((ref, si) => {
+      if (scope.scene && ref.id !== scope.scene) return
       const scene = data.scenes[ref.id]
-      if (si > 0) {
+      if (si > 0 && !scope.scene) {
         const hr = doc.createElement('hr')
         hr.className = 'sb'
         blocks.push(hr)

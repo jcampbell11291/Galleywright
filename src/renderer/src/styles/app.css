@@ -283,3 +283,21 @@ body.refpin #refp{box-shadow:none;transition:none;z-index:14;top:var(--barh,46px
 .note del,.note ins{padding:0 2px}
 .note del{text-decoration:line-through;color:#d0423b}
 .note ins{text-decoration:underline;color:#2f9e44}
+
+/* find and replace */
+.findbar{position:fixed;top:64px;right:24px;max-width:calc(100% - 16px);z-index:19;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.16);padding:6px;display:flex;flex-direction:column;gap:4px;width:min(440px,calc(100% - 48px))}
+.findbar[hidden]{display:none}
+.findbar .frow{display:flex;align-items:center;gap:4px}
+.findbar .frow[hidden]{display:none}
+.findbar input[type=search],.findbar input[type=text]{flex:1;min-width:0}
+#frep{padding-left:36px}
+.findbar .ftw{min-width:32px;padding:0;font-size:16px;transition:transform .15s}
+.findbar .ftw[aria-expanded=true]{transform:rotate(90deg)}
+.fcount{font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap;min-width:54px;text-align:right}
+.fcount.none{color:#b4442c}
+.fopts{display:flex;gap:16px;padding:0 0 2px 40px;font-size:12px;color:var(--mute)}
+.fopts label{display:flex;align-items:center;gap:5px;cursor:pointer}
+.fm{background:light-dark(#fbe7a1,#5c4b14);border-radius:2px}
+.fm.cur{background:light-dark(#f3a64b,#a5641c);color:light-dark(#1d1c1a,#fff)}
+.xrange{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.xrange[hidden]{display:none}

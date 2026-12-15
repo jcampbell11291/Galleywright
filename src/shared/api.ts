@@ -46,6 +46,8 @@ export type MenuAction =
   | 'export-pdf'
   | 'export-docx'
   | 'export-text'
+  | 'find'
+  | 'replace'
   | 'show-folder'
   | 'setup'
   | 'view-write'

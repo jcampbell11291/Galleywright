@@ -58,9 +58,11 @@ export interface ManuscriptInput {
   author: string
   words: number
   info: ManuscriptInfo
+  /** Put END after the text: only for the whole book, not a partial manuscript. */
+  end?: boolean
 }
 
-export async function buildManuscript({ blocks, title, author, words, info }: ManuscriptInput): Promise<Uint8Array> {
+export async function buildManuscript({ blocks, title, author, words, info, end = true }: ManuscriptInput): Promise<Uint8Array> {
   const byline = info.byline.trim() || author.trim() || info.name.trim()
   const surname = info.surname.trim() || byline.split(/\s+/).pop() || ''
   const short = info.shortTitle.trim() || title.trim()
@@ -132,7 +134,7 @@ export async function buildManuscript({ blocks, title, author, words, info }: Ma
     else if (b.classList.contains('attr')) body.push(p(run('— ') + runs(b), '<w:ind w:left="1440" w:right="720" w:firstLine="0"/>'))
     else body.push(p(runs(b), b.classList.contains('al-c') ? center : ''))
   }
-  body.push(p(run('END'), `<w:spacing w:before="${LINE}"/>${center}`))
+  if (end) body.push(p(run('END'), `<w:spacing w:before="${LINE}"/>${center}`))
 
   const pgMar = '<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
   const titleSect = `<w:sectPr>${pgMar}</w:sectPr>`

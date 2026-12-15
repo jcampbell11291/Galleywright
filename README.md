@@ -28,7 +28,14 @@ anyway**.
   bold, italic, underline, small caps, alignment, page breaks, smart quotes.
 - **Export**: PDF at the trim size with fonts embedded, matching the preview
   page for page; Word (.docx) with one section per chapter, mirrored margins,
-  running heads and page numbers; plain text.
+  running heads and page numbers; plain text. From the File panel you can
+  export the whole book, the chapter or scene you are in, or a run of
+  chapters (numbered as in the whole book).
+- **Find and replace** across the whole book: Ctrl+F opens a small find bar
+  (Enter for the next match, Shift+Enter for the previous one, "3 of 12"),
+  Ctrl+H adds Replace and Replace all. Like Word, case is ignored unless you
+  tick *Match case*, and curly and straight quotes match each other. One
+  Ctrl+Z undoes a Replace all in every scene it changed.
 - **Glossary** of characters, places, terms and any lists you add (factions,
   spells, cases…). Names and aliases are underlined in the text; hover for the
   summary, Ctrl+click to open the entry, and see every scene that mentions it.

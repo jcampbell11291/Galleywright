@@ -100,6 +100,23 @@
  <div id="form"></div>
 </aside>
 
+<div class="findbar" id="findbar" role="search" aria-label="Find in the book" hidden>
+ <div class="frow">
+  <button id="fmode" class="ftw" title="Show replace (Ctrl+H)" aria-label="Show replace" aria-expanded="false">›</button>
+  <input type="search" id="fq" placeholder="Find in the book" aria-label="Find" autocomplete="off" spellcheck="false">
+  <span id="fcount" class="fcount" aria-live="polite"></span>
+  <button id="fprev" title="Previous (Shift+Enter)" aria-label="Previous match">↑</button>
+  <button id="fnext" title="Next (Enter)" aria-label="Next match">↓</button>
+  <button id="fclose" title="Close (Esc)" aria-label="Close find">×</button>
+ </div>
+ <div class="frow" id="frep" hidden>
+  <input type="text" id="fr" placeholder="Replace with" aria-label="Replace with" autocomplete="off" spellcheck="false">
+  <button id="fone">Replace</button>
+  <button id="fall">Replace all</button>
+ </div>
+ <div class="fopts"><label><input type="checkbox" id="fcase"> Match case</label><label><input type="checkbox" id="fword"> Whole words only</label></div>
+</div>
+
 <aside class="setup" id="filep" aria-label="File">
  <div class="hd2"><h2>File</h2><button id="xfile">Close</button></div>
  <div class="files">
@@ -109,13 +126,16 @@
   <div class="badd"><button id="fnew">New book…</button><button id="fopen">Open book…</button></div>
   <p class="note">To keep a copy in Google Drive or OneDrive, create or move the book’s folder inside your synced Drive or OneDrive folder.</p>
   <h3>Export</h3>
+  <label class="f v"><span>What to export</span><select id="xscope"><option value="book">The whole book</option><option value="chapter">This chapter</option><option value="scene">This scene</option><option value="range">Chapters from… to…</option></select></label>
+  <div class="xrange" id="xrange" hidden><label class="f v"><span>From</span><select id="xfrom"></select></label><label class="f v"><span>To</span><select id="xto"></select></label></div>
+  <p class="note" id="xwhat"></p>
   <div class="badd"><button id="xpdf" class="pri">PDF</button><button id="xdocx">Word (.docx)</button><button id="xtxt">Plain text</button></div>
   <div class="badd"><button id="xms">Standard manuscript…</button></div>
   <p class="note">The standard manuscript is the double-spaced Word file agents and editors ask for.</p>
+  <p class="note">The PDF is made at the trim size with every font embedded, page for page as the preview shows it.</p>
   <h3>Claude</h3>
   <p class="note">Use Claude Desktop with this book on your own Claude plan: it can read and search the manuscript, add margin comments, make edits you ask for, and keep the glossary and case files up to date. No API key; your book stays on this computer.</p>
   <div class="badd"><button id="fclaude">Connect Claude Desktop…</button></div>
-  <p class="note">The PDF is made at the trim size with every font embedded, page for page as the preview shows it.</p>
   <h3>Import</h3>
   <p class="note">Add chapters from a .txt or .md draft (# for chapters, *** for scene breaks) or an .html file to the end of this book. A Book Writer (.book.json) file opens as a new book.</p>
   <div class="badd"><button id="fimp">Import…</button></div>
@@ -171,6 +191,7 @@
  <label class="f v"><span>Short title for the page header (blank: the full title)</span><input type="text" id="ms-shortTitle"></label>
  <label class="f v"><span>Typeface</span><select id="ms-font"><option>Times New Roman</option><option>Courier New</option></select></label>
  <label class="f c"><input type="checkbox" id="ms-underline"><span>Underline instead of italics (older Courier style)</span></label>
+ <p class="note" id="mswhat"></p>
  <div class="badd"><button id="msgo" class="pri">Export manuscript…</button></div>
 </aside>
 

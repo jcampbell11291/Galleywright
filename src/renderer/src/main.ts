@@ -1,8 +1,8 @@
 import './fonts'
 import './styles/app.css'
 import './styles/book.css'
-import { Fragment, Slice } from 'prosemirror-model'
-import { EditorState, type Transaction } from 'prosemirror-state'
+import { Fragment, Slice, type Node as PMNode } from 'prosemirror-model'
+import { EditorState, TextSelection, type Transaction } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import {
   APP_NAME,
@@ -58,6 +58,7 @@ import {
 import type { BlockAlign } from '../../editor/schema'
 import { issueAt, proofPlugin, Proofer, type Issue } from '../../editor/proof'
 import ProofWorker from './proof.worker?worker'
+import { findKey, findPlugin, replaceAllIn, searchDoc, type FindQuery } from '../../editor/find'
 import { glossaryKey, glossaryPlugin, makeMatcher, type GlossaryMatcher } from '../../editor/glossary'
 import { bookBlocks, type BlockRef } from '../../layout/blocks'
 import { bookVars, paginate, type Page } from '../../layout/paginate'
@@ -89,6 +90,7 @@ const gPlugin = glossaryPlugin(
   (id) => openEntry(id)
 )
 const pPlugin = proofPlugin()
+const fPlugin = findPlugin()
 const proofer = new Proofer(new ProofWorker() as never, () => (cur.scene ? view : null))
 proofer.onError = (m) => console.warn('Spell check:', m)
 proofer.enabled = localStorage.getItem('galley:proof') !== 'off'
@@ -579,6 +581,7 @@ function mountEditor(): void {
       if (tr.docChanged) {
         wordsFoot()
         scheduleRail()
+        if (findOpen()) findLater()
       }
       if (tr.selectionSet) activateFromCursor()
     }
@@ -793,7 +796,7 @@ function openScene(sceneId: string, block?: number): void {
   cur = { chapter: ch.id, scene: sceneId }
   let st = states.get(sceneId)
   if (!st) {
-    st = makeState(data.scenes[sceneId].doc, [gPlugin, pPlugin])
+    st = makeState(data.scenes[sceneId].doc, [gPlugin, pPlugin, fPlugin])
     states.set(sceneId, st)
   }
   view.updateState(st)
@@ -807,6 +810,7 @@ function openScene(sceneId: string, block?: number): void {
   treeCur()
   followCaret(true)
   if (snapOpen() && snapScene !== sceneId) void renderSnaps()
+  if (findOpen()) fShow()
 }
 
 function syncSceneHead(): void {
@@ -1989,12 +1993,14 @@ function setMode(m: 'write' | 'both' | 'pages'): void {
   if (m !== 'both') app.classList.add(m)
   for (const x of ['write', 'both', 'pages']) $('#v' + x).classList.toggle('on', x === m)
   requestAnimationFrame(scale)
+  if (findOpen()) requestAnimationFrame(placeFind)
 }
 function setBinder(on: boolean): void {
   P().view.binder = on
   app.classList.toggle('nobinder', !on)
   $('#bbinder').classList.toggle('on', on)
   requestAnimationFrame(scale)
+  if (findOpen()) requestAnimationFrame(placeFind)
 }
 $('#vwrite').onclick = (): void => (setMode('write'), projectChanged())
 $('#vboth').onclick = (): void => (setMode('both'), projectChanged())
@@ -2016,6 +2022,7 @@ $('#xsetup').onclick = (): void => panel('setup', false)
 $('#bfile').onclick = (): void => {
   const on = !$('#filep').classList.contains('open')
   closePanels()
+  if (on) syncExportScope()
   panel('filep', on)
 }
 $('#xfile').onclick = (): void => panel('filep', false)
@@ -2170,6 +2177,7 @@ function openManuscript(): void {
     if (el.type === 'checkbox') el.checked = !!info[k]
     else el.value = String(info[k] ?? '')
   }
+  syncExportScope()
   panel('msp', true)
 }
 $('#msp').addEventListener('input', () => {
@@ -2185,8 +2193,10 @@ async function exportManuscript(): Promise<void> {
   if (!data) return
   status('Making manuscript…')
   try {
-    const bytes = await buildManuscript({ blocks: bookBlocks(data).blocks, title: P().title, author: P().author, words: bookWordCount(data), info: msInfo() })
-    const p = await api.saveExport(`${P().title} - manuscript`, 'docx', bytes)
+    // The title page gives the whole book's word count, as agents expect with a partial manuscript.
+    const sc = exportScope()
+    const bytes = await buildManuscript({ blocks: scopedBlocks(sc), title: P().title, author: P().author, words: bookWordCount(data), info: msInfo(), end: !sc.name })
+    const p = await api.saveExport(`${exportName(sc)} - manuscript`, 'docx', bytes)
     status(p ? 'Exported ' + p.split(/[\\/]/).pop() : 'Export cancelled')
   } catch (e) {
     fail('Manuscript export failed')(e)
@@ -2528,17 +2538,319 @@ $('#fimp').onclick = (): void => void importDraft()
 $('#fsave').onclick = (): void => void saveNow()
 $('#fshow').onclick = (): void => void api.showProjectFolder()
 
+/* ---------- find and replace (Ctrl+F, Ctrl+H) ---------- */
+
+// Searches every scene in binder order, like Word's Find searches the whole document.
+type BookMatch = { scene: string; from: number; to: number }
+let fAll: BookMatch[] = []
+const parsedDocs = new WeakMap<DocJSON, PMNode>()
+function findOpen(): boolean {
+  return !$('#findbar').hidden
+}
+const bookSceneOrder = (): string[] => P().binder.flatMap((c) => c.scenes.map((s) => s.id))
+
+function sceneNode(id: string): PMNode | null {
+  if (id === cur.scene && view) return view.state.doc
+  const sc = data!.scenes[id]
+  if (!sc || sc.unreadable) return null
+  const st = states.get(id)
+  if (st) return st.doc
+  let d = parsedDocs.get(sc.doc)
+  if (!d) {
+    d = readDoc(sc.doc).doc
+    parsedDocs.set(sc.doc, d)
+  }
+  return d
+}
+function fQuery(): FindQuery | null {
+  const text = $<HTMLInputElement>('#fq').value
+  return text ? { text, matchCase: $<HTMLInputElement>('#fcase').checked, wholeWord: $<HTMLInputElement>('#fword').checked } : null
+}
+function findScan(): void {
+  fAll = []
+  const q = fQuery()
+  if (!q || !data) return
+  for (const id of bookSceneOrder()) {
+    const d = sceneNode(id)
+    if (d) for (const m of searchDoc(d, q)) fAll.push({ scene: id, from: m.from, to: m.to })
+  }
+}
+/** The match that is selected in the open scene, or -1. */
+function fCurIndex(): number {
+  if (!view || !cur.scene) return -1
+  const { from, to } = view.state.selection
+  return fAll.findIndex((m) => m.scene === cur.scene && m.from === from && m.to === to)
+}
+/** Update the count and the highlights in the open scene. */
+function fShow(): void {
+  const q = fQuery()
+  const i = fCurIndex()
+  const c = $('#fcount')
+  c.textContent = !q ? '' : !fAll.length ? 'No results' : i >= 0 ? `${i + 1} of ${fAll.length}` : `${fAll.length} result${fAll.length === 1 ? '' : 's'}`
+  c.classList.toggle('none', !!q && !fAll.length)
+  if (!view || !cur.scene) return
+  const fs = findKey.getState(view.state)
+  const query = findOpen() ? q : null
+  const current = i >= 0 ? fAll[i].from : -1
+  if (JSON.stringify(fs?.query ?? null) !== JSON.stringify(query) || fs?.current !== current) view.dispatch(view.state.tr.setMeta(findKey, { query, current }).setMeta('addToHistory', false))
+}
+let findTimer = 0
+function findLater(): void {
+  clearTimeout(findTimer)
+  findTimer = window.setTimeout(() => {
+    findScan()
+    fShow()
+  }, 250)
+}
+function fGo(m: BookMatch): void {
+  if (!view) return
+  if (P().view.mode === 'pages') (setMode('both'), placeFind())
+  if (m.scene !== cur.scene) openScene(m.scene)
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, m.from, m.to)).scrollIntoView())
+  fShow()
+}
+// Where searching starts while the search is typed: the cursor when Find opened.
+let fAnchor = { scene: '', pos: 0 }
+function setAnchor(): void {
+  fAnchor = { scene: cur.scene, pos: view ? view.state.selection.from : 0 }
+}
+/** Go to the next (1) or previous (-1) match after the selection, across scenes; wraps around. */
+function fStep(dir: 1 | -1, fromAnchor = false): void {
+  findScan()
+  if (!fAll.length || !view) return fShow()
+  const order = bookSceneOrder()
+  const at = (m: BookMatch): number => order.indexOf(m.scene)
+  let t: BookMatch | undefined
+  if (fromAnchor) {
+    const si = order.indexOf(fAnchor.scene)
+    t = fAll.find((m) => at(m) > si || (at(m) === si && m.from >= fAnchor.pos))
+  } else {
+    const si = cur.scene ? order.indexOf(cur.scene) : -1
+    const sel = view.state.selection
+    if (dir > 0) t = fAll.find((m) => at(m) > si || (at(m) === si && m.from >= sel.to && !(m.from === sel.from && m.to === sel.to)))
+    else t = [...fAll].reverse().find((m) => at(m) < si || (at(m) === si && m.to <= sel.from && !(m.from === sel.from && m.to === sel.to)))
+  }
+  fGo(t ?? (dir > 0 ? fAll[0] : fAll[fAll.length - 1]))
+  if (!fromAnchor) setAnchor()
+}
+function setReplace(on: boolean): void {
+  $('#frep').hidden = !on
+  $('#fmode').setAttribute('aria-expanded', String(on))
+  $('#fmode').title = on ? 'Hide replace' : 'Show replace (Ctrl+H)'
+}
+/** Keep the bar at the top right of the text column, clear of the page preview. */
+function placeFind(): void {
+  const r = $('.writer').getBoundingClientRect()
+  if (!r.width) return
+  const bar = $('#findbar')
+  bar.style.top = r.top + 10 + 'px'
+  bar.style.right = Math.max(8, window.innerWidth - r.right + 14) + 'px'
+  bar.style.width = Math.min(440, r.width - 28) + 'px'
+}
+window.addEventListener('resize', () => findOpen() && placeFind())
+function openFind(replace: boolean): void {
+  if (!data) return
+  if (P().view.mode === 'pages') setMode('both')
+  $('#findbar').hidden = false
+  placeFind()
+  setReplace(replace)
+  // Like Word: a short selection in the text becomes the search.
+  const fq = $<HTMLInputElement>('#fq')
+  if (view && cur.scene && view.hasFocus()) {
+    const { from, to } = view.state.selection
+    const t = view.state.doc.textBetween(from, to, '\n')
+    if (t.trim() && t.length <= 100 && !t.includes('\n')) fq.value = t
+  }
+  setAnchor()
+  findScan()
+  fShow()
+  const target = replace && fq.value ? $<HTMLInputElement>('#fr') : fq
+  target.focus()
+  target.select()
+}
+function closeFind(): void {
+  if (!findOpen()) return
+  $('#findbar').hidden = true
+  fShow()
+  view?.focus()
+}
+function fReplaceOne(): void {
+  findScan()
+  const i = fCurIndex()
+  // As in Word, the first press finds the next match; the next one replaces it.
+  if (i < 0 || locked() || !view) return fStep(1)
+  const m = fAll[i]
+  const r = $<HTMLInputElement>('#fr').value
+  const st = view.state
+  const marks = st.doc.resolve(m.from + 1).marks()
+  const tr = st.tr.replaceWith(m.from, m.to, r ? schema.text(r, marks) : Fragment.empty)
+  tr.setSelection(TextSelection.create(tr.doc, m.from + r.length))
+  closeHistory(tr)
+  view.dispatch(tr)
+  fStep(1)
+}
+async function fReplaceAll(): Promise<void> {
+  const q = fQuery()
+  if (!q || !data) return
+  const r = $<HTMLInputElement>('#fr').value
+  const changes: [string, DocJSON][] = []
+  let n = 0
+  for (const id of bookSceneOrder()) {
+    const sc = data.scenes[id]
+    if (!sc || sc.unreadable) continue
+    const out = replaceAllIn(sc.doc, q, r)
+    if (!out.count) continue
+    changes.push([id, out.doc])
+    n += out.count
+  }
+  if (!n) return void toast('Nothing to replace.')
+  const ids = changes.map(([id]) => id)
+  await structural(
+    `replace “${q.text}” with “${r}”`,
+    () => {
+      for (const [id, doc] of changes) setSceneDoc(id, doc, { history: false })
+    },
+    ids
+  )
+  scheduleSave()
+  schedule()
+  renderTree()
+  findScan()
+  fShow()
+  toast(`Replaced ${n.toLocaleString()} ${n === 1 ? 'match' : 'matches'} in ${ids.length} ${ids.length === 1 ? 'scene' : 'scenes'}.`, undoStruct)
+}
+$('#fq').addEventListener('input', () => {
+  findScan()
+  if (fAll.length) fStep(1, true)
+  else fShow()
+})
+for (const id of ['#fcase', '#fword']) $(id).addEventListener('change', () => (findScan(), fAll.length ? fStep(1, true) : fShow()))
+$('#fq').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    fStep(e.shiftKey ? -1 : 1)
+  }
+})
+$('#fr').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    fReplaceOne()
+  }
+})
+$('#findbar').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    e.stopPropagation()
+    closeFind()
+  }
+})
+$('#fnext').onclick = (): void => fStep(1)
+$('#fprev').onclick = (): void => fStep(-1)
+$('#fclose').onclick = closeFind
+$('#fmode').onclick = (): void => {
+  setReplace($('#frep').hidden === true)
+  if (!$('#frep').hidden) $('#fr').focus()
+}
+$('#fone').onclick = fReplaceOne
+$('#fall').onclick = (): void => void fReplaceAll()
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (!data || !$('#welcome').hidden) return
+    const k = e.key.toLowerCase()
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (k === 'f' || k === 'h')) {
+      if ((e.target as HTMLElement | null)?.closest?.('dialog')) return
+      e.preventDefault()
+      e.stopPropagation()
+      openFind(k === 'h')
+    } else if (e.key === 'F3' && fQuery()) {
+      e.preventDefault()
+      if (!findOpen()) $('#findbar').hidden = false
+      fStep(e.shiftKey ? -1 : 1)
+    }
+  },
+  true
+)
+
 /* ---------- export ---------- */
 
-async function exportPdf(): Promise<void> {
+// What the export buttons (and the File menu) export: the whole book, the
+// chapter or scene being written, or a run of chapters.
+interface ExportScope {
+  chapters?: string[]
+  scene?: string
+  /** Added to the file name, e.g. "Chapter 3". */
+  name: string
+  /** For the panel: "Chapter 3, “The Library”". */
+  label: string
+}
+const WHOLE_BOOK: ExportScope = { name: '', label: 'the whole book' }
+function chapterName(ch: ChapterEntry): string {
+  let n = 0
+  for (const c of P().binder) {
+    if (c.kind === 'chapter') n++
+    if (c.id === ch.id) break
+  }
+  return ch.kind === 'chapter' ? `Chapter ${n}` : ch.title.trim() || 'Untitled section'
+}
+const chapterLong = (ch: ChapterEntry): string => (ch.kind === 'chapter' && ch.title.trim() ? `${chapterName(ch)}, “${ch.title.trim()}”` : chapterName(ch))
+function exportScope(): ExportScope {
+  const kind = $<HTMLSelectElement>('#xscope').value
+  const whole = WHOLE_BOOK
+  if (!data) return whole
+  const ch = chapterOf(cur.chapter)
+  if (kind === 'chapter' && ch) return { chapters: [ch.id], name: chapterName(ch), label: chapterLong(ch) }
+  if (kind === 'scene' && ch && data.scenes[cur.scene]) {
+    const si = ch.scenes.findIndex((s) => s.id === cur.scene)
+    const sl = sceneLabel(data.scenes[cur.scene], si)
+    return { scene: cur.scene, name: `${chapterName(ch)} - ${sl}`, label: `the scene “${sl}” in ${chapterName(ch)}` }
+  }
+  if (kind === 'range') {
+    const b = P().binder
+    let i = b.findIndex((c) => c.id === $<HTMLSelectElement>('#xfrom').value)
+    let j = b.findIndex((c) => c.id === $<HTMLSelectElement>('#xto').value)
+    if (i < 0 || j < 0) return whole
+    if (i > j) [i, j] = [j, i]
+    const name = i === j ? chapterName(b[i]) : `${chapterName(b[i])} to ${chapterName(b[j])}`
+    return { chapters: b.slice(i, j + 1).map((c) => c.id), name, label: i === j ? chapterLong(b[i]) : `${chapterName(b[i])} through ${chapterName(b[j])} (${j - i + 1} chapters)` }
+  }
+  return whole
+}
+function syncExportScope(): void {
+  if (!data) return
+  const ch = chapterOf(cur.chapter)
+  const opts = Array.from($<HTMLSelectElement>('#xscope').options)
+  opts[1].textContent = ch ? `This chapter (${chapterName(ch)})` : 'This chapter'
+  opts[2].textContent = ch && data.scenes[cur.scene] ? `This scene (${sceneLabel(data.scenes[cur.scene], ch.scenes.findIndex((s) => s.id === cur.scene))})` : 'This scene'
+  const list = P().binder.map((c) => `<option value="${esc(c.id)}">${esc(chapterLong(c))}</option>`).join('')
+  for (const id of ['#xfrom', '#xto']) {
+    const sel = $<HTMLSelectElement>(id)
+    const was = sel.value
+    sel.innerHTML = list
+    sel.value = P().binder.some((c) => c.id === was) ? was : cur.chapter
+  }
+  $('#xrange').hidden = $<HTMLSelectElement>('#xscope').value !== 'range'
+  const sc = exportScope()
+  $('#xwhat').textContent = `These buttons export ${sc.label}. (The File menu’s export commands always export the whole book.)`
+  $('#mswhat').innerHTML = `Exports ${esc(sc.label)}. To export part of the book, choose it under File → <b>What to export</b>.`
+}
+for (const id of ['#xscope', '#xfrom', '#xto']) $(id).addEventListener('change', syncExportScope)
+const exportName = (sc: ExportScope): string => (sc.name ? `${P().title} - ${sc.name}` : P().title)
+const scopedBlocks = (sc: ExportScope): HTMLElement[] => bookBlocks(data!, document, { chapters: sc.chapters, scene: sc.scene }).blocks
+
+
+async function exportPdf(sc = exportScope()): Promise<void> {
   if (!data) return
   render()
+  // Part of the book is paginated on its own, numbered from page 1.
+  const pages = sc.name ? paginate({ blocks: scopedBlocks(sc), settings: S(), title: P().title, author: P().author, stage }) : PAGES
+  if (sc.name) stage.innerHTML = ''
   status('Making PDF…')
   const root = document.documentElement
   const vars = bookVars(S())
   const p = await api
     .exportPdf({
-      title: P().title,
+      title: exportName(sc),
       width: S().w,
       height: S().h,
       rootClass: Object.entries(vars.classes)
@@ -2548,7 +2860,7 @@ async function exportPdf(): Promise<void> {
       rootStyle: Object.entries(vars.style)
         .map(([k, v]) => `${k}:${v}`)
         .join(';'),
-      pages: PAGES.map((pg) => {
+      pages: pages.map((pg) => {
         const c = pg.el.cloneNode(true) as HTMLElement
         c.classList.remove('cur')
         return c.outerHTML
@@ -2559,22 +2871,21 @@ async function exportPdf(): Promise<void> {
   if (p) status('Exported ' + p.split(/[\\/]/).pop())
   else status('Export cancelled')
 }
-async function exportDocx(): Promise<void> {
+async function exportDocx(sc = exportScope()): Promise<void> {
   if (!data) return
   status('Making Word file…')
   try {
-    const { blocks } = bookBlocks(data)
-    const bytes = await buildDocx({ blocks, settings: S(), title: P().title, author: P().author })
-    const p = await api.saveExport(P().title, 'docx', bytes)
+    const bytes = await buildDocx({ blocks: scopedBlocks(sc), settings: S(), title: P().title, author: P().author })
+    const p = await api.saveExport(exportName(sc), 'docx', bytes)
     status(p ? 'Exported ' + p.split(/[\\/]/).pop() : 'Export cancelled')
   } catch (e) {
     fail('Word export failed')(e)
   }
 }
-async function exportText(): Promise<void> {
+async function exportText(sc = exportScope()): Promise<void> {
   if (!data) return
   try {
-    const p = await api.saveExport(P().title, 'txt', buildText(bookBlocks(data).blocks))
+    const p = await api.saveExport(exportName(sc), 'txt', buildText(scopedBlocks(sc)))
     status(p ? 'Exported ' + p.split(/[\\/]/).pop() : 'Export cancelled')
   } catch (e) {
     fail('Text export failed')(e)
@@ -2612,12 +2923,17 @@ api.onMenu((a: MenuAction) => {
       return menuUndo(true)
     case 'show-folder':
       return void api.showProjectFolder()
+    // The File menu always exports the whole book; the File panel can export part of it.
     case 'export-pdf':
-      return void exportPdf()
+      return void exportPdf(WHOLE_BOOK)
     case 'export-docx':
-      return void exportDocx()
+      return void exportDocx(WHOLE_BOOK)
     case 'export-text':
-      return void exportText()
+      return void exportText(WHOLE_BOOK)
+    case 'find':
+      return openFind(false)
+    case 'replace':
+      return openFind(true)
     case 'setup':
       return void $('#bsetup').click()
     case 'view-write':

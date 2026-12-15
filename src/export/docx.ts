@@ -330,6 +330,7 @@ export function buildText(blocks: HTMLElement[]): string {
       if (b.tagName === 'HR') return b.classList.contains('pb') ? '' : '* * *'
       if (b.tagName === 'H1') {
         const head = [b.dataset.num ? `Chapter ${b.dataset.num}` : '', t].filter(Boolean).join(': ')
+        if (!head) return b.dataset.slug || ''
         return '# ' + head + (b.dataset.slug ? '\n\n' + b.dataset.slug : '')
       }
       if (b.tagName === 'H2') return '## ' + t
