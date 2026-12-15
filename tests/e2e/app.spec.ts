@@ -320,8 +320,9 @@ test('snapshots: take one, compare it with the scene, and restore it', async () 
   await expect(page.locator('#snlist li b').first()).toContainText('Before restoring')
   await T('saveNow')
   expect(readdirSync(path.join(BOOK(), 'snapshots', first))).toHaveLength(2)
-  // Restoring is undoable like any edit.
-  await editor(page).click()
+  // Restoring is undoable like any edit. (Click the text's left edge: on a
+  // small screen the open panel covers the middle of the page.)
+  await editor(page).locator('p').first().click({ position: { x: 4, y: 6 } })
   await page.keyboard.press('Control+z')
   await expect(editor(page)).toContainText('closing line')
   await page.click('#xsnap')
