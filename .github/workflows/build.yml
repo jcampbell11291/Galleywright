@@ -1,20 +1,29 @@
 name: Build
 
 # Runs once per pull request commit (pull_request), once when something lands on
-# the default branch, for a v* tag, or by hand. Work branches don't run on push,
-# which used to build every PR commit twice. A commit message with [skip ci]
-# skips it.
+# the default branch, or by hand. Work branches don't run on push, which used to
+# build every PR commit twice. A commit message with [skip ci] skips it.
+#
+# Releases: run it by hand on main with "release" ticked. It builds, tests and
+# uploads the installer to a DRAFT release named after package.json's version
+# (v1.2.3); publishing that draft on GitHub creates the tag. The repository uses
+# immutable releases, so nothing can be added to a release once it is published:
+# the files have to be on the draft first.
 on:
   push:
     branches: [main, claude/project-thread-dg2puv]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release:
+        description: Upload the installer to a draft GitHub release for this version
+        type: boolean
+        default: false
 
 # A newer push to the same branch or PR cancels the older run.
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: ${{ !inputs.release }}
 
 permissions:
   contents: write
@@ -36,10 +45,10 @@ jobs:
       - name: End-to-end tests (runs the real app)
         run: npx playwright test --trace off
       - name: Build installer
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        if: ${{ !inputs.release }}
         run: npx electron-builder --win --publish never
-      - name: Build installer and publish a pre-release
-        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+      - name: Build installer and upload it to a draft release
+        if: ${{ inputs.release }}
         run: npx electron-builder --win --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

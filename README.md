@@ -119,9 +119,12 @@ npm run build && npm run e2e   # end-to-end tests against the built app
 npm run dist         # Windows installer in dist/ (run on Windows)
 ```
 
-GitHub Actions builds the installer on every push (download it from the run's
-**Artifacts**). Pushing a tag such as `v0.1.0` also creates a draft GitHub
-Release with the installer attached.
+GitHub Actions builds the installer for every pull request and every change to
+main (download it from the run's **Artifacts**). To release: set the version in
+`package.json`, then in Actions run **Build** on main with *release* ticked. It
+uploads the installer to a draft release `v<version>`; add notes and publish the
+draft on GitHub, which creates the tag. Releases are immutable once published,
+so a version number can't be used twice.
 
 ## Code layout
 

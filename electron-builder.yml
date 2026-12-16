@@ -40,7 +40,9 @@ publish:
   provider: github
   owner: jcampbell11291
   repo: Galleywright
-  releaseType: prerelease
+  # A draft: the release is published by hand on GitHub once the files are on it
+  # (releases are immutable once published).
+  releaseType: draft
 # Electron's build-time safety switches: the installed app can't be run as plain
 # Node, driven through NODE_OPTIONS or --inspect, or made to load code from
 # outside its checked app.asar.
