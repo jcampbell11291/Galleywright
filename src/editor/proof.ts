@@ -77,14 +77,59 @@ export function textBlocks(doc: PMNode): { text: string; pos: number[] }[] {
   return out
 }
 
+/* ---------- swearing ---------- */
+
+// Words counted as swearing. Words that are often innocent in crime fiction
+// ("bloody", "prick", "Dick") are left out; "ass" and "hell" are in, as they are
+// in swearing studies. Everyday speech runs about 5 swear words per 1,000
+// (Timothy Jay's estimate of 0.5%), so the default limit of 10 is twice that.
+const SWEAR_RE =
+  /(?<![\p{L}\p{N}_'’])(?:(?:mother)?fuck\p{L}*|(?:bull|horse|dip)?shit\p{L}*|ass(?:es|holes?|hats?)?|(?:jack|dumb|bad|smart)ass(?:es)?|bitch\p{L}*|bastards?|(?:god-?)?damn\p{L}*|dammit|cunts?|piss(?:ed|es|ing|er|y)?|crap(?:py)?|hell|dickheads?|wank\p{L}*|bollocks|twats?)(?![\p{L}\p{N}_])/giu
+const WORD_RE = /\p{L}[\p{L}\p{N}'’-]*/gu
+/** Fewer than this many in a scene never counts as heavy, however short the scene. */
+export const SWEAR_MIN = 5
+
+export interface SwearCount {
+  swears: number
+  words: number
+}
+export function countSwearing(doc: PMNode): SwearCount {
+  let swears = 0
+  let words = 0
+  for (const b of textBlocks(doc)) {
+    words += b.text.match(WORD_RE)?.length ?? 0
+    swears += b.text.match(SWEAR_RE)?.length ?? 0
+  }
+  return { swears, words }
+}
+/** True if the scene swears more than `limit` times per 1,000 words (and at least SWEAR_MIN times). */
+export const heavySwearing = (c: SwearCount, limit: number): boolean => limit > 0 && c.swears >= SWEAR_MIN && (c.swears * 1000) / Math.max(1, c.words) > limit
+
+/**
+ * Swear words to flag, by paragraph text, but only when the scene as a whole is
+ * over the limit. Empty when it isn't.
+ */
+export function swearIssues(doc: PMNode, limit: number): Map<string, ProofLint[]> {
+  const out = new Map<string, ProofLint[]>()
+  if (!heavySwearing(countSwearing(doc), limit)) return out
+  const message = `Heavy swearing in this scene: more than ${limit} per 1,000 words, the limit set in Book setup. Everyday speech is about 5.`
+  for (const b of textBlocks(doc)) {
+    if (out.has(b.text)) continue
+    const lints = [...b.text.matchAll(SWEAR_RE)].map((m): ProofLint => ({ start: m.index!, end: m.index! + m[0].length, kind: 'Swearing', message, suggestions: [] }))
+    if (lints.length) out.set(b.text, lints)
+  }
+  return out
+}
+
 export const issueKey = (l: Pick<Issue, 'kind' | 'message'>, problem: string): string => `${l.kind}|${l.message}|${problem}`
 
 /** Underlines for a document, from cached results per paragraph text. */
-export function buildDecorations(doc: PMNode, cache: Map<string, ProofLint[]>, ignored: Set<string>): DecorationSet {
+export function buildDecorations(doc: PMNode, cache: Map<string, ProofLint[]>, ignored: Set<string>, swearLimit = 0): DecorationSet {
   const decos: Decoration[] = []
+  const swears = swearIssues(doc, swearLimit)
   for (const b of textBlocks(doc)) {
-    const lints = cache.get(b.text)
-    if (!lints) continue
+    const lints = [...(cache.get(b.text) ?? []), ...(swears.get(b.text) ?? [])]
+    if (!lints.length) continue
     for (const l of lints) {
       if (l.end <= l.start || l.end > b.pos.length) continue
       const problem = b.text.slice(l.start, l.end)
@@ -92,7 +137,7 @@ export function buildDecorations(doc: PMNode, cache: Map<string, ProofLint[]>, i
       const from = b.pos[l.start]
       const to = b.pos[l.end - 1] + 1
       const issue: Issue = { ...l, from, to, problem }
-      decos.push(Decoration.inline(from, to, { class: l.kind === 'Spelling' ? 'pf sp' : 'pf gr', 'data-pf': '' }, { issue }))
+      decos.push(Decoration.inline(from, to, { class: l.kind === 'Spelling' ? 'pf sp' : l.kind === 'Swearing' ? 'pf sw' : 'pf gr', 'data-pf': '' }, { issue }))
     }
   }
   return DecorationSet.create(doc, decos)
@@ -112,6 +157,8 @@ export function issueAt(state: EditorState, pos: number): Issue | null {
  */
 export class Proofer {
   enabled = true
+  /** Swearing limit per 1,000 words for the open book (0 = off). */
+  swearLimit: () => number = () => 0
   private cache = new Map<string, ProofLint[]>()
   private ignored = new Set<string>()
   private pending = new Map<number, (r: { key: string; lints: ProofLint[] }[]) => void>()
@@ -164,10 +211,10 @@ export class Proofer {
     if (this.enabled) this.timer = window.setTimeout(() => void this.run(), ms)
   }
 
-  private redraw(): void {
+  redraw(): void {
     const v = this.view()
     if (!v || !this.enabled) return
-    v.dispatch(v.state.tr.setMeta(proofKey, buildDecorations(v.state.doc, this.cache, this.ignored)).setMeta('addToHistory', false))
+    v.dispatch(v.state.tr.setMeta(proofKey, buildDecorations(v.state.doc, this.cache, this.ignored, this.swearLimit())).setMeta('addToHistory', false))
   }
 
   private request(texts: string[]): Promise<{ key: string; lints: ProofLint[] }[]> {
