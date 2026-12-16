@@ -1,7 +1,8 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, session, shell, type MenuItemConstructorOptions } from 'electron'
-import { promises as fs, watch, type FSWatcher } from 'node:fs'
+import { createReadStream, promises as fs, watch, type FSWatcher } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import type { Readable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { APP_NAME, ID_RE, PROJECT_EXT, migrateCase, migrateEntry, migrateProject, migrateScene, safeName, type CaseFile, type GlossaryEntry, type ProjectData, type ProjectFile, type SceneFile, type Snapshot } from '../core/model'
 import { lmStudioLink, mergeGeminiSettings, type AiConnection, type AiOptions } from '../shared/aiapps'
@@ -465,8 +466,12 @@ async function runMcp(): Promise<void> {
   app.setPath('sessionData', path.join(os.tmpdir(), 'galleywright-mcp-session'))
   process.env.GALLEY_MCP_NO_START = '1'
   try {
-    const mod = (await import(pathToFileURL(aiConnection().script).href)) as { startStdio(onClose?: () => void): Promise<void> }
-    await mod.startStdio(() => app.exit(0))
+    const mod = (await import(pathToFileURL(aiConnection().script).href)) as { startStdio(onClose?: () => void, stdin?: Readable): Promise<void> }
+    // On Windows, Electron's process.stdin doesn't read from a pipe in the main
+    // process, so the AI app's messages never arrive. Read file descriptor 0
+    // directly there instead.
+    const stdin = process.platform === 'win32' ? createReadStream('', { fd: 0, autoClose: false }) : undefined
+    await mod.startStdio(() => app.exit(0), stdin)
   } catch (e) {
     process.stderr.write(`Galleywright MCP server failed to start: ${(e as Error)?.stack || e}\n`)
     app.exit(1)

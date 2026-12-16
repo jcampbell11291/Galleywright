@@ -7,6 +7,7 @@
 // involved: the AI app runs the model, on whatever plan or local model it uses.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import type { Readable } from 'node:stream'
 import { z } from 'zod'
 import * as B from './book'
 
@@ -181,18 +182,18 @@ export function readArgs(argv: string[]): void {
 }
 
 /** Serve over stdin/stdout until the AI app closes the pipe; then call onClose. */
-export async function startStdio(onClose?: () => void): Promise<void> {
+export async function startStdio(onClose?: () => void, stdin: Readable = process.stdin): Promise<void> {
   readArgs(process.argv.slice(1))
   const server = makeServer()
-  const t = new StdioServerTransport()
+  const t = new StdioServerTransport(stdin, process.stdout)
   let closed = false
   const close = (): void => {
     if (closed) return
     closed = true
     void server.close().finally(() => onClose?.())
   }
-  process.stdin.on('end', close)
-  process.stdin.on('close', close)
+  stdin.on('end', close)
+  stdin.on('close', close)
   await server.connect(t)
 }
 
