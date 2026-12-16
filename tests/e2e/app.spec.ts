@@ -256,13 +256,13 @@ test('Ctrl+Z undoes adding, moving and deleting scenes and glossary entries, in 
   await T('openScene', first, 0)
   const n0 = await sceneCount()
   await T('addScene')
-  expect(await sceneCount()).toBe(n0 + 1)
+  await expect.poll(sceneCount).toBe(n0 + 1)
   await page.keyboard.press('Control+z')
-  expect(await sceneCount()).toBe(n0)
+  await expect.poll(sceneCount).toBe(n0)
   await page.keyboard.press('Control+y')
-  expect(await sceneCount()).toBe(n0 + 1)
+  await expect.poll(sceneCount).toBe(n0 + 1)
   await page.keyboard.press('Control+z')
-  expect(await sceneCount()).toBe(n0)
+  await expect.poll(sceneCount).toBe(n0)
 
   // Typing, then a structural change: undo takes back the newer one first.
   await T('openScene', first, 0)
@@ -272,10 +272,10 @@ test('Ctrl+Z undoes adding, moving and deleting scenes and glossary entries, in 
   await expect(editor(page)).toContainText('ZQXJ')
   const chapters = (await state()).data.project.binder.length
   await T('addChapter')
-  expect((await state()).data.project.binder.length).toBe(chapters + 1)
+  await expect.poll(async () => (await state()).data.project.binder.length).toBe(chapters + 1)
   await editor(page).click()
   await page.keyboard.press('Control+z')
-  expect((await state()).data.project.binder.length).toBe(chapters)
+  await expect.poll(async () => (await state()).data.project.binder.length).toBe(chapters)
   expect((await state()).cur.scene).toBe(first)
   await expect(editor(page)).toContainText('ZQXJ')
   await page.keyboard.press('Control+z')
@@ -287,17 +287,17 @@ test('Ctrl+Z undoes adding, moving and deleting scenes and glossary entries, in 
   await T('saveNow')
   expect(existsSync(path.join(BOOK(), 'manuscript', victim + '.json'))).toBe(false)
   await page.click('#bundo')
-  expect((await state()).data.project.binder[0].scenes.map((s: any) => s.id)).toContain(victim)
+  await expect.poll(async () => (await state()).data.project.binder[0].scenes.map((s: any) => s.id)).toContain(victim)
   await T('saveNow')
   expect(existsSync(path.join(BOOK(), 'manuscript', victim + '.json'))).toBe(true)
 
   // Glossary entries too. Inside a text box, Ctrl+Z is that box's own undo.
   const entries = Object.keys((await state()).data.entries).length
   await T('addEntry', '', 'Temporary person')
-  expect(Object.keys((await state()).data.entries).length).toBe(entries + 1)
+  await expect.poll(async () => Object.keys((await state()).data.entries).length).toBe(entries + 1)
   await editor(page).click()
   await page.keyboard.press('Control+z')
-  expect(Object.keys((await state()).data.entries).length).toBe(entries)
+  await expect.poll(async () => Object.keys((await state()).data.entries).length).toBe(entries)
   await page.keyboard.press('Escape')
 })
 
