@@ -181,6 +181,24 @@ test('the Reference panel adds entries one after another and stays pinned beside
   // Other panels and Escape leave a pinned panel open.
   await page.keyboard.press('Escape')
   await expect(page.locator('#refp')).toHaveClass(/open/)
+  // The panel's title row, Pin, Close and the entry's name stay at the top
+  // while the entry's fields scroll under them.
+  const size = await page.evaluate(() => [innerWidth, innerHeight])
+  await page.setViewportSize({ width: size[0], height: 420 })
+  const top = () => page.evaluate(() => ['#rpin', '#xref', '#ehead'].map((s) => Math.round(document.querySelector(s)!.getBoundingClientRect().top)))
+  const before = await top()
+  await page.locator('#refp').evaluate((el) => (el.scrollTop = el.scrollHeight))
+  expect(await page.locator('#refp').evaluate((el) => el.scrollTop)).toBeGreaterThan(100)
+  expect(await top()).toEqual(before)
+  await expect(page.locator('#ehead')).toHaveText('Nell')
+  await expect(page.locator('#rback')).toBeVisible()
+  // In the list, the entry's header rows are gone.
+  await page.click('#rback')
+  await expect(page.locator('#ehead')).toBeHidden()
+  await page.click('#rtabs [data-rtab="all"]')
+  await page.locator('#ritems .ritem', { hasText: 'Nell' }).first().click()
+  await expect(page.locator('#ehead')).toBeVisible()
+  await page.setViewportSize({ width: size[0], height: size[1] })
   await page.screenshot({ path: path.join(dir, 'reference.png') })
 
   await page.click('#xref')
@@ -189,6 +207,15 @@ test('the Reference panel adds entries one after another and stays pinned beside
   await T('saveNow')
   const book = path.join(dir, 'The Ledger of Harrow City.galley')
   expect(readdirSync(path.join(book, 'research')).filter((f) => f.endsWith('.json'))).toHaveLength(4)
+})
+
+test('the About box shows no empty text box', async () => {
+  await appRef.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('menu', 'about'))
+  await expect(page.locator('#dlg')).toBeVisible()
+  await expect(page.locator('#dlgt')).toContainText('GNU General Public License')
+  await expect(page.locator('#dlgi')).toBeHidden()
+  await page.click('#dlgok')
+  await expect(page.locator('#dlg')).toBeHidden()
 })
 
 test('adds a margin comment beside the passage and saves it with the scene', async () => {

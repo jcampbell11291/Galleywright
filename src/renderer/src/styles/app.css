@@ -136,6 +136,11 @@ body.quiet .app .binder.peeking{opacity:1}
 .setup h2{font-size:22px;margin:0;line-height:1.1}
 .setup h3{font-size:14px;margin:22px 0 8px;padding-top:14px;border-top:1px solid var(--line)}
 .setup .hd2{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+/* The panel's title row (and, in the Reference, the open entry's name) stays put while the rest scrolls */
+.setup>.hd2,.setup>.stick{position:sticky;top:-16px;z-index:3;background:var(--bg);margin:-16px -18px 6px;padding:16px 18px 8px;border-bottom:1px solid var(--line)}
+.setup>.stick>.hd2{margin-bottom:0}
+.setup>.stick .rnav{margin:10px 0 8px}
+#rentry>.f:first-child{margin-top:4px}
 .f{display:grid;grid-template-columns:minmax(0,1fr) 160px;align-items:center;gap:10px;margin:6px 0;font-size:14px}
 .f.c{grid-template-columns:22px minmax(0,1fr);cursor:pointer}
 .f.c input{width:20px;height:20px;accent-color:var(--acc)}
@@ -159,6 +164,7 @@ body.quiet .app .binder.peeking{opacity:1}
 dialog{border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);max-width:440px;padding:20px}
 dialog::backdrop{background:rgba(0,0,0,.4)}
 dialog label{display:flex;flex-direction:column;gap:6px;font-size:14px}
+dialog label[hidden]{display:none}
 dialog menu{display:flex;justify-content:flex-end;gap:8px;padding:0;margin:16px 0 0}
 .ghead{display:flex;align-items:center;justify-content:space-between;margin-top:8px}
 .ghead h3{margin:4px 6px 0}

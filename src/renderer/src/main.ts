@@ -1408,6 +1408,7 @@ function refHome(): void {
   curEntry = ''
   $('#rhome').hidden = false
   $('#rentry').hidden = true
+  $('#rentryhd').hidden = true
   renderRef()
   renderGlossary()
 }
@@ -1619,6 +1620,7 @@ function openEntry(id: string): void {
   showRef()
   $('#rhome').hidden = true
   $('#rentry').hidden = false
+  $('#rentryhd').hidden = false
   refp.scrollTop = 0
   syncEntryLists()
   $('#ehead').textContent = e.name || 'New entry'

@@ -147,15 +147,19 @@
 </aside>
 
 <aside class="setup ref" id="refp" aria-label="Reference">
- <div class="hd2"><h2>Reference</h2><div class="hbtns"><button id="rpin" aria-pressed="false" title="Keep the reference open beside the text">Pin</button><button id="xref">Close</button></div></div>
+ <div class="stick">
+  <div class="hd2"><h2>Reference</h2><div class="hbtns"><button id="rpin" aria-pressed="false" title="Keep the reference open beside the text">Pin</button><button id="xref">Close</button></div></div>
+  <div id="rentryhd" hidden>
+   <div class="rnav"><button id="rback">← Back to list</button><button id="eanother" title="Add another entry to the same list">+ Add another</button></div>
+   <h2 id="ehead">Entry</h2>
+  </div>
+ </div>
  <div id="rhome">
   <div class="rtools"><input id="rsearch" type="search" placeholder="Search names, aliases, notes" aria-label="Search the reference"><button id="rnew" class="pri">+ New</button></div>
   <div class="rtabs" id="rtabs" role="group" aria-label="Show"></div>
   <ul id="ritems" class="ritems"></ul>
  </div>
  <div id="rentry" hidden>
-  <div class="rnav"><button id="rback">← Back to list</button><button id="eanother" title="Add another entry to the same list">+ Add another</button></div>
-  <h2 id="ehead">Entry</h2>
   <label class="f v"><span>Name</span><input type="text" id="ename"></label>
   <label class="f v"><span>Also called (separate with commas)</span><input type="text" id="ealias" placeholder="e.g. Quill, the detective"></label>
   <label class="f v"><span>List</span><select id="elist"></select></label>
