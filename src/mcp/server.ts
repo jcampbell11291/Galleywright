@@ -118,6 +118,7 @@ export function makeServer(): McpServer {
   s.registerTool('take_snapshot', { title: 'Snapshot a scene', description: 'Save a copy of a scene’s current text.', inputSchema: { scene: sceneRef, name: z.string().optional(), book }, annotations: WR }, run(B.snapshot))
   s.registerTool('list_snapshots', { title: 'List snapshots', description: 'Saved copies of a scene.', inputSchema: { scene: sceneRef, book }, annotations: RO }, run(B.snapshots))
 
+  s.registerTool('read_series', { title: 'Read the series', description: 'For a book in a series: the other books, the series plot and plot threads, and which glossary lists and cases are shared across the series.', inputSchema: { book }, annotations: RO }, run((a: { book?: string }) => B.readSeriesTool(a.book)))
   s.registerTool('list_glossary', { title: 'Glossary', description: 'Glossary entries (characters, places, terms…) with aliases and summaries.', inputSchema: { list: z.string().optional().describe('Only this list, e.g. "Characters".'), book }, annotations: RO }, run(B.glossary))
   s.registerTool('read_glossary_entry', { title: 'Read a glossary entry', description: 'An entry’s full notes and the scenes that mention it.', inputSchema: { entry: z.string().describe('Name, alias or id.'), book }, annotations: RO }, run(B.readEntry))
   s.registerTool(

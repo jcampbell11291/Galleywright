@@ -7,9 +7,32 @@
 //     research/cases/<id>.json  case files
 //     snapshots/<scene>/<id>.json  saved copies of a scene's text
 //     trash/<id>.json         scenes and entries that were deleted
+//
+// A book in a series also reads and writes its series folder (see SeriesFile in
+// core/model.ts): shared glossary lists' entries and shared case files live
+// there, so every book in the series sees the same ones.
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { ID_RE, migrateCase, migrateEntry, migrateProject, migrateScene, migrateSnapshot, type CaseFile, type GlossaryEntry, type ProjectData, type ProjectFile, type SceneFile, type Snapshot, type SnapshotInfo } from '../core/model'
+import {
+  ID_RE,
+  migrateCase,
+  migrateEntry,
+  migrateProject,
+  migrateScene,
+  migrateSeries,
+  migrateSnapshot,
+  newSeries,
+  type CaseFile,
+  type GlossaryEntry,
+  type GlossaryList,
+  type ProjectData,
+  type ProjectFile,
+  type SceneFile,
+  type SeriesFile,
+  type SeriesView,
+  type Snapshot,
+  type SnapshotInfo
+} from '../core/model'
 import type { OpenedProject } from '../shared/api'
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -123,9 +146,48 @@ export async function createProjectFolder(dir: string, data: ProjectData): Promi
   await writeProject(dir, data.project)
 }
 
+async function readEntriesIn(root: string, problems: string[], where: string): Promise<Record<string, GlossaryEntry>> {
+  const entries: Record<string, GlossaryEntry> = {}
+  let names: string[] = []
+  try {
+    names = await fs.readdir(path.join(root, 'research'))
+  } catch {
+    /* no glossary yet */
+  }
+  for (const n of names) {
+    const id = n.replace(/\.json$/, '')
+    if (!ID_RE.test(id) || !n.endsWith('.json')) continue
+    try {
+      entries[id] = migrateEntry(JSON.parse(await fs.readFile(path.join(root, 'research', n), 'utf8')), id)
+    } catch (e) {
+      problems.push(`${where}glossary entry ${id} could not be read (${(e as Error).message})`)
+    }
+  }
+  return entries
+}
+
+async function readCasesIn(root: string, problems: string[], where: string): Promise<Record<string, CaseFile>> {
+  const cases: Record<string, CaseFile> = {}
+  let caseNames: string[] = []
+  try {
+    caseNames = await fs.readdir(path.join(root, 'research', 'cases'))
+  } catch {
+    /* no cases yet */
+  }
+  for (const n of caseNames) {
+    const id = n.replace(/\.json$/, '')
+    if (!ID_RE.test(id) || !n.endsWith('.json')) continue
+    try {
+      cases[id] = migrateCase(JSON.parse(await fs.readFile(caseFile(root, id), 'utf8')), id)
+    } catch (e) {
+      problems.push(`${where}case ${id} could not be read (${(e as Error).message})`)
+    }
+  }
+  return cases
+}
+
 export async function readProjectFolder(dir: string): Promise<OpenedProject> {
-  const raw = JSON.parse(await fs.readFile(path.join(dir, 'project.json'), 'utf8'))
-  const project = migrateProject(raw)
+  const { project, sdir, series, problem } = await readBookProject(dir)
   const scenes: Record<string, SceneFile> = {}
   const unreadable: Record<string, string> = {}
   const problems: string[] = []
@@ -140,44 +202,208 @@ export async function readProjectFolder(dir: string): Promise<OpenedProject> {
       }
     }
   }
-  const entries: Record<string, GlossaryEntry> = {}
+  const entries = await readEntriesIn(dir, problems, '')
+  const cases = await readCasesIn(dir, problems, '')
+  for (const c of Object.values(cases)) delete c.series
+  if (series && sdir) {
+    // Only entries of the series' own lists: anything else in its folder was
+    // left by a list that was since made book-only again in another book.
+    const shared = new Set(series.glossaries.map((g) => g.id))
+    for (const e of Object.values(await readEntriesIn(sdir, problems, 'Series: '))) if (shared.has(e.list)) entries[e.id] = e
+    for (const c of Object.values(await readCasesIn(sdir, problems, 'Series: '))) cases[c.id] = { ...c, series: true }
+  }
+  if (problem) problems.push(problem)
+  return { path: dir, project, scenes, entries, cases, problems, unreadable, series: seriesView(sdir, series, problem) }
+}
+
+/* ---------- series ---------- */
+
+/**
+ * The series lists each open book was last read with, by book folder. A list
+ * missing from the book when it is saved was deleted in this book only if the
+ * book knew it; a list another book added since is kept.
+ */
+const knownSeriesLists = new Map<string, Set<string>>()
+
+export const seriesDirOf = (dir: string, p: Pick<ProjectFile, 'series'>): string | null => (p.series ? path.resolve(dir, p.series.path) : null)
+
+/** The series folder's path as a book stores it: relative, with forward slashes, so it survives moving both folders together and works on any system. */
+export const relPath = (from: string, to: string): string => path.relative(from, to).split(path.sep).join('/') || '.'
+
+export async function readSeries(sdir: string): Promise<SeriesFile> {
+  let text: string
+  try {
+    text = await fs.readFile(path.join(sdir, 'series.json'), 'utf8')
+  } catch {
+    throw new Error(`The series folder isn’t at ${sdir} any more. If you moved or renamed it, find it again from Series. Until then this book shows only its own lists and cases.`)
+  }
+  return migrateSeries(JSON.parse(text))
+}
+
+export async function writeSeries(sdir: string, s: SeriesFile): Promise<void> {
+  const clean = migrateSeries(s)
+  await writeBookFile(path.join(sdir, 'series.json'), JSON.stringify(clean, null, 2))
+}
+
+export async function isSeriesFolder(dir: string): Promise<boolean> {
+  try {
+    await fs.access(path.join(dir, 'series.json'))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Make a new, empty series folder. */
+export async function createSeriesFolder(sdir: string, title: string): Promise<SeriesFile> {
+  try {
+    if ((await fs.readdir(sdir)).length) throw new Error(`“${path.basename(sdir)}” already exists. Pick another name, or join that series instead.`)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+  }
+  await fs.mkdir(path.join(sdir, 'research', 'cases'), { recursive: true })
+  const s = newSeries(title)
+  await writeSeries(sdir, s)
+  return s
+}
+
+export function seriesView(sdir: string | null, s: SeriesFile | null, problem?: string): SeriesView | null {
+  if (!sdir) return null
+  if (!s) return { id: '', title: path.basename(sdir).replace(/\.series$/, ''), arc: '', threads: [], books: [], folder: sdir, problem }
+  return { id: s.id, title: s.title, arc: s.arc, threads: s.threads, books: [...s.books].sort((a, b) => a.number - b.number || a.title.localeCompare(b.title)), folder: sdir }
+}
+
+/**
+ * project.json with its series' shared lists added in front of the book's own
+ * (each marked `series`), and the series itself, or why it couldn't be read.
+ */
+export async function readBookProject(dir: string): Promise<{ project: ProjectFile; sdir: string | null; series: SeriesFile | null; problem?: string }> {
+  const project = migrateProject(JSON.parse(await fs.readFile(path.join(dir, 'project.json'), 'utf8')))
+  return withSeries(dir, project)
+}
+
+/** Add the series' shared lists to a project read from project.json. */
+export async function withSeries(dir: string, project: ProjectFile): Promise<{ project: ProjectFile; sdir: string | null; series: SeriesFile | null; problem?: string }> {
+  // project.json never holds shared lists; drop any a hand edit marked.
+  project.glossaries = project.glossaries.filter((g) => !g.series)
+  const sdir = seriesDirOf(dir, project)
+  if (!sdir) {
+    knownSeriesLists.set(path.resolve(dir), new Set())
+    return { project, sdir: null, series: null }
+  }
+  try {
+    const series = await readSeries(sdir)
+    const own = new Set(project.glossaries.map((g) => g.id))
+    project.glossaries = [...series.glossaries.filter((g) => !own.has(g.id)).map((g) => ({ ...g, series: true })), ...project.glossaries]
+    knownSeriesLists.set(path.resolve(dir), new Set(series.glossaries.map((g) => g.id)))
+    return { project, sdir, series }
+  } catch (e) {
+    return { project, sdir, series: null, problem: (e as Error).message }
+  }
+}
+
+/** The series of a book, if it has one that can be read now. */
+async function bookSeries(dir: string): Promise<{ sdir: string; series: SeriesFile } | null> {
+  let project: ProjectFile
+  try {
+    project = migrateProject(JSON.parse(await fs.readFile(path.join(dir, 'project.json'), 'utf8')))
+  } catch {
+    return null
+  }
+  const sdir = seriesDirOf(dir, project)
+  if (!sdir) return null
+  try {
+    return { sdir, series: await readSeries(sdir) }
+  } catch {
+    return null
+  }
+}
+
+/** Move the glossary entries of some lists from one folder's research/ to another's. */
+async function moveEntries(from: string, to: string, lists: Set<string>): Promise<void> {
+  if (!lists.size) return
   let names: string[] = []
   try {
-    names = await fs.readdir(path.join(dir, 'research'))
+    names = await fs.readdir(path.join(from, 'research'))
   } catch {
-    /* no glossary yet */
+    return
   }
   for (const n of names) {
     const id = n.replace(/\.json$/, '')
     if (!ID_RE.test(id) || !n.endsWith('.json')) continue
+    let e: GlossaryEntry
     try {
-      entries[id] = migrateEntry(JSON.parse(await fs.readFile(path.join(dir, 'research', n), 'utf8')), id)
-    } catch (e) {
-      problems.push(`Glossary entry ${id} could not be read (${(e as Error).message})`)
+      e = migrateEntry(JSON.parse(await fs.readFile(path.join(from, 'research', n), 'utf8')), id)
+    } catch {
+      continue // unreadable: left where it is
     }
+    if (!lists.has(e.list)) continue
+    await fs.mkdir(path.join(to, 'research'), { recursive: true })
+    await writeBookFile(entryFile(to, id), JSON.stringify(e, null, 1))
+    await fs.rm(entryFile(from, id), { force: true })
   }
-  const cases: Record<string, CaseFile> = {}
-  let caseNames: string[] = []
-  try {
-    caseNames = await fs.readdir(path.join(dir, 'research', 'cases'))
-  } catch {
-    /* no cases yet */
-  }
-  for (const n of caseNames) {
-    const id = n.replace(/\.json$/, '')
-    if (!ID_RE.test(id) || !n.endsWith('.json')) continue
-    try {
-      cases[id] = migrateCase(JSON.parse(await fs.readFile(caseFile(dir, id), 'utf8')), id)
-    } catch (e) {
-      problems.push(`Case ${id} could not be read (${(e as Error).message})`)
-    }
-  }
-  return { path: dir, project, scenes, entries, cases, problems, unreadable }
 }
 
+/** Put a file aside in its folder's trash/, if it is there: used when an entry or case moved to the other folder. */
+async function dropStale(file: string, root: string, name: string): Promise<void> {
+  try {
+    await fs.access(file)
+  } catch {
+    return
+  }
+  await fs.mkdir(path.join(root, 'trash'), { recursive: true })
+  await fs.rename(file, await freeName(path.join(root, 'trash', name)))
+}
+
+/**
+ * Save project.json. For a book in a series this also saves the series' shared
+ * lists and this book's row in series.json, and moves the entries of any list
+ * that was just shared (or unshared) to the series (or book) folder.
+ */
 export async function writeProject(dir: string, project: ProjectFile): Promise<void> {
   const clean = migrateProject(project)
-  await writeBookFile(path.join(dir, 'project.json'), JSON.stringify(clean, null, 2))
+  const shared = clean.glossaries.filter((g) => g.series).map((g) => ({ id: g.id, name: g.name }))
+  const own: GlossaryList[] = clean.glossaries.filter((g) => !g.series)
+  const sdir = seriesDirOf(dir, clean)
+  const save = (lists: GlossaryList[]): Promise<void> => writeBookFile(path.join(dir, 'project.json'), JSON.stringify({ ...clean, glossaries: lists }, null, 2))
+  if (!sdir) return save([...shared, ...own])
+  let series: SeriesFile
+  try {
+    series = await readSeries(sdir)
+  } catch (e) {
+    await save(own)
+    if (shared.length) throw e
+    return
+  }
+  const wasShared = new Set(series.glossaries.map((g) => g.id))
+  const known = knownSeriesLists.get(path.resolve(dir)) ?? wasShared
+  const keep = series.glossaries.filter((g) => !shared.some((x) => x.id === g.id) && !own.some((x) => x.id === g.id) && !known.has(g.id))
+  const nowShared = [...shared, ...keep]
+  // A list deleted here while shared: its entries were trashed one by one already.
+  const toSeries = new Set(shared.map((g) => g.id).filter((id) => !wasShared.has(id)))
+  const toBook = new Set(own.map((g) => g.id).filter((id) => wasShared.has(id)))
+  const next: SeriesFile = { ...series, glossaries: nowShared }
+  const row = { id: clean.id, title: clean.title, number: clean.series!.number, path: relPath(sdir, dir) }
+  const i = next.books.findIndex((b) => b.id === clean.id || path.resolve(sdir, b.path) === path.resolve(dir))
+  next.books = i < 0 ? [...next.books, row] : next.books.map((b, j) => (j === i ? row : b))
+  if (JSON.stringify(next.glossaries) !== JSON.stringify(series.glossaries) || JSON.stringify(next.books) !== JSON.stringify(series.books)) {
+    next.updated = new Date().toISOString()
+    await writeSeries(sdir, next)
+  }
+  // Lists first, then their entries: a crash between leaves entries a reload still finds.
+  await moveEntries(dir, sdir, toSeries)
+  await moveEntries(sdir, dir, toBook)
+  await save(own)
+  knownSeriesLists.set(path.resolve(dir), new Set(nowShared.map((g) => g.id)))
+}
+
+/** Change the series' title, plot and threads. */
+export async function writeSeriesInfo(dir: string, info: Pick<SeriesFile, 'title' | 'arc' | 'threads'>): Promise<SeriesView> {
+  const b = await bookSeries(dir)
+  if (!b) throw new Error('This book isn’t in a series, or its series folder can’t be found')
+  const next = migrateSeries({ ...b.series, title: info.title, arc: info.arc, threads: info.threads, updated: new Date().toISOString() })
+  await writeSeries(b.sdir, next)
+  return seriesView(b.sdir, next)!
 }
 
 export async function writeScene(dir: string, scene: SceneFile): Promise<void> {
@@ -186,21 +412,35 @@ export async function writeScene(dir: string, scene: SceneFile): Promise<void> {
   await writeBookFile(sceneFile(dir, scene.id), JSON.stringify(clean, null, 1))
 }
 
+/** An entry is saved in the series folder when its list is shared, otherwise in the book. */
 export async function writeEntry(dir: string, entry: GlossaryEntry): Promise<void> {
   const clean = migrateEntry(entry, entry.id)
-  await fs.mkdir(path.join(dir, 'research'), { recursive: true })
-  await writeBookFile(entryFile(dir, entry.id), JSON.stringify(clean, null, 1))
+  const b = await bookSeries(dir)
+  const root = b && b.series.glossaries.some((g) => g.id === clean.list) ? b.sdir : dir
+  await fs.mkdir(path.join(root, 'research'), { recursive: true })
+  await writeBookFile(entryFile(root, entry.id), JSON.stringify(clean, null, 1))
+  if (b) await dropStale(entryFile(root === dir ? b.sdir : dir, entry.id), root === dir ? b.sdir : dir, entry.id)
 }
 
+/** A case marked `series` is saved in the series folder, otherwise in the book. */
 export async function writeCase(dir: string, c: CaseFile): Promise<void> {
   const clean = migrateCase(c, c.id)
-  await fs.mkdir(path.join(dir, 'research', 'cases'), { recursive: true })
-  await writeBookFile(caseFile(dir, c.id), JSON.stringify(clean, null, 1))
+  const b = await bookSeries(dir)
+  const root = b && clean.series ? b.sdir : dir
+  if (root === dir) delete clean.series
+  await fs.mkdir(path.join(root, 'research', 'cases'), { recursive: true })
+  await writeBookFile(caseFile(root, c.id), JSON.stringify(clean, null, 1))
+  if (b) await dropStale(caseFile(root === dir ? b.sdir : dir, c.id), root === dir ? b.sdir : dir, 'case-' + c.id)
 }
 
-export async function trashCase(dir: string, id: string): Promise<void> {
-  const from = caseFile(dir, id)
-  const trash = path.join(dir, 'trash')
+async function trashCaseIn(root: string, id: string): Promise<void> {
+  const from = caseFile(root, id)
+  const trash = path.join(root, 'trash')
+  try {
+    await fs.access(from)
+  } catch {
+    return
+  }
   await fs.mkdir(trash, { recursive: true })
   try {
     await fs.rename(from, await freeName(path.join(trash, 'case-' + id)))
@@ -209,8 +449,17 @@ export async function trashCase(dir: string, id: string): Promise<void> {
   }
 }
 
+/** Deleted cases go to the trash of whichever folder holds them, book or series. */
+export async function trashCase(dir: string, id: string): Promise<void> {
+  await trashCaseIn(dir, id)
+  const b = await bookSeries(dir)
+  if (b) await trashCaseIn(b.sdir, id)
+}
+
 export async function trashEntry(dir: string, id: string): Promise<void> {
   await moveToTrash(entryFile(dir, id), id)
+  const b = await bookSeries(dir)
+  if (b) await moveToTrash(entryFile(b.sdir, id), id)
 }
 
 /** `<base>.json`, or `<base>-2.json` and so on if that is taken, so trash never overwrites trash. */

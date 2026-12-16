@@ -28,7 +28,8 @@ import {
   type ChapterEntry,
   type GlossaryEntry,
   type ProjectData,
-  type SceneFile
+  type SceneFile,
+  type SeriesView
 } from '../core/model'
 import { commentQuotes, docToMarkup, markComment, markupToDoc, replaceText } from '../editor/textops'
 import { isProjectFolder, listSnapshots, readProjectFolder, readScene, writeCase, writeEntry, writeProject, writeScene, writeSnapshot } from '../main/store'
@@ -143,12 +144,13 @@ export async function resolveBook(book?: string): Promise<string> {
 
 interface Loaded extends ProjectData {
   dir: string
+  series: SeriesView | null
 }
 
 async function load(book?: string): Promise<Loaded> {
   const dir = await resolveBook(book)
   const o = await readProjectFolder(dir)
-  return { dir, project: o.project, scenes: o.scenes, entries: o.entries, cases: o.cases }
+  return { dir, project: o.project, scenes: o.scenes, entries: o.entries, cases: o.cases, series: o.series ?? null }
 }
 
 /** Position-based reference for each scene, like "3.2" (third chapter in the book, second scene). */
@@ -212,11 +214,27 @@ export async function outline(book?: string): Promise<string> {
     })
   })
   lines.push('', `Total: ${total.toLocaleString('en-US')} words${p.target ? ` of a ${p.target.toLocaleString('en-US')}-word goal` : ''}.`)
-  const lists = p.glossaries.map((g) => `${g.name} (${Object.values(d.entries).filter((e) => e.list === g.id).length})`)
+  const lists = p.glossaries.map((g) => `${g.name} (${Object.values(d.entries).filter((e) => e.list === g.id).length}${g.series ? ', shared with the series' : ''})`)
   lines.push(`Glossary lists: ${lists.join(', ') || 'none'}.`)
   const cases = Object.values(d.cases)
-  lines.push(`Case files: ${cases.length ? cases.map((c) => `${c.title} [${c.status}] id ${c.id}`).join('; ') : 'none'}.`)
+  lines.push(`Case files: ${cases.length ? cases.map((c) => `${c.title} [${c.status}]${c.series ? ' (series)' : ''} id ${c.id}`).join('; ') : 'none'}.`)
+  if (d.series) lines.push(d.series.problem ? `Series: ${d.series.problem}` : `Series: book ${p.series?.number ?? '?'} of “${d.series.title}”. read_series shows its plot and other books.`)
   return lines.join('\n')
+}
+
+export async function readSeriesTool(book?: string): Promise<string> {
+  const d = await load(book)
+  const s = d.series
+  if (!s) return `“${d.project.title}” isn’t part of a series.`
+  if (s.problem) return s.problem
+  const titleOf = (id: string): string => s.books.find((b) => b.id === id)?.title || ''
+  const L = [`# ${s.title} (series)`, '', '## Books', ...s.books.map((b) => `${b.number}. ${b.title}${b.id === d.project.id ? ' (this book)' : ''}`)]
+  L.push('', '## Series plot', s.arc || '(none yet)')
+  L.push('', '## Plot threads', ...(s.threads.length ? s.threads.map((t) => `- [${t.status}] ${t.title}${titleOf(t.book) ? ` (from ${titleOf(t.book)})` : ''}${t.notes ? `: ${t.notes}` : ''}`) : ['(none)']))
+  const shared = d.project.glossaries.filter((g) => g.series).map((g) => g.name)
+  L.push('', `Shared lists: ${shared.join(', ') || 'none'}. Shared cases: ${Object.values(d.cases).filter((c) => c.series).map((c) => c.title).join(', ') || 'none'}.`)
+  L.push('Entries in shared lists and shared cases are the same in every book of the series: a change here shows in all of them.')
+  return L.join('\n')
 }
 
 function sceneText(d: ProjectData, ch: ChapterEntry, scene: SceneFile, index: number): string {

@@ -1,7 +1,7 @@
 // The narrow bridge between the page and the main process. The page never gets
 // raw file-system access: every call names an action, and paths come from
 // native dialogs or the recent-books list kept by the main process.
-import type { CaseFile, GlossaryEntry, ProjectData, ProjectFile, SceneFile, Snapshot, SnapshotInfo } from '../core/model'
+import type { CaseFile, GlossaryEntry, GlossaryList, ProjectData, ProjectFile, SceneFile, SeriesView, Snapshot, SnapshotInfo, PlotThread, SeriesLink } from '../core/model'
 import type { AiConnection, AiOptions } from './aiapps'
 
 export interface OpenedProject extends ProjectData {
@@ -10,6 +10,16 @@ export interface OpenedProject extends ProjectData {
   problems: string[]
   /** Scene id → why its file couldn't be read. Those files are left untouched. */
   unreadable: Record<string, string>
+  /** The book's series, when it is in one. */
+  series?: SeriesView | null
+}
+
+/** Glossary lists, entries and cases from another book, for copying into this one. */
+export interface BookLibrary {
+  title: string
+  glossaries: GlossaryList[]
+  entries: GlossaryEntry[]
+  cases: CaseFile[]
 }
 
 export interface RecentBook {
@@ -38,6 +48,8 @@ export type ExternalChange =
   | { kind: 'entry'; id: string; value: GlossaryEntry }
   | { kind: 'case'; id: string; value: CaseFile }
   | { kind: 'snapshot'; id: string; value?: undefined }
+  /** series.json changed: its plot, books or shared lists (`lists`: the shared lists now). */
+  | { kind: 'series'; id: ''; value: SeriesView; lists: GlossaryList[] }
 
 export type MenuAction =
   | 'new'
@@ -70,6 +82,7 @@ export type MenuAction =
   | 'connect-claude'
   | 'connect-ai'
   | 'proof'
+  | 'series'
   | 'about'
 
 export interface GalleyApi {
@@ -105,6 +118,22 @@ export interface GalleyApi {
   /** Open LM Studio's add-server link; returns the link. */
   openLmStudio(o: AiOptions): Promise<string>
   copyText(text: string): Promise<void>
+  /** Make a new series folder (asks where); returns the link to store in project.json, or null if cancelled. */
+  seriesCreate(title: string): Promise<SeriesLink | null>
+  /** Pick an existing series folder (asks which); returns the link for this book, or null if cancelled. */
+  seriesPick(): Promise<SeriesLink | null>
+  /** The open book's series as it is on disk now. */
+  seriesView(): Promise<SeriesView | null>
+  /** Save the series' title, plot and threads. */
+  writeSeries(info: { title: string; arc: string; threads: PlotThread[] }): Promise<SeriesView>
+  /** Open another book of the series, by its id in series.json. */
+  seriesOpenBook(id: string): Promise<OpenedProject | null>
+  /** Create the next book of the series (asks where) and open it. */
+  seriesNextBook(data: ProjectData): Promise<OpenedProject | null>
+  /** Read the open book again from disk. */
+  reloadBook(): Promise<OpenedProject>
+  /** Pick another book and read its glossary lists, entries and cases. */
+  readLibrary(): Promise<BookLibrary | null>
   onExternal(cb: (c: ExternalChange) => void): void
   onMenu(cb: (action: MenuAction) => void): void
   /** Before the window closes: save, and return null if all is saved, otherwise what went wrong. */

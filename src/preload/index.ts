@@ -41,6 +41,14 @@ const api: GalleyApi = {
   addToGemini: (o) => call('ai:add-gemini', o),
   openLmStudio: (o) => call('ai:open-lmstudio', o),
   copyText: (t) => call('ai:copy', t),
+  seriesCreate: (title) => call('series:create', title),
+  seriesPick: () => call('series:pick'),
+  seriesView: () => call('series:view'),
+  writeSeries: (info) => call('series:write', info),
+  seriesOpenBook: (id) => call('series:open-book', id),
+  seriesNextBook: (data) => call('series:next-book', data),
+  reloadBook: () => call('book:reload'),
+  readLibrary: () => call('book:library'),
   onExternal: (cb) => {
     ipcRenderer.on('external', (_e, c: ExternalChange) => cb(c))
   },
