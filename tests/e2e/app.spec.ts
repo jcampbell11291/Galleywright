@@ -447,12 +447,22 @@ test('sets up other AI apps, and Galleywright --mcp serves the open book beside 
   })
   let buf = ''
   const replies: any[] = []
+  // Read stdout the way MCP clients do (the MCP SDK's ReadBuffer): one message
+  // per line, and a line that isn't JSON is reported and skipped, not fatal.
+  // On Windows the Electron binary has written a stray non-JSON line here, which
+  // used to throw inside this handler and take the rest of the suite down.
+  const junk: string[] = []
   p.stdout.on('data', (d) => {
     buf += d
     let i: number
     while ((i = buf.indexOf('\n')) >= 0) {
-      replies.push(JSON.parse(buf.slice(0, i)))
+      const line = buf.slice(0, i).replace(/\r$/, '')
       buf = buf.slice(i + 1)
+      try {
+        replies.push(JSON.parse(line))
+      } catch {
+        junk.push(line)
+      }
     }
   })
   const send = (m: object) => p.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n')
@@ -471,6 +481,9 @@ test('sets up other AI apps, and Galleywright --mcp serves the open book beside 
   await expect(page.locator('#rail .ccard.claude .who', { hasText: 'Gemini' }).first()).toBeVisible({ timeout: 10000 })
   p.stdin.end()
   await expect.poll(() => p.exitCode, { timeout: 10000 }).toBe(0)
+  if (junk.length) test.info().annotations.push({ type: 'non-JSON stdout lines', description: JSON.stringify(junk) })
+  // Anything that isn't blank would break a stricter client: fail on that.
+  expect(junk.filter((l) => l.trim())).toEqual([])
   // The window is still the only app window, and still works.
   await expect(page.locator('#ed .ProseMirror')).toBeVisible()
 })
