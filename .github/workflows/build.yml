@@ -1,11 +1,20 @@
 name: Build
 
+# Runs once per pull request commit (pull_request), once when something lands on
+# the default branch, for a v* tag, or by hand. Work branches don't run on push,
+# which used to build every PR commit twice. A commit message with [skip ci]
+# skips it.
 on:
   push:
-    branches: ['**']
+    branches: [main, claude/project-thread-dg2puv]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+
+# A newer push to the same branch or PR cancels the older run.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: write
@@ -34,11 +43,13 @@ jobs:
         run: npx electron-builder --win --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # A pull request runs this twice (push and pull_request) on the same commit;
-      # only the push run keeps the installer, and only for a few days, so the
-      # account's Actions storage doesn't fill up.
+      # Pull requests don't keep the installer, and others keep it only for a
+      # few days, so the account's Actions storage doesn't fill up. If storage
+      # is full anyway, the run still counts as passed (tests already passed);
+      # the step shows a warning instead.
       - uses: actions/upload-artifact@v4
         if: ${{ github.event_name != 'pull_request' }}
+        continue-on-error: true
         with:
           name: Galleywright-windows
           path: |
