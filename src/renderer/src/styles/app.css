@@ -239,6 +239,7 @@ textarea{width:100%;font:15px/1.45 var(--ui);color:inherit;background:var(--bg);
 .pf{text-decoration-line:underline;text-decoration-style:wavy;text-decoration-thickness:1px;text-underline-offset:3px;text-decoration-skip-ink:none;cursor:pointer}
 .pf.sp{text-decoration-color:#d0423b}
 .pf.gr{text-decoration-color:#3b7bd0}
+.pf.sw{text-decoration-color:#c98a1b}
 .proofmenu{position:fixed;z-index:40;max-width:320px;background:var(--bg);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:10px;font-size:13px}
 .proofmenu .pmsg{margin:0 0 8px;color:var(--fg)}
 .proofmenu .psug,.proofmenu .pact{display:flex;flex-wrap:wrap;gap:6px}
