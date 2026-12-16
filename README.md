@@ -63,6 +63,11 @@ anyway**.
   Claude reads in your chats. Every scene Claude changes gets a snapshot of the
   earlier text first, and its changes appear in the open app as they happen
   (Ctrl+Z undoes them). The extension never deletes anything.
+- **Other AI apps** (optional): Gemini CLI, LM Studio (local models), VS Code,
+  Cursor, Codex CLI and other apps that support MCP can use the same tools.
+  Book → *Connect other AI apps…* shows the setup for each, and adds itself to
+  Gemini CLI or LM Studio. They start `Galleywright.exe --mcp`, which needs
+  nothing else installed. See [docs/ai-apps.md](docs/ai-apps.md).
 - **Undo for everything**: Ctrl+Z undoes typing and also adding, moving,
   splitting and deleting chapters, scenes, glossary entries, lists and cases,
   in the order they happened. Ctrl+Y redoes.
@@ -124,7 +129,7 @@ Release with the installer attached.
 src/main/       Electron main process: window, menus, dialogs, file storage, PDF
 src/preload/    the narrow bridge the page may call (named actions only)
 src/core/       project model, migrations, importers, text compare (no Electron)
-src/mcp/        the Claude Desktop extension (MCP server over stdio)
+src/mcp/        the MCP server (stdio): Claude Desktop extension, Galleywright --mcp
 src/editor/     ProseMirror schema and commands; scene text as plain markup
 src/layout/     book blocks and pagination
 src/export/     Word, standard manuscript and plain-text export

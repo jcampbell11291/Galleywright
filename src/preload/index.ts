@@ -37,6 +37,10 @@ const api: GalleyApi = {
   writeSnapshot: (snap) => call('snap:write', snap),
   trashSnapshot: (scene, id) => call('snap:trash', scene, id),
   connectClaude: () => call('claude:connect'),
+  aiConnection: () => call('ai:connection'),
+  addToGemini: (o) => call('ai:add-gemini', o),
+  openLmStudio: (o) => call('ai:open-lmstudio', o),
+  copyText: (t) => call('ai:copy', t),
   onExternal: (cb) => {
     ipcRenderer.on('external', (_e, c: ExternalChange) => cb(c))
   },

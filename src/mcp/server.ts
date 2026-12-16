@@ -1,9 +1,10 @@
-// Galleywright's MCP server, for Claude Desktop. It runs on this computer,
-// started by Claude Desktop (packaged as galleywright.mcpb), and talks to it
-// over stdin/stdout. It reads and writes the book's files directly; the app,
-// if open, notices the changes and shows them. Nothing goes over the network
-// from here, and no API key is involved: Claude Desktop runs the model on the
-// person's own Claude plan.
+// Galleywright's MCP server. It runs on this computer, started by an AI app
+// that speaks MCP (Claude Desktop through galleywright.mcpb; Gemini CLI, LM
+// Studio and others by running `Galleywright.exe --mcp`, or the plain
+// galleywright-mcp.mjs with Node), and talks to it over stdin/stdout. It reads
+// and writes the book's files directly; the app, if open, notices the changes
+// and shows them. Nothing goes over the network from here, and no API key is
+// involved: the AI app runs the model, on whatever plan or local model it uses.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
@@ -38,9 +39,14 @@ const RO = { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
 const WR = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
 
 export function makeServer(): McpServer {
-  const s = new McpServer({ name: 'galleywright', version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0' }, { instructions: INSTRUCTIONS })
+  const s = new McpServer({ name: 'galleywright', title: 'Galleywright', version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0' }, { instructions: INSTRUCTIONS })
+  // Name the assistant on its comments and snapshots after the app that connected.
+  s.server.oninitialized = (): void => {
+    const c = s.server.getClientVersion()
+    B.setAgentFromClient(c?.name, (c as { title?: string } | undefined)?.title)
+  }
 
-  s.registerTool('list_books', { title: 'List books', description: 'Galleywright books on this computer that Claude can open.', inputSchema: {}, annotations: RO }, run(async () => {
+  s.registerTool('list_books', { title: 'List books', description: 'Galleywright books on this computer that these tools can open.', inputSchema: {}, annotations: RO }, run(async () => {
     const list = await B.listBooks()
     return list.length ? list.map((b, i) => `${i === 0 ? '(default) ' : ''}${b.title} — ${b.path}`).join('\n') : 'No books found. Open a book in Galleywright first.'
   }))
@@ -101,7 +107,7 @@ export function makeServer(): McpServer {
     'add_comment',
     {
       title: 'Add a margin comment',
-      description: 'Attach a note to a passage, shown beside the text in the app and marked as from Claude. Does not change the text.',
+      description: 'Attach a note to a passage, shown beside the text in the app and marked as from you, the assistant. Does not change the text.',
       inputSchema: { scene: sceneRef, quote: z.string().describe('The exact words to attach the note to, within one paragraph.'), comment: z.string(), book },
       annotations: WR
     },
@@ -159,8 +165,38 @@ export function makeServer(): McpServer {
   return s
 }
 
-// Started directly (by Claude Desktop): serve over stdio.
-if (process.env.GALLEY_MCP_NO_START !== '1') {
-  const server = makeServer()
-  await server.connect(new StdioServerTransport())
+/**
+ * Take settings from the command line as well as the environment, since some
+ * AI apps make arguments easier to set than environment variables:
+ * --book <folder> (GALLEY_BOOK) and --name <assistant name> (GALLEY_AI_NAME).
+ */
+export function readArgs(argv: string[]): void {
+  for (let i = 0; i < argv.length; i++) {
+    const m = /^--(book|name)(?:=(.*))?$/.exec(argv[i])
+    if (!m) continue
+    const v = m[2] ?? argv[++i] ?? ''
+    if (m[1] === 'book') process.env.GALLEY_BOOK = v
+    else process.env.GALLEY_AI_NAME = v
+  }
 }
+
+/** Serve over stdin/stdout until the AI app closes the pipe; then call onClose. */
+export async function startStdio(onClose?: () => void): Promise<void> {
+  readArgs(process.argv.slice(1))
+  const server = makeServer()
+  const t = new StdioServerTransport()
+  let closed = false
+  const close = (): void => {
+    if (closed) return
+    closed = true
+    void server.close().finally(() => onClose?.())
+  }
+  process.stdin.on('end', close)
+  process.stdin.on('close', close)
+  await server.connect(t)
+}
+
+// Started directly (by Claude Desktop, or with Node): serve over stdio.
+// Galleywright.exe --mcp imports this file with GALLEY_MCP_NO_START=1 and
+// calls startStdio itself.
+if (process.env.GALLEY_MCP_NO_START !== '1') await startStdio()

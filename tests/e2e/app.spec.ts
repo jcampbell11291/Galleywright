@@ -395,6 +395,58 @@ test('exports a standard manuscript and prepares the Claude Desktop extension', 
   expect(readFileSync(r.file).subarray(0, 2).toString()).toBe('PK')
 })
 
+test('sets up other AI apps, and Galleywright --mcp serves the open book beside the window', async () => {
+  await page.locator('#fai').dispatchEvent('click')
+  await expect(page.locator('#aip')).toHaveClass(/open/)
+  await page.selectOption('#aiapp', 'lmstudio')
+  const cfg = JSON.parse(await page.inputValue('#aitext'))
+  expect(cfg.mcpServers.galleywright.args).toEqual([root, '--mcp'])
+  await page.check('#aibook')
+  expect(JSON.parse(await page.inputValue('#aitext')).mcpServers.galleywright.args).toEqual([root, '--mcp', '--book', BOOK()])
+  await page.selectOption('#aiapp', 'gemini')
+  await page.click('#aiadd')
+  await expect(page.locator('#aidone')).toContainText('settings.json')
+  const gem = JSON.parse(readFileSync(path.join(dir, '.gemini', 'settings.json'), 'utf8'))
+  expect(gem.mcpServers.galleywright.args).toEqual([root, '--mcp', '--book', BOOK()])
+  await page.click('#xai')
+
+  // A second copy of the app, started the way an AI app starts it, while this one is open.
+  const { spawn } = await import('node:child_process')
+  const electronBin = (await import('electron')).default as unknown as string
+  const p = spawn(electronBin, [root, '--mcp', ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], {
+    env: { ...process.env, GALLEY_E2E_DIR: dir, GALLEY_BOOK: '', ELECTRON_RENDERER_URL: '' },
+    stdio: ['pipe', 'pipe', 'ignore']
+  })
+  let buf = ''
+  const replies: any[] = []
+  p.stdout.on('data', (d) => {
+    buf += d
+    let i: number
+    while ((i = buf.indexOf('\n')) >= 0) {
+      replies.push(JSON.parse(buf.slice(0, i)))
+      buf = buf.slice(i + 1)
+    }
+  })
+  const send = (m: object) => p.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n')
+  const reply = (id: number) => expect.poll(() => replies.find((r) => r.id === id), { timeout: 20000 }).toBeTruthy().then(() => replies.find((r) => r.id === id))
+  send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'gemini-cli-mcp-client', version: '1' } } })
+  await reply(1)
+  send({ method: 'notifications/initialized' })
+  send({ id: 2, method: 'tools/call', params: { name: 'get_outline', arguments: {} } })
+  expect((await reply(2)).result.content[0].text).toContain('The Ledger of Harrow City')
+  await T('saveNow')
+  const first = (await state()).data.project.binder[0].scenes[0].id
+  await T('openScene', first, 0)
+  const quote = (await editor(page).locator('p').first().textContent())!.trim().split(/\s+/).slice(0, 2).join(' ')
+  send({ id: 3, method: 'tools/call', params: { name: 'add_comment', arguments: { scene: '1.1', quote, comment: 'A note from Gemini.' } } })
+  expect((await reply(3)).result.isError).toBeFalsy()
+  await expect(page.locator('#rail .ccard.claude .who', { hasText: 'Gemini' }).first()).toBeVisible({ timeout: 10000 })
+  p.stdin.end()
+  await expect.poll(() => p.exitCode, { timeout: 10000 }).toBe(0)
+  // The window is still the only app window, and still works.
+  await expect(page.locator('#ed .ProseMirror')).toBeVisible()
+})
+
 test('Ctrl+F finds across scenes, Ctrl+H replaces, and one Ctrl+Z undoes Replace all', async () => {
   const b = (await state()).data.project.binder
   const [s1, s2] = [b[0].scenes[0].id, b[1].scenes[0].id]

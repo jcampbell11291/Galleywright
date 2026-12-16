@@ -118,33 +118,75 @@ describe('MCP book tools', () => {
   })
 })
 
+/** Talk JSON-RPC to an MCP server over its stdin/stdout. */
+function session(cmd: string, args: string[], env: Record<string, string>) {
+  const p = spawn(cmd, args, { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'ignore'] })
+  let buf = ''
+  const waiting = new Map<number, (v: unknown) => void>()
+  p.stdout.on('data', (d) => {
+    buf += d
+    let i: number
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i)
+      buf = buf.slice(i + 1)
+      const m = JSON.parse(line)
+      waiting.get(m.id)?.(m)
+    }
+  })
+  let n = 0
+  const call = (method: string, params: unknown): Promise<any> =>
+    new Promise((res) => {
+      const id = ++n
+      waiting.set(id, res)
+      p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+    })
+  const exited = new Promise<number | null>((res) => p.on('exit', (code) => res(code)))
+  const init = async (client: string): Promise<any> => {
+    const r = await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: client, version: '1' } })
+    p.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
+    return r
+  }
+  return { p, call, init, exited }
+}
+
+describe('the assistant’s name', () => {
+  it('comes from the connecting app, or GALLEY_AI_NAME', () => {
+    delete process.env.GALLEY_AI_NAME
+    expect(B.setAgentFromClient('claude-ai')).toBe('Claude')
+    expect(B.setAgentFromClient('gemini-cli-mcp-client')).toBe('Gemini')
+    expect(B.setAgentFromClient('LM Studio')).toBe('LM Studio')
+    expect(B.setAgentFromClient('Visual Studio Code')).toBe('Copilot')
+    expect(B.setAgentFromClient('some-app', 'Some App')).toBe('Some App')
+    expect(B.setAgentFromClient('')).toBe('AI assistant')
+    process.env.GALLEY_AI_NAME = '  My   helper '
+    expect(B.setAgentFromClient('claude-ai')).toBe('My helper')
+    delete process.env.GALLEY_AI_NAME
+    B.setAgentFromClient('claude-ai')
+  })
+  it('is kept on its comments and snapshots', async () => {
+    B.setAgentFromClient('gemini-cli')
+    await B.addComment({ scene: '1.1', quote: 'Hawk ran', comment: 'Why?' })
+    await B.replaceInScene({ scene: '1.1', find: 'Hawk ran.', replace: 'Hawk sprinted.' })
+    const after = await readProjectFolder(dir)
+    const sc = after.scenes[after.project.binder[0].scenes[0].id]
+    expect(sc.comments[0]).toMatchObject({ author: 'claude', agent: 'Gemini' })
+    const snaps = await listSnapshots(dir, sc.id)
+    expect(snaps[0]).toMatchObject({ by: 'claude', agent: 'Gemini', name: 'Before Gemini edited it' })
+    expect(await B.readSceneTool('1.1')).toContain('(Gemini)')
+    // Another assistant editing soon after still gets its own snapshot first.
+    B.setAgentFromClient('claude-ai')
+    await B.replaceInScene({ scene: '1.1', find: 'sprinted', replace: 'ran' })
+    expect((await listSnapshots(dir, sc.id)).map((x) => x.agent)).toEqual(['Claude', 'Gemini'])
+  })
+})
+
 describe('the stdio server', () => {
   const server = path.join(root, 'out/mcp/server/index.mjs')
   it.skipIf(!existsSync(server))('answers initialize, lists tools and runs one', async () => {
-    const p = spawn(process.execPath, [server], { env: { ...process.env, GALLEY_BOOK: dir }, stdio: ['pipe', 'pipe', 'inherit'] })
-    let buf = ''
-    const waiting = new Map<number, (v: unknown) => void>()
-    p.stdout.on('data', (d) => {
-      buf += d
-      let i: number
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, i)
-        buf = buf.slice(i + 1)
-        const m = JSON.parse(line)
-        waiting.get(m.id)?.(m)
-      }
-    })
-    let n = 0
-    const call = (method: string, params: unknown): Promise<any> =>
-      new Promise((res) => {
-        const id = ++n
-        waiting.set(id, res)
-        p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
-      })
-    const init = await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } })
-    expect(init.result.serverInfo.name).toBe('galleywright')
-    expect(init.result.instructions).toContain('get_outline')
-    p.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
+    const { p, call, init } = session(process.execPath, [server], { GALLEY_BOOK: dir })
+    const r0 = await init('test')
+    expect(r0.result.serverInfo.name).toBe('galleywright')
+    expect(r0.result.instructions).toContain('get_outline')
     const tools = await call('tools/list', {})
     expect(tools.result.tools.map((t: { name: string }) => t.name)).toEqual(expect.arrayContaining(['get_outline', 'read_scene', 'replace_in_scene', 'add_comment', 'update_case']))
     const r = await call('tools/call', { name: 'read_scene', arguments: { scene: '1.1' } })
@@ -153,4 +195,28 @@ describe('the stdio server', () => {
     expect(bad.result.isError).toBe(true)
     p.kill()
   })
+  it.skipIf(!existsSync(server))('takes --book, names the assistant after its app, and quits when the app closes the pipe', async () => {
+    const { p, call, init, exited } = session(process.execPath, [server, '--book', dir], { GALLEY_BOOK: '' })
+    await init('gemini-cli-mcp-client')
+    const r = await call('tools/call', { name: 'add_comment', arguments: { scene: '1.2', quote: 'the file', comment: 'Which file?' } })
+    expect(r.result.isError).toBeFalsy()
+    const after = await readProjectFolder(dir)
+    expect(after.scenes[after.project.binder[0].scenes[1].id].comments[0].agent).toBe('Gemini')
+    p.stdin.end()
+    expect(await exited).toBe(0)
+  })
+  // Galleywright --mcp: the app itself serves the tools, with no Node installed.
+  // Electron needs a display on Linux; run the tests under xvfb-run to include this.
+  const electronBin = path.join(root, 'node_modules/electron/dist', process.platform === 'win32' ? 'electron.exe' : process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron')
+  const canRun = existsSync(server) && existsSync(path.join(root, 'out/main/index.js')) && existsSync(electronBin) && (process.platform !== 'linux' || !!process.env.DISPLAY)
+  it.skipIf(!canRun)('runs inside the app with --mcp', async () => {
+    const extra = process.platform === 'linux' ? ['--no-sandbox'] : []
+    const { call, init, exited, p } = session(electronBin, [root, '--mcp', ...extra], { GALLEY_BOOK: dir })
+    const r0 = await init('LM Studio')
+    expect(r0.result.serverInfo.name).toBe('galleywright')
+    const r = await call('tools/call', { name: 'get_outline', arguments: {} })
+    expect(r.result.content[0].text).toContain('Chain of Custody')
+    p.stdin.end()
+    expect(await exited).toBe(0)
+  }, 30000)
 })

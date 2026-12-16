@@ -133,9 +133,11 @@
   <div class="badd"><button id="xms">Standard manuscript…</button></div>
   <p class="note">The standard manuscript is the double-spaced Word file agents and editors ask for.</p>
   <p class="note">The PDF is made at the trim size with every font embedded, page for page as the preview shows it.</p>
-  <h3>Claude</h3>
+  <h3>AI assistants</h3>
   <p class="note">Use Claude Desktop with this book on your own Claude plan: it can read and search the manuscript, add margin comments, make edits you ask for, and keep the glossary and case files up to date. No API key; your book stays on this computer.</p>
   <div class="badd"><button id="fclaude">Connect Claude Desktop…</button></div>
+  <p class="note">Gemini CLI, LM Studio (local models) and other apps that support MCP can use the same tools.</p>
+  <div class="badd"><button id="fai">Connect other AI apps…</button></div>
   <h3>Import</h3>
   <p class="note">Add chapters from a .txt or .md draft (# for chapters, *** for scene breaks) or an .html file to the end of this book. A Book Writer (.book.json) file opens as a new book.</p>
   <div class="badd"><button id="fimp">Import…</button></div>
@@ -193,6 +195,18 @@
  <label class="f c"><input type="checkbox" id="ms-underline"><span>Underline instead of italics (older Courier style)</span></label>
  <p class="note" id="mswhat"></p>
  <div class="badd"><button id="msgo" class="pri">Export manuscript…</button></div>
+</aside>
+
+<aside class="setup" id="aip" aria-label="Other AI apps">
+ <div class="hd2"><h2>Other AI apps</h2><button id="xai">Close</button></div>
+ <p class="note">Apps that support MCP can read and edit this book with the same tools Claude Desktop uses. The app starts Galleywright in the background when it needs it; nothing goes online from Galleywright, and every scene the assistant changes gets a snapshot first. The app you use decides where your words go: local models in LM Studio stay on this computer; Gemini sends what it reads to Google.</p>
+ <label class="f v"><span>App</span><select id="aiapp"></select></label>
+ <label class="f c"><input type="checkbox" id="aibook"><span>Only this book (otherwise: the book you opened most recently, or any recent book by name)</span></label>
+ <p class="note" id="aihow"></p>
+ <textarea id="aitext" class="aitext" rows="8" readonly spellcheck="false" aria-label="Setup text"></textarea>
+ <div class="badd"><button id="aicopy" class="pri">Copy</button><button id="aiadd" hidden></button></div>
+ <p class="note" id="aidone" role="status"></p>
+ <p class="note tiny">If you move Galleywright to another folder, set this up again. ChatGPT can’t use it yet: ChatGPT only connects to servers on the internet.</p>
 </aside>
 
 <aside class="setup wide" id="casep" aria-label="Case file">

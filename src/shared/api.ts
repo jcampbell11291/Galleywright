@@ -2,6 +2,7 @@
 // raw file-system access: every call names an action, and paths come from
 // native dialogs or the recent-books list kept by the main process.
 import type { CaseFile, GlossaryEntry, ProjectData, ProjectFile, SceneFile, Snapshot, SnapshotInfo } from '../core/model'
+import type { AiConnection, AiOptions } from './aiapps'
 
 export interface OpenedProject extends ProjectData {
   path: string
@@ -67,6 +68,7 @@ export type MenuAction =
   | 'snapshots'
   | 'export-manuscript'
   | 'connect-claude'
+  | 'connect-ai'
   | 'proof'
   | 'about'
 
@@ -96,6 +98,13 @@ export interface GalleyApi {
   trashSnapshot(scene: string, id: string): Promise<void>
   /** Open the Claude Desktop extension so Claude Desktop offers to install it. */
   connectClaude(): Promise<{ ok: boolean; message: string; file: string }>
+  /** Where the MCP server is, for other AI apps' setup. */
+  aiConnection(): Promise<AiConnection>
+  /** Add the server to Gemini CLI's settings; returns the settings file. */
+  addToGemini(o: AiOptions): Promise<string>
+  /** Open LM Studio's add-server link; returns the link. */
+  openLmStudio(o: AiOptions): Promise<string>
+  copyText(text: string): Promise<void>
   onExternal(cb: (c: ExternalChange) => void): void
   onMenu(cb: (action: MenuAction) => void): void
   /** Before the window closes: save, and return null if all is saved, otherwise what went wrong. */
