@@ -443,8 +443,16 @@ test('sets up other AI apps, and Galleywright --mcp serves the open book beside 
   const electronBin = (await import('electron')).default as unknown as string
   const p = spawn(electronBin, [root, '--mcp', ...(process.platform === 'linux' ? ['--no-sandbox'] : [])], {
     env: { ...process.env, GALLEY_E2E_DIR: dir, GALLEY_BOOK: '', ELECTRON_RENDERER_URL: '' },
-    stdio: ['pipe', 'pipe', 'ignore']
+    stdio: ['pipe', 'pipe', 'pipe']
   })
+  // Kept to explain a failure: what the server printed, and how it ended.
+  let rawOut = ''
+  let rawErr = ''
+  let ended = ''
+  p.stdout.on('data', (d) => (rawOut += d))
+  p.stderr.on('data', (d) => (rawErr += d))
+  p.on('exit', (code, sig) => (ended = `exited ${code} ${sig ?? ''}`))
+  const why = () => `\n--mcp ${ended || 'still running'}\nstdout: ${JSON.stringify(rawOut.slice(0, 2000))}\nstderr: ${JSON.stringify(rawErr.slice(-4000))}`
   let buf = ''
   const replies: any[] = []
   // Read stdout the way MCP clients do (the MCP SDK's ReadBuffer): one message
@@ -466,7 +474,16 @@ test('sets up other AI apps, and Galleywright --mcp serves the open book beside 
     }
   })
   const send = (m: object) => p.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n')
-  const reply = (id: number) => expect.poll(() => replies.find((r) => r.id === id), { timeout: 20000 }).toBeTruthy().then(() => replies.find((r) => r.id === id))
+  const reply = (id: number) =>
+    expect
+      .poll(() => replies.find((r) => r.id === id), { timeout: 20000 })
+      .toBeTruthy()
+      .then(
+        () => replies.find((r) => r.id === id),
+        (e: Error) => {
+          throw new Error(e.message + why())
+        }
+      )
   send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'gemini-cli-mcp-client', version: '1' } } })
   await reply(1)
   send({ method: 'notifications/initialized' })
@@ -483,7 +500,7 @@ test('sets up other AI apps, and Galleywright --mcp serves the open book beside 
   await expect.poll(() => p.exitCode, { timeout: 10000 }).toBe(0)
   if (junk.length) test.info().annotations.push({ type: 'non-JSON stdout lines', description: JSON.stringify(junk) })
   // Anything that isn't blank would break a stricter client: fail on that.
-  expect(junk.filter((l) => l.trim())).toEqual([])
+  expect(junk.filter((l) => l.trim()), why()).toEqual([])
   // The window is still the only app window, and still works.
   await expect(page.locator('#ed .ProseMirror')).toBeVisible()
 })
