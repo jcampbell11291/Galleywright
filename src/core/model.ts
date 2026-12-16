@@ -5,6 +5,8 @@ import { ulid } from 'ulid'
 export const APP_ID = 'galleywright'
 export const APP_NAME = 'Galleywright'
 export const PROJECT_EXT = '.galley'
+export const SERIES_EXT = '.series'
+export const SERIES_APP_ID = 'galleywright-series'
 export const SCHEMA = 1
 
 export type Align = 'justify' | 'left'
@@ -74,6 +76,12 @@ export interface ChapterEntry {
 export interface GlossaryList {
   id: string
   name: string
+  /**
+   * Shared with the book's series: the list's entries live in the series
+   * folder, and every book in the series sees the same ones. Set only in
+   * memory; project.json keeps the book's own lists and series.json the shared ones.
+   */
+  series?: boolean
 }
 
 /** One glossary entry, stored as research/<id>.json. */
@@ -106,6 +114,70 @@ export interface CaseFile {
   timeline: { id: string; when: string; what: string; scene: string }[]
   notes: string
   updated: string
+  /** Shared with the series: stored in the series folder, so later books carry it on. */
+  series?: boolean
+}
+
+/** Where a book's series is, from project.json. */
+export interface SeriesLink {
+  /** The series folder, relative to the book's folder, e.g. "../Hawk.series". */
+  path: string
+  /** This book's place in the series, from 1. */
+  number: number
+}
+
+/** A storyline that runs across books: set up in one, paid off in a later one. */
+export interface PlotThread {
+  id: string
+  title: string
+  status: 'open' | 'resolved'
+  /** The book (project id) it began in; '' if not known. */
+  book: string
+  notes: string
+}
+
+export interface SeriesBook {
+  id: string
+  title: string
+  number: number
+  /** The book's folder, relative to the series folder. */
+  path: string
+}
+
+/**
+ * series.json, in a series folder:
+ *
+ *   Hawk.series/
+ *     series.json               title, shared lists, books, series plot
+ *     research/<id>.json        shared glossary entries
+ *     research/cases/<id>.json  shared case files
+ *     trash/
+ */
+export interface SeriesFile {
+  schema: number
+  app: typeof SERIES_APP_ID
+  id: string
+  title: string
+  glossaries: GlossaryList[]
+  books: SeriesBook[]
+  /** The plot of the series as a whole: where it starts, where it is headed. */
+  arc: string
+  threads: PlotThread[]
+  created: string
+  updated: string
+}
+
+/** What the page is told about the open book's series. */
+export interface SeriesView {
+  id: string
+  title: string
+  arc: string
+  threads: PlotThread[]
+  books: SeriesBook[]
+  /** The series folder, for showing to the writer. */
+  folder: string
+  /** Why the series couldn't be read, if it couldn't (its shared lists and cases are then not shown). */
+  problem?: string
 }
 
 export interface ProjectFile {
@@ -121,6 +193,8 @@ export interface ProjectFile {
   glossaries: GlossaryList[]
   /** Words this book's spell check accepts (added with "Add to dictionary"). */
   dictionary: string[]
+  /** Set when the book is part of a series. */
+  series?: SeriesLink
   created: string
   updated: string
 }
@@ -421,12 +495,68 @@ export function migrateProject(raw: unknown): ProjectFile {
         head: typeof c.head === 'string' ? c.head : '',
         scenes: Array.isArray(c.scenes) ? c.scenes.filter((s) => s && ID_RE.test(String(s.id))).map((s) => ({ id: s.id })) : []
       })),
-    glossaries: Array.isArray(p.glossaries)
-      ? p.glossaries.filter((g) => g && typeof g.name === 'string').map((g) => ({ id: safeId(g.id), name: g.name }))
-      : defaultGlossaries(),
+    glossaries: cleanLists(p.glossaries) ?? defaultGlossaries(),
     dictionary: Array.isArray(p.dictionary) ? p.dictionary.filter((w): w is string => typeof w === 'string' && !!w.trim()).slice(0, 20000) : [],
+    ...(cleanLink(p.series) ? { series: cleanLink(p.series) } : {}),
     created: typeof p.created === 'string' ? p.created : now(),
     updated: typeof p.updated === 'string' ? p.updated : now()
+  }
+}
+
+function cleanLists(raw: unknown): GlossaryList[] | null {
+  if (!Array.isArray(raw)) return null
+  return raw
+    .filter((g) => g && typeof g.name === 'string')
+    .map((g) => ({ id: safeId(g.id), name: g.name as string, ...(g.series === true ? { series: true } : {}) }))
+}
+
+function cleanLink(raw: unknown): SeriesLink | undefined {
+  const l = (raw && typeof raw === 'object' ? raw : {}) as Partial<SeriesLink>
+  if (typeof l.path !== 'string' || !l.path.trim()) return undefined
+  const n = typeof l.number === 'number' && Number.isFinite(l.number) ? Math.round(l.number) : 1
+  return { path: l.path, number: Math.min(999, Math.max(1, n)) }
+}
+
+export function newSeries(title: string): SeriesFile {
+  return { schema: SCHEMA, app: SERIES_APP_ID, id: newId(), title, glossaries: [], books: [], arc: '', threads: [], created: now(), updated: now() }
+}
+
+export function newThread(title = '', book = ''): PlotThread {
+  return { id: newId(), title, status: 'open', book, notes: '' }
+}
+
+/** Clean a series.json read from disk. */
+export function migrateSeries(raw: unknown): SeriesFile {
+  const s = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  if (typeof s.schema === 'number' && s.schema > SCHEMA) {
+    throw new Error(`This series was saved by a newer version of ${APP_NAME}. Update the app to open it.`)
+  }
+  const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+  const rows = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((r) => r && typeof r === 'object') : [])
+  return {
+    schema: SCHEMA,
+    app: SERIES_APP_ID,
+    id: typeof s.id === 'string' && s.id ? s.id : newId(),
+    title: str(s.title) || 'Untitled series',
+    glossaries: (cleanLists(s.glossaries) || []).map((g) => ({ id: g.id, name: g.name })),
+    books: rows(s.books)
+      .filter((b) => typeof b.path === 'string' && b.path)
+      .map((b) => ({
+        id: str(b.id),
+        title: str(b.title),
+        number: typeof b.number === 'number' && Number.isFinite(b.number) ? Math.min(999, Math.max(1, Math.round(b.number))) : 1,
+        path: b.path as string
+      })),
+    arc: str(s.arc),
+    threads: rows(s.threads).map((t) => ({
+      id: safeId(t.id),
+      title: str(t.title),
+      status: t.status === 'resolved' ? 'resolved' : 'open',
+      book: str(t.book),
+      notes: str(t.notes)
+    })),
+    created: str(s.created) || now(),
+    updated: str(s.updated) || now()
   }
 }
 
@@ -527,7 +657,8 @@ export function migrateCase(raw: unknown, id: string): CaseFile {
     questions: rows(c.questions, (r) => ({ id: rid(r), text: str(r.text), answered: r.answered === true })),
     timeline: rows(c.timeline, (r) => ({ id: rid(r), when: str(r.when), what: str(r.what), scene: str(r.scene) })),
     notes: str(c.notes),
-    updated: str(c.updated) || now()
+    updated: str(c.updated) || now(),
+    ...(c.series === true ? { series: true } : {})
   }
 }
 

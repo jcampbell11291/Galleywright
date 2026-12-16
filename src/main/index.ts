@@ -4,14 +4,41 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Readable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { APP_NAME, ID_RE, PROJECT_EXT, migrateCase, migrateEntry, migrateProject, migrateScene, safeName, type CaseFile, type GlossaryEntry, type ProjectData, type ProjectFile, type SceneFile, type Snapshot } from '../core/model'
+import {
+  APP_NAME,
+  ID_RE,
+  PROJECT_EXT,
+  SERIES_EXT,
+  migrateCase,
+  migrateEntry,
+  migrateProject,
+  migrateScene,
+  migrateSeries,
+  safeName,
+  type CaseFile,
+  type GlossaryEntry,
+  type PlotThread,
+  type ProjectData,
+  type ProjectFile,
+  type SceneFile,
+  type SeriesLink,
+  type Snapshot
+} from '../core/model'
 import { lmStudioLink, mergeGeminiSettings, type AiConnection, type AiOptions } from '../shared/aiapps'
-import type { ExternalChange, MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
+import type { BookLibrary, ExternalChange, MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
 import {
   assertBook,
   backupScene,
   createProjectFolder,
+  createSeriesFolder,
   isProjectFolder,
+  isSeriesFolder,
+  readSeries,
+  relPath,
+  seriesDirOf,
+  seriesView,
+  withSeries,
+  writeSeriesInfo,
   listSnapshots,
   readProjectFolder,
   readScene,
@@ -91,26 +118,28 @@ setWriteHook((file, data) => {
   ownWrites.set(path.resolve(file), data)
   if (ownWrites.size > 5000) ownWrites.delete(ownWrites.keys().next().value!)
 })
-let watcher: FSWatcher | null = null
+let watchers: FSWatcher[] = []
 const pendingChecks = new Map<string, ReturnType<typeof setTimeout>>()
 
-/** Which book file a changed path is, if it's one the app shows. */
-function classify(rel: string): { kind: ExternalChange['kind']; id: string } | null {
+/** Which book (or series) file a changed path is, if it's one the app shows. */
+function classify(rel: string, inSeries: boolean): { kind: ExternalChange['kind']; id: string } | null {
   const parts = rel.split(/[\\/]/)
   const id = (parts[parts.length - 1] || '').replace(/\.json$/, '')
-  if (rel === 'project.json') return { kind: 'project', id: '' }
+  if (!inSeries && rel === 'project.json') return { kind: 'project', id: '' }
+  if (inSeries && rel === 'series.json') return { kind: 'series', id: '' }
   if (!parts[parts.length - 1]?.endsWith('.json') || !ID_RE.test(id)) return null
-  if (parts.length === 2 && parts[0] === 'manuscript') return { kind: 'scene', id }
+  if (!inSeries && parts.length === 2 && parts[0] === 'manuscript') return { kind: 'scene', id }
   if (parts.length === 2 && parts[0] === 'research') return { kind: 'entry', id }
   if (parts.length === 3 && parts[0] === 'research' && parts[1] === 'cases') return { kind: 'case', id }
-  if (parts.length === 3 && parts[0] === 'snapshots') return { kind: 'snapshot', id: parts[1] }
+  if (!inSeries && parts.length === 3 && parts[0] === 'snapshots') return { kind: 'snapshot', id: parts[1] }
   return null
 }
 
-async function checkChange(dir: string, rel: string): Promise<void> {
-  const what = classify(rel)
+/** `root` is the open book's folder, or its series folder when `sdir` is set. */
+async function checkChange(dir: string, rel: string, sdir?: string): Promise<void> {
+  const what = classify(rel, !!sdir)
   if (!what || projectDir !== dir || !win) return
-  const file = path.resolve(dir, rel)
+  const file = path.resolve(sdir || dir, rel)
   if (what.kind === 'snapshot') return void win.webContents.send('external', { kind: 'snapshot', id: what.id })
   let text: string
   try {
@@ -119,49 +148,80 @@ async function checkChange(dir: string, rel: string): Promise<void> {
     return // moved to trash or not there yet
   }
   if (ownWrites.get(file) === text) return
-  let value: unknown
+  let change: ExternalChange
   try {
     const raw = JSON.parse(text)
-    value =
-      what.kind === 'project' ? migrateProject(raw) : what.kind === 'scene' ? migrateScene(raw, what.id) : what.kind === 'entry' ? migrateEntry(raw, what.id) : migrateCase(raw, what.id)
+    switch (what.kind) {
+      case 'project':
+        change = { kind: 'project', id: '', value: (await withSeries(dir, migrateProject(raw))).project }
+        break
+      case 'series': {
+        const s = migrateSeries(raw)
+        change = { kind: 'series', id: '', value: seriesView(sdir!, s)!, lists: s.glossaries.map((g) => ({ ...g, series: true })) }
+        break
+      }
+      case 'scene':
+        change = { kind: 'scene', id: what.id, value: migrateScene(raw, what.id) }
+        break
+      case 'entry': {
+        const e = migrateEntry(raw, what.id)
+        // In the series folder, only entries of its shared lists are the book's.
+        if (sdir && !(await readSeries(sdir)).glossaries.some((g) => g.id === e.list)) return
+        change = { kind: 'entry', id: what.id, value: e }
+        break
+      }
+      default: {
+        const c = migrateCase(raw, what.id)
+        if (sdir) c.series = true
+        else delete c.series
+        change = { kind: 'case', id: what.id, value: c }
+      }
+    }
   } catch {
     return // half-written by a sync client; the next event will have it whole
   }
   // From now on this is what the file holds; saving the same thing back isn't a change.
   ownWrites.set(file, text)
-  win.webContents.send('external', { kind: what.kind, id: what.id, value } as ExternalChange)
+  win.webContents.send('external', change)
 }
 
-function watchBook(dir: string): void {
-  watcher?.close()
-  watcher = null
+function watchFolder(dir: string, sdir?: string): void {
   try {
-    watcher = watch(dir, { recursive: true }, (_ev, name) => {
+    const w = watch(sdir || dir, { recursive: true }, (_ev, name) => {
       if (!name) return
       const rel = String(name)
       if (/\.tmp$/.test(rel) || rel.startsWith('trash')) return
-      clearTimeout(pendingChecks.get(rel))
+      const key = (sdir ? 'series:' : '') + rel
+      clearTimeout(pendingChecks.get(key))
       pendingChecks.set(
-        rel,
+        key,
         setTimeout(() => {
-          pendingChecks.delete(rel)
-          void checkChange(dir, rel)
+          pendingChecks.delete(key)
+          void checkChange(dir, rel, sdir)
         }, 150)
       )
     })
-    watcher.on('error', () => {
-      watcher?.close()
-      watcher = null
+    w.on('error', () => {
+      w.close()
+      watchers = watchers.filter((x) => x !== w)
     })
+    watchers.push(w)
   } catch {
     /* no file watching on this system: changes from Claude show when the book is reopened */
   }
 }
 
+function watchBook(dir: string, sdir?: string): void {
+  for (const w of watchers) w.close()
+  watchers = []
+  watchFolder(dir)
+  if (sdir) watchFolder(dir, sdir)
+}
+
 async function openAt(dir: string): Promise<OpenedProject> {
   const data = await readProjectFolder(dir)
   projectDir = dir
-  watchBook(dir)
+  watchBook(dir, data.series && !data.series.problem ? data.series.folder : undefined)
   await addRecent(dir, data.project.title)
   win?.setTitle(`${data.project.title} · ${APP_NAME}`)
   return data
@@ -331,6 +391,8 @@ function buildMenu(): void {
         { type: 'separator' },
         { label: 'Take snapshot of this scene', accelerator: 'CmdOrCtrl+5', click: send('snapshot') },
         { label: 'Snapshots…', accelerator: 'CmdOrCtrl+Shift+5', click: send('snapshots') },
+        { type: 'separator' },
+        { label: 'Series…', click: send('series') },
         { type: 'separator' },
         { label: 'Connect Claude Desktop…', click: send('connect-claude') },
         { label: 'Connect other AI apps…', click: send('connect-ai') }
@@ -582,6 +644,111 @@ function handlers(): void {
   ipcMain.handle('entry:trash', async (_e, id: string) => trashEntry(await requireProject(), id))
   ipcMain.handle('case:write', async (_e, c: CaseFile) => writeCase(await requireProject(), c))
   ipcMain.handle('case:trash', async (_e, id: string) => trashCase(await requireProject(), id))
+  ipcMain.handle('series:create', async (_e, title: string): Promise<SeriesLink | null> => {
+    const dir = await requireProject()
+    const name = safeName(String(title)) + SERIES_EXT
+    let sdir: string | null
+    if (testDir) sdir = path.join(testDir, name)
+    else {
+      const r = await dialog.showSaveDialog(win!, {
+        title: 'Create a series folder',
+        buttonLabel: 'Create series',
+        defaultPath: path.join(path.dirname(dir), name),
+        properties: ['createDirectory', 'showOverwriteConfirmation']
+      })
+      sdir = r.canceled || !r.filePath ? null : r.filePath
+    }
+    if (!sdir) return null
+    if (!sdir.endsWith(SERIES_EXT)) sdir += SERIES_EXT
+    await createSeriesFolder(sdir, String(title).trim() || 'Untitled series')
+    return { path: relPath(dir, sdir), number: 1 }
+  })
+  ipcMain.handle('series:pick', async (): Promise<SeriesLink | null> => {
+    const dir = await requireProject()
+    let sdir: string | null = null
+    const testSeries = testDir && process.env.GALLEY_E2E_SERIES
+    if (testSeries) sdir = testSeries
+    else {
+      const r = await dialog.showOpenDialog(win!, {
+        title: 'Choose the series folder',
+        buttonLabel: 'Choose series',
+        defaultPath: path.dirname(dir),
+        properties: ['openDirectory']
+      })
+      if (r.canceled || !r.filePaths[0]) return null
+      sdir = r.filePaths[0]
+    }
+    if (!(await isSeriesFolder(sdir)) && (await isSeriesFolder(path.dirname(sdir)))) sdir = path.dirname(sdir)
+    if (!(await isSeriesFolder(sdir))) throw new Error(`That folder isn’t a ${APP_NAME} series. Choose a folder ending in ${SERIES_EXT}.`)
+    const s = await readSeries(sdir)
+    const me = s.books.find((b) => path.resolve(sdir!, b.path) === path.resolve(dir))
+    return { path: relPath(dir, sdir), number: me ? me.number : Math.max(0, ...s.books.map((b) => b.number)) + 1 }
+  })
+  ipcMain.handle('series:view', async () => (await readProjectFolder(await requireProject())).series ?? null)
+  ipcMain.handle('series:write', async (_e, info: { title: string; arc: string; threads: PlotThread[] }) => writeSeriesInfo(await requireProject(), info))
+  ipcMain.handle('series:open-book', async (_e, id: string): Promise<OpenedProject | null> => {
+    const dir = await requireProject()
+    const project = migrateProject(JSON.parse(await fs.readFile(path.join(dir, 'project.json'), 'utf8')))
+    const sdir = seriesDirOf(dir, project)
+    if (!sdir) throw new Error('This book isn’t in a series')
+    const b = (await readSeries(sdir)).books.find((x) => x.id === id)
+    if (!b) throw new Error('That book isn’t in the series any more')
+    const target = path.resolve(sdir, b.path)
+    if (!(await isProjectFolder(target))) throw new Error(`“${b.title}” isn’t at ${target} any more. Open it from its new place with Open book…; it rejoins the list when it is saved.`)
+    return openAt(target)
+  })
+  ipcMain.handle('series:next-book', async (_e, data: ProjectData): Promise<OpenedProject | null> => {
+    const from = await requireProject()
+    const cur = migrateProject(JSON.parse(await fs.readFile(path.join(from, 'project.json'), 'utf8')))
+    const sdir = seriesDirOf(from, cur)
+    if (!sdir) throw new Error('This book isn’t in a series')
+    const s = await readSeries(sdir)
+    const name = safeName(data.project.title) + PROJECT_EXT
+    let dir: string | null
+    if (testDir) dir = path.join(testDir, name)
+    else {
+      const r = await dialog.showSaveDialog(win!, {
+        title: 'Create the next book in the series',
+        buttonLabel: 'Create book',
+        defaultPath: path.join(path.dirname(from), name),
+        properties: ['createDirectory', 'showOverwriteConfirmation']
+      })
+      dir = r.canceled || !r.filePath ? null : r.filePath
+    }
+    if (!dir) return null
+    if (!dir.endsWith(PROJECT_EXT)) dir += PROJECT_EXT
+    try {
+      if ((await fs.readdir(dir)).length) throw new Error(`“${path.basename(dir)}” already exists. Pick another name.`)
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+    }
+    await fs.mkdir(path.dirname(dir), { recursive: true })
+    data.project.series = { path: relPath(dir, sdir), number: Math.max(0, ...s.books.map((b) => b.number)) + 1 }
+    await createProjectFolder(dir, data)
+    return openAt(dir)
+  })
+  ipcMain.handle('book:reload', async () => openAt(await requireProject()))
+  ipcMain.handle('book:library', async (): Promise<BookLibrary | null> => {
+    const dir = await requireProject()
+    let other: string | null = null
+    const testLib = testDir && process.env.GALLEY_E2E_LIBRARY
+    if (testLib) other = testLib
+    else {
+      const r = await dialog.showOpenDialog(win!, {
+        title: 'Copy glossaries and cases from a book',
+        buttonLabel: 'Copy from this book',
+        defaultPath: path.dirname(dir),
+        properties: ['openDirectory']
+      })
+      if (r.canceled || !r.filePaths[0]) return null
+      other = r.filePaths[0]
+    }
+    if (!(await isProjectFolder(other)) && (await isProjectFolder(path.dirname(other)))) other = path.dirname(other)
+    if (!(await isProjectFolder(other))) throw new Error(`That folder isn’t a ${APP_NAME} book. Choose a folder ending in ${PROJECT_EXT}.`)
+    if (path.resolve(other) === path.resolve(dir)) throw new Error('That’s this book. Choose another one.')
+    const o = await readProjectFolder(other)
+    return { title: o.project.title, glossaries: o.project.glossaries, entries: Object.values(o.entries), cases: Object.values(o.cases) }
+  })
   ipcMain.handle('project:show', () => {
     if (projectDir) shell.showItemInFolder(path.join(projectDir, 'project.json'))
   })

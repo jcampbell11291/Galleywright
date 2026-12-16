@@ -83,6 +83,12 @@ anyway**.
   Courier, double spaced, one-inch margins, "Surname / Title / page" header,
   chapters on new pages, `#` scene breaks, END. Your contact details are kept
   on your computer, not in the book.
+- **Series** (Book → *Series…*): books in a series share glossary lists,
+  case files and the series plot (an overall arc plus plot threads that run
+  across books). Shared lists live in a series folder, so a change made in one
+  book shows in all of them; each book can still keep lists of its own.
+  *Start the next book* makes book two with the same page setup and the shared
+  lists. *Copy from a book* copies lists, entries and cases from any book once.
 - **Import**: Book Writer v1 files (`.book.json`) open as new books; `.txt`,
   `.md` and `.html` drafts are added as chapters.
 - Works offline. Ten typefaces are bundled.
@@ -102,6 +108,21 @@ My Book.galley/
   snapshots/<scene>/<id>.json  saved copies of a scene
   trash/<id>.json       deleted scenes and entries, kept in case you want them back
 ```
+
+A book in a series also uses a series folder, by default next to the book's:
+
+```
+The Hawk Files.series/
+  series.json           series title, shared lists, books, series plot and threads
+  research/<id>.json    entries of the shared lists
+  research/cases/<id>.json  shared case files
+  trash/
+```
+
+The book's `project.json` records where its series folder is, relative to the
+book, so moving both folders together keeps them linked. If the series folder
+can't be found, the book opens with its own lists only, and Series → *Find the
+series folder* links it again.
 
 Saving is automatic, a moment after you stop typing, and every write goes to a
 temporary file first and is then renamed, so a crash never leaves half a file.

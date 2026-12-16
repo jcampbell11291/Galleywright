@@ -19,6 +19,7 @@ import {
   newEntry,
   newProject,
   newScene,
+  newThread,
   safeName,
   sceneLabel,
   sceneWords,
@@ -34,6 +35,7 @@ import {
   type ProjectFile,
   type SceneComment,
   type SceneFile,
+  type SeriesView,
   type SnapshotInfo
 } from '../../core/model'
 import { parseImport } from '../../core/import'
@@ -79,6 +81,8 @@ const api = window.galley
 /* ---------- state ---------- */
 
 let data: ProjectData | null = null
+/** The open book's series, if it is in one. */
+let series: SeriesView | null = null
 let bookPath = ''
 let cur = { chapter: '', scene: '' }
 /** Id of the chapter shown whole and read only (a chapter clicked in the sidebar), or ''. */
@@ -335,6 +339,7 @@ function applyShape(sh: Shape): void {
     curCase = ''
     panel('casep', false)
   }
+  if (serOpen()) renderSeries()
   scheduleSave()
 }
 
@@ -1334,7 +1339,7 @@ function renderGlossary(): void {
       const shown = list.filter(hit)
       const isOpen = open['g' + g.id] !== false || !!q
       return (
-        `<li><div class="row gl-list" data-g="${esc(g.id)}" tabindex="0"><button class="tw" data-gtw="${esc(g.id)}" aria-label="${isOpen ? 'Hide' : 'Show'} entries">${isOpen ? '▾' : '▸'}</button><span class="nm">${esc(g.name)}</span><span class="wc">${list.length}</span><button class="add" data-gadd="${esc(g.id)}" title="Add to ${esc(g.name)}" aria-label="Add to ${esc(g.name)}">+</button><button class="ren" data-gren="${esc(g.id)}" title="Rename list" aria-label="Rename list">✎</button><button class="del" data-gdel="${esc(g.id)}" title="Delete list" aria-label="Delete list">×</button></div>` +
+        `<li><div class="row gl-list" data-g="${esc(g.id)}" tabindex="0"><button class="tw" data-gtw="${esc(g.id)}" aria-label="${isOpen ? 'Hide' : 'Show'} entries">${isOpen ? '▾' : '▸'}</button><span class="nm">${esc(g.name)}</span>${g.series ? '<span class="stag" title="Shared with every book in the series">series</span>' : ''}<span class="wc">${list.length}</span><button class="add" data-gadd="${esc(g.id)}" title="Add to ${esc(g.name)}" aria-label="Add to ${esc(g.name)}">+</button><button class="ren" data-gren="${esc(g.id)}" title="Rename list" aria-label="Rename list">✎</button><button class="del" data-gdel="${esc(g.id)}" title="Delete list" aria-label="Delete list">×</button></div>` +
         (isOpen
           ? shown
               .map(
@@ -1581,9 +1586,9 @@ async function deleteListNow(id: string): Promise<boolean | void> {
   const list = entriesIn(id)
   if (P().glossaries.length === 1 && list.length) return void toast('Add another list first: entries need a list to belong to.')
   const ok = await ask(
-    list.length
-      ? `Delete the list “${g.name}” and its ${list.length} ${list.length === 1 ? 'entry' : 'entries'}? Their files move to the book’s trash folder.`
-      : `Delete the empty list “${g.name}”?`,
+    (list.length
+      ? `Delete the list “${g.name}” and its ${list.length} ${list.length === 1 ? 'entry' : 'entries'}? Their files move to the ${g.series ? 'series' : 'book’s'} trash folder.`
+      : `Delete the empty list “${g.name}”?`) + (g.series ? ' It is shared with the series, so it goes from every book in the series.' : ''),
     'Delete'
   )
   if (ok === null) return false
@@ -1737,7 +1742,7 @@ function renderCases(): void {
     ? list
         .map(
           (c) =>
-            `<li><div class="row case${c.id === curCase ? ' cur' : ''}" data-case="${esc(c.id)}" tabindex="0"><span class="nm">${esc(c.title)}</span><span class="st">${c.status}</span><button class="del" data-cdel="${esc(c.id)}" title="Delete case" aria-label="Delete case">×</button></div></li>`
+            `<li><div class="row case${c.id === curCase ? ' cur' : ''}" data-case="${esc(c.id)}" tabindex="0"><span class="nm">${esc(c.title)}</span>${c.series ? '<span class="stag" title="Shared with every book in the series">series</span>' : ''}<span class="st">${c.status}</span><button class="del" data-cdel="${esc(c.id)}" title="Delete case" aria-label="Delete case">×</button></div></li>`
         )
         .join('')
     : '<li class="note">No cases yet.</li>'
@@ -1771,7 +1776,8 @@ function deleteCase(id: string): Promise<void> {
 async function deleteCaseNow(id: string): Promise<boolean | void> {
   const c = data?.cases[id]
   if (!c) return false
-  if ((await ask(`Delete the case “${c.title}”? Its file moves to the book’s trash folder, and Ctrl+Z brings it back.`, 'Delete')) === null) return false
+  const where = c.series ? 'It is shared with the series, so it goes from every book in the series. Its file moves to the series’ trash folder' : 'Its file moves to the book’s trash folder'
+  if ((await ask(`Delete the case “${c.title}”? ${where}, and Ctrl+Z brings it back.`, 'Delete')) === null) return false
   await api.trashCase(id).catch(fail('Couldn’t move the case to trash'))
   dirtyCases.delete(id)
   delete data!.cases[id]
@@ -2131,7 +2137,7 @@ const panel = (id: string, on: boolean): void => {
   $('#' + id).classList.toggle('open', on)
 }
 const closePanels = (): void => {
-  ;['setup', 'filep', 'casep', 'snapp', 'msp', 'aip'].forEach((p) => panel(p, false))
+  ;['setup', 'filep', 'casep', 'snapp', 'msp', 'aip', 'serp'].forEach((p) => panel(p, false))
   if (!refPinned()) panel('refp', false)
 }
 $('#bsetup').onclick = (): void => {
@@ -2489,6 +2495,17 @@ async function onExternal(c: ExternalChange): Promise<void> {
     case 'snapshot':
       if (snapOpen() && snapScene === c.id && !$('#snhome').hidden) void renderSnaps()
       return
+    case 'series': {
+      series = c.value
+      const own = P().glossaries.filter((g) => !g.series)
+      if (!dirtyProject) P().glossaries = [...c.lists.filter((g) => !own.some((x) => x.id === g.id)), ...own]
+      else for (const g of c.lists) if (!P().glossaries.some((x) => x.id === g.id)) P().glossaries.unshift({ ...g })
+      renderGlossary()
+      syncEntryLists()
+      renderRef()
+      if (serOpen()) renderSeries()
+      return
+    }
   }
 }
 
@@ -2567,6 +2584,8 @@ api.onFlush(async () => ((await saveNow()) ? null : saveError || 'Some changes h
 
 function load(o: OpenedProject): void {
   data = { project: o.project, scenes: o.scenes, entries: o.entries || {}, cases: o.cases || {} }
+  series = o.series ?? null
+  if (series?.problem) toast(series.problem)
   // Scenes whose files couldn't be read keep their place, as locked stand-ins
   // that are never saved, so the next save can't drop them from the book.
   const unreadable = o.unreadable || {}
@@ -3099,6 +3118,380 @@ $('#xpdf').onclick = (): void => void exportPdf()
 $('#xdocx').onclick = (): void => void exportDocx()
 $('#xtxt').onclick = (): void => void exportText()
 
+/* ---------- series ---------- */
+
+// A series folder holds glossary lists, cases and the series plot shared by
+// every book in it (see SeriesFile in core/model.ts). The main process decides
+// which folder each entry and case is saved in; the page only marks lists and
+// cases as shared.
+
+const serOpen = (): boolean => $('#serp').classList.contains('open')
+function openSeries(): void {
+  if (!data) return
+  closePanels()
+  renderSeries()
+  panel('serp', true)
+}
+$('#fseries').onclick = openSeries
+$('#xser').onclick = (): void => panel('serp', false)
+
+let seriesT = 0
+/** Save the series' name, plot and threads a moment after the last keystroke. */
+function seriesChanged(): void {
+  clearTimeout(seriesT)
+  seriesT = window.setTimeout(() => void saveSeriesInfo(), 600)
+}
+async function saveSeriesInfo(): Promise<void> {
+  clearTimeout(seriesT)
+  if (!series || series.problem) return
+  try {
+    series = await api.writeSeries({ title: series.title, arc: series.arc, threads: series.threads })
+    status('Saved series')
+  } catch (e) {
+    fail('Couldn’t save the series')(e)
+  }
+}
+
+function renderSeries(): void {
+  if (!data) return
+  const box = $('#serbody')
+  const copy = `<h3>Copy from another book</h3><p class="note">Copy glossary lists, their entries and case files from any ${APP_NAME} book into this one, once. Entries and cases already here by the same name are left alone. Later changes in either book stay in that book.</p><div class="badd"><button data-s="copy">Copy from a book…</button></div>`
+  if (!series) {
+    box.innerHTML =
+      `<p class="note">Put this book in a series to share its glossary lists (characters, places, terms…), case files and the series plot with the other books. Shared things live in a series folder, usually next to the book’s folder. Every book in the series sees the same entries, so a change made in one book shows in all of them.</p>` +
+      `<label class="f v"><span>Series name</span><input type="text" id="sname0" placeholder="e.g. The Hawk Files"></label>` +
+      `<div class="badd"><button data-s="start" class="pri">Start a series with this book</button><button data-s="join">Join a series…</button></div>` +
+      copy
+    return
+  }
+  if (series.problem) {
+    box.innerHTML = `<p class="note">${esc(series.problem)}</p><div class="badd"><button data-s="relink" class="pri">Find the series folder…</button></div>` + copy
+    return
+  }
+  const s = series
+  const books = s.books
+    .map(
+      (b) =>
+        `<li><span class="bt">${b.number}. ${esc(b.title || 'Untitled book')}</span>${
+          b.id === P().id ? '<span class="here">this book</span>' : `<button data-sopen="${esc(b.id)}">Open</button>`
+        }</li>`
+    )
+    .join('')
+  const lists = P()
+    .glossaries.map(
+      (g) =>
+        `<label class="f c"><input type="checkbox" data-slist="${esc(g.id)}"${g.series ? ' checked' : ''}><span>${esc(g.name)} <small>${entriesIn(g.id).length} ${entriesIn(g.id).length === 1 ? 'entry' : 'entries'}</small></span></label>`
+    )
+    .join('')
+  const cases = Object.values(data.cases)
+    .sort((a, b) => a.title.localeCompare(b.title))
+    .map((c) => `<label class="f c"><input type="checkbox" data-scase="${esc(c.id)}"${c.series ? ' checked' : ''}><span>${esc(c.title)} <small>${c.status}</small></span></label>`)
+    .join('')
+  const bookTitle = (id: string): string => s.books.find((b) => b.id === id)?.title || ''
+  const threads = s.threads
+    .map(
+      (t, i) =>
+        `<div class="sthread${t.status === 'resolved' ? ' resolved' : ''}"><div class="srow"><input type="text" data-tf="title" data-ti="${i}" value="${esc(t.title)}" placeholder="What is it? e.g. Who framed Tanner" aria-label="Plot thread"><select data-tf="status" data-ti="${i}" aria-label="Status"><option value="open"${
+          t.status === 'open' ? ' selected' : ''
+        }>Open</option><option value="resolved"${t.status === 'resolved' ? ' selected' : ''}>Resolved</option></select><button class="x" data-tdel="${i}" title="Remove" aria-label="Remove">×</button></div>` +
+        `<textarea data-tf="notes" data-ti="${i}" rows="2" placeholder="Where it stands, what pays it off" aria-label="Notes">${esc(t.notes)}</textarea>` +
+        (bookTitle(t.book) ? `<div class="from">From ${esc(bookTitle(t.book))}</div>` : '') +
+        `</div>`
+    )
+    .join('')
+  box.innerHTML =
+    `<label class="f v"><span>Series name</span><input type="text" id="sname" value="${esc(s.title)}"></label>` +
+    `<label class="f v"><span>This book’s number in the series</span><input type="number" id="snum" min="1" max="999" value="${P().series?.number ?? 1}"></label>` +
+    `<p class="note tiny">Series folder: ${esc(s.folder)}</p>` +
+    `<h3>Books</h3><ul class="sbooks">${books}</ul><div class="badd" style="margin-top:8px"><button data-s="next" class="pri">Start the next book…</button></div>` +
+    `<p class="note">The next book gets this book’s page setup, author and dictionary, the shared lists and cases, and empty copies of this book’s own lists.</p>` +
+    `<h3>Shared with the series</h3><div class="sshare">${lists || '<p class="note">No glossary lists.</p>'}${cases ? `<p class="note">Case files</p>${cases}` : ''}</div>` +
+    `<p class="note">Ticked lists and cases are kept in the series folder and every book sees them. Unticking one moves it back into this book only, and the other books stop seeing it.</p>` +
+    `<h3>Series plot</h3><label class="f v"><span>Where the series starts, where it’s headed</span><textarea id="sarc" rows="6">${esc(s.arc)}</textarea></label>` +
+    `<h3>Plot threads</h3><p class="note">Storylines that run across books: set up in one, paid off in a later one.</p>${threads}<div class="badd"><button data-s="thread">+ Add plot thread</button></div>` +
+    copy
+}
+
+$('#serbody').addEventListener('click', (ev) => {
+  const t = ev.target as HTMLElement
+  const b = t.closest('button') as HTMLButtonElement | null
+  if (!b) return
+  if (b.dataset.sopen) return void openSeriesBook(b.dataset.sopen)
+  if (b.dataset.tdel) return void removeThread(+b.dataset.tdel)
+  switch (b.dataset.s) {
+    case 'start':
+      return void startSeries($<HTMLInputElement>('#sname0').value)
+    case 'join':
+      return void joinSeries()
+    case 'relink':
+      return void joinSeries()
+    case 'next':
+      return void nextBook()
+    case 'copy':
+      return void copyFromBook()
+    case 'thread':
+      if (!series) return
+      series.threads.push(newThread('', P().id))
+      renderSeries()
+      $<HTMLInputElement>(`[data-tf="title"][data-ti="${series.threads.length - 1}"]`).focus()
+      return seriesChanged()
+  }
+})
+$('#serbody').addEventListener('input', (ev) => {
+  const t = ev.target as HTMLInputElement
+  if (!series) return
+  if (t.id === 'sname') return ((series.title = t.value), seriesChanged())
+  if (t.id === 'sarc') return ((series.arc = t.value), seriesChanged())
+  if (t.id === 'snum' && P().series) {
+    const n = Math.round(+t.value)
+    if (n >= 1 && n <= 999) {
+      P().series!.number = n
+      projectChanged()
+    }
+    return
+  }
+  const i = t.dataset.ti
+  if (i != null && series.threads[+i]) {
+    const th = series.threads[+i]
+    if (t.dataset.tf === 'title') th.title = t.value
+    else if (t.dataset.tf === 'notes') th.notes = t.value
+    seriesChanged()
+  }
+})
+$('#serbody').addEventListener('change', (ev) => {
+  const t = ev.target as HTMLInputElement
+  if (t.dataset.slist) return void shareList(t.dataset.slist, t.checked)
+  if (t.dataset.scase) return void shareCase(t.dataset.scase, t.checked)
+  if (t.dataset.tf === 'status' && series) {
+    const th = series.threads[+t.dataset.ti!]
+    if (th) th.status = t.value === 'resolved' ? 'resolved' : 'open'
+    renderSeries()
+    seriesChanged()
+  }
+  if (t.id === 'snum') renderSeries()
+})
+
+async function removeThread(i: number): Promise<void> {
+  const th = series?.threads[i]
+  if (!th) return
+  if (th.title.trim() || th.notes.trim()) {
+    if ((await ask(`Remove the plot thread “${th.title || 'Untitled'}”? This can’t be undone.`, 'Remove')) === null) return
+  }
+  series!.threads.splice(i, 1)
+  renderSeries()
+  await saveSeriesInfo()
+}
+
+/** Share a glossary list with the series, or keep it in this book only. Its entries move when the book saves. */
+async function shareList(id: string, on: boolean): Promise<void> {
+  const g = P().glossaries.find((x) => x.id === id)
+  if (!g || !series || series.problem || !!g.series === on) return
+  if (!on) {
+    const ok = await ask(
+      `Keep “${g.name}” in this book only? Its ${entriesIn(id).length} entries move into this book’s folder, and the other books in the series stop seeing the list.`,
+      'Keep in this book'
+    )
+    if (ok === null) return void renderSeries()
+  }
+  await structural(on ? 'share list' : 'unshare list', () => {
+    if (on) g.series = true
+    else delete g.series
+  })
+  projectChanged()
+  await saveNow()
+  renderGlossary()
+  renderSeries()
+}
+
+/** Share a case with the series, or keep it in this book only. */
+async function shareCase(id: string, on: boolean): Promise<void> {
+  const c = data?.cases[id]
+  if (!c || !series || series.problem || !!c.series === on) return
+  const next: CaseFile = { ...c }
+  if (on) next.series = true
+  else delete next.series
+  data!.cases[id] = next
+  dirtyCases.add(id)
+  await saveNow()
+  renderCases()
+  renderSeries()
+}
+
+/** After linking or relinking a series, read the book again so the series' lists and cases show. */
+async function reloadWithSeries(): Promise<void> {
+  if (!(await saveNow())) return void toast(`Couldn’t save the book: ${saveError}`)
+  const o = await api.reloadBook().catch(fail('Couldn’t read the book again'))
+  if (!o) return
+  load(o)
+  await mergeSameNamedLists()
+  openSeries()
+}
+
+async function startSeries(title = ''): Promise<void> {
+  if (!data) return
+  let name = title.trim()
+  if (!name) {
+    const a = await ask('What is the series called? You’ll choose where to keep its folder next.', 'Next', { input: '', label: 'Series name' })
+    if (a === null) return
+    name = a.trim() || `${P().title} series`
+  }
+  if (!(await saveNow())) return void toast(`Couldn’t save the book: ${saveError}`)
+  const link = await api.seriesCreate(name).catch(fail('Couldn’t create the series'))
+  if (!link) return
+  P().series = link
+  // A series is mostly about a shared cast and world: share every list to start
+  // with. Cases usually belong to one book, so they stay put unless ticked.
+  for (const g of P().glossaries) g.series = true
+  projectChanged()
+  await reloadWithSeries()
+  toast(`“${name}” started. This book’s glossary lists are now shared with the series; untick any that belong to this book only.`)
+}
+
+async function joinSeries(): Promise<void> {
+  if (!data) return
+  if (!(await saveNow())) return void toast(`Couldn’t save the book: ${saveError}`)
+  const link = await api.seriesPick().catch(fail('Couldn’t use that series'))
+  if (!link) return
+  const relink = !!P().series
+  P().series = link
+  projectChanged()
+  await reloadWithSeries()
+  if (series && !series.problem) toast(relink ? `Found “${series.title}” again.` : `This book is now book ${link.number} of “${series.title}”.`)
+}
+
+/**
+ * When a book joins a series, its own list called, say, "Characters" and the
+ * series' "Characters" become one list: the book's entries move into the
+ * series' list. Entries with a name the series list already has are kept, and named.
+ */
+async function mergeSameNamedLists(): Promise<void> {
+  if (!data) return
+  const key = (n: string): string => n.trim().toLowerCase()
+  const shared = P().glossaries.filter((g) => g.series)
+  const pairs = P()
+    .glossaries.filter((g) => !g.series)
+    .map((g) => [g, shared.find((x) => key(x.name) === key(g.name))] as const)
+    .filter((p) => p[1])
+  if (!pairs.length) return
+  const dupes: string[] = []
+  let moved = 0
+  await structural('merge lists into the series', () => {
+    for (const [own, sh] of pairs) {
+      const have = new Set(entriesIn(sh!.id).map((e) => key(e.name)))
+      for (const e of entriesIn(own.id)) {
+        if (e.name.trim() && have.has(key(e.name))) dupes.push(e.name)
+        data!.entries[e.id] = { ...e, list: sh!.id }
+        dirtyEntries.add(e.id)
+        moved++
+      }
+      P().glossaries = P().glossaries.filter((g) => g.id !== own.id)
+    }
+  })
+  projectChanged()
+  await saveNow()
+  refreshMatcher()
+  renderGlossary()
+  syncEntryLists()
+  renderRef()
+  toast(
+    `Merged ${pairs.length} list(s) with the series’ lists of the same name (${moved} entries).` +
+      (dupes.length ? ` These names are now in a list twice; check them: ${[...new Set(dupes)].slice(0, 8).join(', ')}.` : ''),
+    undoStruct
+  )
+}
+
+async function openSeriesBook(id: string): Promise<void> {
+  if (!(await guard())) return
+  const o = await api.seriesOpenBook(id).catch(fail('Couldn’t open the book'))
+  if (o) load(o)
+}
+
+async function nextBook(title = ''): Promise<void> {
+  if (!data || !series || series.problem) return
+  let name = title.trim()
+  if (!name) {
+    const a = await ask('What is the next book called? You’ll choose where to save it next.', 'Next', { input: 'Untitled book', label: 'Title' })
+    if (a === null) return
+    name = a.trim() || 'Untitled book'
+  }
+  if (!(await guard())) return
+  const d = newProject(name, P().author)
+  d.project.settings = JSON.parse(JSON.stringify(P().settings))
+  d.project.view = { ...P().view }
+  d.project.target = P().target
+  d.project.dictionary = [...P().dictionary]
+  d.project.glossaries = P().glossaries.map((g) => (g.series ? { ...g } : { id: newId(), name: g.name }))
+  const o = await api.seriesNextBook(d).catch(fail('Couldn’t create the book'))
+  if (!o) return
+  load(o)
+  toast(`“${name}” is book ${o.project.series?.number ?? ''} of “${o.series?.title ?? 'the series'}”.`)
+}
+
+/** Copy lists, entries and cases from another book into this one, once. */
+async function copyFromBook(): Promise<void> {
+  if (!data) return
+  const lib = await api.readLibrary().catch(fail('Couldn’t read that book'))
+  if (!lib || !data) return
+  const key = (n: string): string => n.trim().toLowerCase()
+  let entries = 0
+  let cases = 0
+  let skipped = 0
+  await structural('copy from a book', () => {
+    const listFor = new Map<string, string>()
+    for (const g of lib.glossaries) {
+      const here = P().glossaries.find((x) => key(x.name) === key(g.name))
+      if (here) listFor.set(g.id, here.id)
+      else {
+        const id = newId()
+        P().glossaries.push({ id, name: g.name })
+        listFor.set(g.id, id)
+      }
+    }
+    const idFor = new Map<string, string>()
+    for (const e of lib.entries) {
+      const list = listFor.get(e.list)
+      if (!list) continue
+      const same = Object.values(data!.entries).find((x) => x.list === list && key(x.name) === key(e.name) && e.name.trim())
+      if (same || data!.entries[e.id]) {
+        idFor.set(e.id, same?.id || e.id)
+        skipped++
+        continue
+      }
+      const copy: GlossaryEntry = { ...e, id: newId(), list, aliases: [...e.aliases], updated: new Date().toISOString() }
+      data!.entries[copy.id] = copy
+      dirtyEntries.add(copy.id)
+      idFor.set(e.id, copy.id)
+      entries++
+    }
+    for (const c of lib.cases) {
+      if (data!.cases[c.id] || Object.values(data!.cases).some((x) => key(x.title) === key(c.title))) {
+        skipped++
+        continue
+      }
+      // Scene references point into the other book, so they are left out.
+      const copy: CaseFile = JSON.parse(JSON.stringify(c))
+      copy.id = newId()
+      delete copy.series
+      copy.suspects = copy.suspects.map((s) => ({ ...s, entry: idFor.get(s.entry) || '' }))
+      copy.evidence = copy.evidence.map((x) => ({ ...x, scene: '' }))
+      copy.clues = copy.clues.map((x) => ({ ...x, planted: '', revealed: '' }))
+      copy.timeline = copy.timeline.map((x) => ({ ...x, scene: '' }))
+      copy.updated = new Date().toISOString()
+      data!.cases[copy.id] = copy
+      dirtyCases.add(copy.id)
+      cases++
+    }
+  })
+  projectChanged()
+  refreshMatcher()
+  renderGlossary()
+  renderCases()
+  syncEntryLists()
+  renderRef()
+  if (serOpen()) renderSeries()
+  toast(`Copied ${entries} entries and ${cases} cases from “${lib.title}”.${skipped ? ` ${skipped} already here by name were left alone.` : ''}`, undoStruct)
+}
+
 /* ---------- menu ---------- */
 
 api.onMenu((a: MenuAction) => {
@@ -3123,6 +3516,8 @@ api.onMenu((a: MenuAction) => {
       return void connectClaude()
     case 'connect-ai':
       return void openAi()
+    case 'series':
+      return openSeries()
     case 'undo':
       return menuUndo(false)
     case 'redo':
@@ -3210,6 +3605,14 @@ if (api.testMode) (window as unknown as Record<string, unknown>).__galleyTest = 
   restoreSnap,
   exportManuscript,
   connectClaude: () => api.connectClaude(),
+  series: () => series,
+  startSeries: (title: string) => startSeries(title),
+  joinSeries,
+  nextBook: (title: string) => nextBook(title),
+  shareList: (id: string, on: boolean) => shareList(id, on),
+  shareCase: (id: string, on: boolean) => shareCase(id, on),
+  copyFromBook,
+  openSeriesBook,
   // Deletes without asking, for the tests.
   deleteSceneNow: (id: string) =>
     structural('delete scene', () => {
