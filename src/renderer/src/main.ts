@@ -96,6 +96,7 @@ const fPlugin = findPlugin()
 const proofer = new Proofer(new ProofWorker() as never, () => (cur.scene ? view : null))
 proofer.onError = (m) => console.warn('Spell check:', m)
 proofer.enabled = localStorage.getItem('galley:proof') !== 'off'
+proofer.swearLimit = () => (data ? S().swear : 0)
 let dirtyProject = false
 let PAGES: Page[] = []
 let REFS: BlockRef[] = []
@@ -471,7 +472,8 @@ const SPEC: [string, Field[]][] = [
       ['openerHead', 'Headers on chapter opening pages', 'chk'],
       ['openerFolio', 'Page numbers on chapter opening pages', 'chk']
     ]
-  ]
+  ],
+  ['Spelling and grammar check', [['swear', 'Flag swearing above, per 1,000 words (0: never)', 'num', { min: 0, max: 100, step: 1 }]]]
 ]
 const PROJECT_KEYS = new Set(['title', 'author', 'target'])
 
@@ -536,6 +538,7 @@ $('#form').addEventListener('input', (e) => {
   applyVars()
   projectChanged()
   if (k === 'font' || k === 'size') loadFont(S().font, S().size).then(render)
+  else if (k === 'swear') proofer.redraw()
   else schedule(80)
 })
 
@@ -2723,6 +2726,19 @@ function fGo(m: BookMatch): void {
   if (m.scene !== cur.scene) openScene(m.scene)
   view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, m.from, m.to)).scrollIntoView())
   fShow()
+  fReveal()
+}
+/** Scroll the current match into view. ProseMirror's own scrollIntoView does nothing
+ *  while the focus is in the find bar, so do it here: leave it alone if it's
+ *  comfortably visible, otherwise bring it to the middle of the text column. */
+function fReveal(): void {
+  const el = view?.dom.querySelector<HTMLElement>('.fm.cur')
+  if (!el) return
+  const box = $('.writer').getBoundingClientRect()
+  const r = el.getBoundingClientRect()
+  const bar = $('#findbar').getBoundingClientRect()
+  const top = Math.max(box.top, bar.bottom) + 8
+  if (r.top < top || r.bottom > box.bottom - 24) el.scrollIntoView({ block: 'center', inline: 'nearest' })
 }
 // Where searching starts while the search is typed: the cursor when Find opened.
 let fAnchor = { scene: '', pos: 0 }
