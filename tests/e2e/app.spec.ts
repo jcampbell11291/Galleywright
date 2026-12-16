@@ -243,6 +243,34 @@ test('underlines spelling and grammar, fixes on click, and accepts glossary name
   await T('saveNow')
   const proj = JSON.parse(readFileSync(path.join(dir, 'The Ledger of Harrow City.galley', 'project.json'), 'utf8'))
   expect(proj.dictionary).toContain('Vorthane')
+
+  // Swearing: no flag for the odd swear word, only when the scene goes over the book's limit.
+  const setSwear = (v: number) =>
+    page.evaluate((v) => {
+      const el = document.getElementById('s-swear') as HTMLInputElement
+      el.value = String(v)
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }, v)
+  // (Rates are covered by the unit tests; this short scene is over 10 per 1,000 with five.)
+  await setSwear(0)
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('“What the hell, you bastard,” Nell said.')
+  await expect(page.locator('#ed .ProseMirror .pf.gr', { hasText: 'the the' })).toHaveCount(1)
+  await T('proofRun')
+  await expect(page.locator('#ed .ProseMirror .pf', { hasText: /hell|bastard/ })).toHaveCount(0)
+  await page.keyboard.type(' “Fuck. Shit. Damn it.”')
+  await T('proofRun')
+  await expect(page.locator('#ed .ProseMirror .pf', { hasText: /Fuck|Shit|Damn/ })).toHaveCount(0)
+  await setSwear(1)
+  await expect(page.locator('#ed .ProseMirror .pf.sw')).toHaveCount(5)
+  await page.locator('#ed .ProseMirror .pf.sw', { hasText: 'Fuck' }).click()
+  await expect(page.locator('#proofmenu')).toContainText('more than 1 per 1,000 words')
+  await page.keyboard.press('Escape')
+  await setSwear(0)
+  await expect(page.locator('#ed .ProseMirror .pf.sw')).toHaveCount(0)
+  await setSwear(10)
+  await T('saveNow')
+  expect(JSON.parse(readFileSync(path.join(dir, 'The Ledger of Harrow City.galley', 'project.json'), 'utf8')).settings.swear).toBe(10)
 })
 
 const BOOK = (): string => path.join(dir, 'The Ledger of Harrow City.galley')
@@ -448,6 +476,26 @@ test('Ctrl+F finds across scenes, Ctrl+H replaces, and one Ctrl+Z undoes Replace
   expect(await sceneText(s2)).toContain('Zephyr waited.')
   await page.click('#fclose')
   await expect(page.locator('#findbar')).toBeHidden()
+
+  // The match is scrolled into view, even though the focus stays in the find bar.
+  await T('openScene', s2, 0)
+  await page.keyboard.press('Control+End')
+  for (let i = 0; i < 40; i++) await page.keyboard.press('Enter')
+  await page.keyboard.type('Quillon was last.')
+  await page.keyboard.press('Control+Home')
+  await page.evaluate(() => (document.querySelector('.writer')!.scrollTop = 0))
+  await page.keyboard.press('Control+f')
+  await page.keyboard.type('quillon')
+  const hit = editor(page).locator('.fm.cur')
+  await expect(hit).toHaveText('Quillon')
+  await expect(page.locator('#fq')).toBeFocused()
+  await expect
+    .poll(async () => {
+      const [h, w] = await Promise.all([hit.boundingBox(), page.locator('.writer').boundingBox()])
+      return !!h && !!w && h.y >= w.y && h.y + h.height <= w.y + w.height
+    })
+    .toBe(true)
+  await page.keyboard.press('Escape')
 })
 
 test('exports one chapter or one scene from the File panel', async () => {

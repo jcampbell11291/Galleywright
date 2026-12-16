@@ -7,7 +7,9 @@ import type { ProofIn, ProofLint, ProofOut } from '../../editor/proof'
 const linter = new LocalLinter({ binary: binaryInlined })
 // Rules that misfire on fiction: long sentences are a style choice, numbers are
 // spelled out, and dialogue running across paragraphs leaves quotes open on purpose.
-const OFF = ['LongSentences', 'SpelledNumbers', 'UnclosedQuotes']
+// AvoidCurses flags every swear word; Galleywright's own check (swearIssues in
+// editor/proof.ts) warns only when a scene swears more than the book's limit.
+const OFF = ['LongSentences', 'SpelledNumbers', 'UnclosedQuotes', 'AvoidCurses']
 
 const ready = (async (): Promise<void> => {
   await linter.setup()
