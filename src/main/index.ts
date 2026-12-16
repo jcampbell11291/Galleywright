@@ -1,8 +1,10 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, shell, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, session, shell, type MenuItemConstructorOptions } from 'electron'
 import { promises as fs, watch, type FSWatcher } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { APP_NAME, ID_RE, PROJECT_EXT, migrateCase, migrateEntry, migrateProject, migrateScene, safeName, type CaseFile, type GlossaryEntry, type ProjectData, type ProjectFile, type SceneFile, type Snapshot } from '../core/model'
+import { lmStudioLink, mergeGeminiSettings, type AiConnection, type AiOptions } from '../shared/aiapps'
 import type { ExternalChange, MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
 import {
   assertBook,
@@ -329,7 +331,8 @@ function buildMenu(): void {
         { label: 'Take snapshot of this scene', accelerator: 'CmdOrCtrl+5', click: send('snapshot') },
         { label: 'Snapshots…', accelerator: 'CmdOrCtrl+Shift+5', click: send('snapshots') },
         { type: 'separator' },
-        { label: 'Connect Claude Desktop…', click: send('connect-claude') }
+        { label: 'Connect Claude Desktop…', click: send('connect-claude') },
+        { label: 'Connect other AI apps…', click: send('connect-ai') }
       ]
     },
     {
@@ -402,6 +405,74 @@ async function connectClaude(): Promise<{ ok: boolean; message: string; file: st
   return { ok: true, message: '', file: dst }
 }
 
+/* ---------- other AI apps (Gemini CLI, LM Studio, …) ---------- */
+
+/**
+ * How another AI app starts Galleywright's MCP server: this program with
+ * --mcp (no Node needed), or the plain server script for apps that prefer
+ * to run it with their own Node. The page turns these into each app's config.
+ */
+function aiConnection(): AiConnection {
+  const script = app.isPackaged ? path.join(process.resourcesPath, 'galleywright-mcp.mjs') : path.join(here, '../mcp/server/index.mjs')
+  // In development the program is electron itself, which needs the app's folder first.
+  const args = app.isPackaged ? ['--mcp'] : [app.getAppPath(), '--mcp']
+  return { command: process.execPath, args, script, book: projectDir || '' }
+}
+
+/** Only the book open now may be named; anything else from the page is ignored. */
+const aiOptions = (o: AiOptions | undefined): AiOptions => (o?.book && o.book === projectDir ? { book: projectDir } : {})
+
+/**
+ * Add Galleywright to Gemini CLI's user settings (~/.gemini/settings.json),
+ * keeping everything else in the file and a copy of the old file beside it.
+ */
+async function addToGemini(o?: AiOptions): Promise<string> {
+  const file = testDir ? path.join(testDir, '.gemini', 'settings.json') : path.join(os.homedir(), '.gemini', 'settings.json')
+  let old = ''
+  try {
+    old = await fs.readFile(file, 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+  }
+  let next: string
+  try {
+    next = mergeGeminiSettings(old, aiConnection(), aiOptions(o))
+  } catch {
+    throw new Error(`Couldn’t read ${file} (it may have comments in it). Add the command shown instead.`)
+  }
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  if (old) await fs.writeFile(file + '.before-galleywright', old)
+  await writeAtomic(file, next)
+  return file
+}
+
+/**
+ * `Galleywright --mcp`: serve the book tools over stdin/stdout for an AI app
+ * and open no window. The installed app can't be run as plain Node (its
+ * runAsNode fuse is off), so this is how apps without Node, or without
+ * Claude Desktop's bundled one, start the server. It runs beside the open
+ * app without taking its single-instance lock, keeps Chromium's own session
+ * files in a temporary folder so the two never share them, and quits when
+ * the AI app closes the pipe. It runs the same script that apps with Node
+ * use, which ships beside app.asar (electron-builder leaves out/mcp out of
+ * the archive).
+ */
+async function runMcp(): Promise<void> {
+  app.disableHardwareAcceleration()
+  app.dock?.hide()
+  // Read the app's recent books from its real data folder before moving Chromium's files aside.
+  process.env.GALLEY_USERDATA ||= app.getPath('userData')
+  app.setPath('sessionData', path.join(os.tmpdir(), 'galleywright-mcp-session'))
+  process.env.GALLEY_MCP_NO_START = '1'
+  try {
+    const mod = (await import(pathToFileURL(aiConnection().script).href)) as { startStdio(onClose?: () => void): Promise<void> }
+    await mod.startStdio(() => app.exit(0))
+  } catch (e) {
+    process.stderr.write(`Galleywright MCP server failed to start: ${(e as Error)?.stack || e}\n`)
+    app.exit(1)
+  }
+}
+
 /* ---------- PDF ---------- */
 
 async function renderPdf(req: PdfRequest): Promise<Uint8Array> {
@@ -436,6 +507,15 @@ function handlers(): void {
   ipcMain.handle('snap:write', async (_e, snap: Snapshot) => writeSnapshot(await requireProject(), snap))
   ipcMain.handle('snap:trash', async (_e, scene: string, id: string) => trashSnapshot(await requireProject(), scene, id))
   ipcMain.handle('claude:connect', () => connectClaude())
+  ipcMain.handle('ai:connection', () => aiConnection())
+  ipcMain.handle('ai:add-gemini', (_e, o?: AiOptions) => addToGemini(o))
+  ipcMain.handle('ai:open-lmstudio', async (_e, o?: AiOptions) => {
+    const link = lmStudioLink(aiConnection(), aiOptions(o))
+    if (testDir) return link
+    await shell.openExternal(link)
+    return link
+  })
+  ipcMain.handle('ai:copy', (_e, text: string) => clipboard.writeText(String(text)))
   ipcMain.handle('project:create', async (_e, data: ProjectData): Promise<OpenedProject | null> => {
     const name = safeName(data.project.title) + PROJECT_EXT
     let dir: string | null
@@ -540,7 +620,8 @@ function handlers(): void {
 
 /* ---------- start ---------- */
 
-if (!app.requestSingleInstanceLock()) app.quit()
+if (process.argv.includes('--mcp')) void runMcp()
+else if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => {
     if (win) {

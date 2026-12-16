@@ -1,12 +1,15 @@
-// What Claude can do with a Galleywright book through the MCP server. Each
-// call reads the files fresh, so it sees whatever the app last saved, and
-// every scene Claude changes gets a snapshot first, so the writer can compare
-// and restore. Nothing here deletes anything.
+// What an AI assistant (Claude Desktop, Gemini CLI, LM Studio…) can do with a
+// Galleywright book through the MCP server. Each call reads the files fresh,
+// so it sees whatever the app last saved, and every scene the assistant
+// changes gets a snapshot first, so the writer can compare and restore.
+// Nothing here deletes anything.
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
   ID_RE,
+  agentLabel,
+  agentName,
   chapterLabel,
   docText,
   mentions,
@@ -45,7 +48,40 @@ export function appDataDir(): string {
   return path.join(base, 'Galleywright')
 }
 
-/** A folder the person chose in Claude Desktop's settings for this extension, if any. */
+/* ---------- which assistant is calling ---------- */
+
+let agent = 'Claude'
+
+/** The assistant's name, shown on its comments and snapshots in the app. */
+export const agentNow = (): string => agent
+
+/**
+ * Name the assistant from what its app reports when it connects (MCP
+ * clientInfo), unless GALLEY_AI_NAME names it. Unknown apps get their own
+ * reported name, tidied, or "AI assistant".
+ */
+export function setAgentFromClient(clientName?: string, clientTitle?: string): string {
+  const forced = agentName(process.env.GALLEY_AI_NAME)
+  if (forced) return (agent = forced)
+  const n = (clientName || '').toLowerCase()
+  const known: [RegExp, string][] = [
+    [/claude/, 'Claude'],
+    [/gemini/, 'Gemini'],
+    [/lm[\s-]?studio|lmstudio/, 'LM Studio'],
+    [/chatgpt|openai|codex/, 'ChatGPT'],
+    [/copilot|visual studio code|vscode/, 'Copilot'],
+    [/cursor/, 'Cursor'],
+    [/jan\b/, 'Jan'],
+    [/msty/, 'Msty'],
+    [/anythingllm/, 'AnythingLLM'],
+    [/ollama/, 'Ollama'],
+    [/goose/, 'Goose']
+  ]
+  for (const [re, label] of known) if (re.test(n)) return (agent = label)
+  return (agent = agentName(clientTitle) || agentName(clientName) || 'AI assistant')
+}
+
+/** A folder the person chose for this server (Claude Desktop's extension settings, --book, or GALLEY_BOOK), if any. */
 const configured = (): string => {
   const v = (process.env.GALLEY_BOOK || '').trim()
   return v && !v.startsWith('${') ? v : ''
@@ -57,7 +93,7 @@ export interface BookRef {
   opened: string
 }
 
-/** Books Claude may open: the configured folder, and the app's recent books that still exist. */
+/** Books the assistant may open: the configured folder, and the app's recent books that still exist. */
 export async function listBooks(): Promise<BookRef[]> {
   const out: BookRef[] = []
   const conf = configured()
@@ -95,7 +131,7 @@ async function titleOf(dir: string): Promise<string> {
 export async function resolveBook(book?: string): Promise<string> {
   const books = await listBooks()
   if (!books.length)
-    throw new Error('No Galleywright book found. Open your book in Galleywright once (so it appears in its recent books), or choose the book folder in this extension’s settings in Claude Desktop.')
+    throw new Error('No Galleywright book found. Open your book in Galleywright once (so it appears in its recent books), or set the book folder in your AI app’s settings for Galleywright (see “Connect other AI apps” in Galleywright).')
   if (!book?.trim()) return books[0].path
   const q = book.trim().toLowerCase()
   const hit = books.find((b) => b.path.toLowerCase() === q) || books.find((b) => b.title.toLowerCase() === q) || books.find((b) => b.title.toLowerCase().includes(q))
@@ -191,7 +227,7 @@ function sceneText(d: ProjectData, ch: ChapterEntry, scene: SceneFile, index: nu
     out.push('', '--- Margin comments ---')
     for (const c of scene.comments) {
       const q = quotes.get(c.id)
-      out.push(`- (${c.author === 'claude' ? 'Claude' : 'Author'}) on “${q ? q.slice(0, 120) : '(text deleted)'}”: ${c.text || '(empty)'}`)
+      out.push(`- (${c.author === 'claude' ? agentLabel(c) : 'Author'}) on “${q ? q.slice(0, 120) : '(text deleted)'}”: ${c.text || '(empty)'}`)
     }
   }
   return out.join('\n')
@@ -242,14 +278,15 @@ export async function search(query: string, opts: { regex?: boolean; book?: stri
 /* ---------- changing scenes ---------- */
 
 /**
- * Keep a copy of the scene before Claude changes it. One copy covers a run of
- * edits: a new one is taken only if Claude's last copy is over 30 minutes old.
+ * Keep a copy of the scene before the assistant changes it. One copy covers a
+ * run of edits: a new one is taken only if that assistant's last copy is over
+ * 30 minutes old.
  */
 async function guard(dir: string, scene: SceneFile, why: string): Promise<void> {
   const list = await listSnapshots(dir, scene.id)
   const last = list[0]
-  if (last && last.by === 'claude' && Date.now() - Date.parse(last.created) < 30 * 60 * 1000) return
-  await writeSnapshot(dir, newSnapshot(scene, `Before Claude ${why}`, 'claude'))
+  if (last && last.by === 'claude' && (last.agent || 'Claude') === agent && Date.now() - Date.parse(last.created) < 30 * 60 * 1000) return
+  await writeSnapshot(dir, newSnapshot(scene, `Before ${agent} ${why}`, 'claude', agent))
 }
 
 async function saveScene(dir: string, s: SceneFile): Promise<void> {
@@ -311,7 +348,7 @@ export async function addComment(a: { scene: string; quote: string; comment: str
   if (!a.comment.trim()) throw new Error('The comment is empty.')
   const id = newId()
   scene.doc = markComment(scene.doc, a.quote, id)
-  scene.comments.push({ id, text: a.comment.trim(), author: 'claude', created: now() })
+  scene.comments.push({ id, text: a.comment.trim(), author: 'claude', agent, created: now() })
   await saveScene(d.dir, scene)
   return `Added a margin comment in scene ${refOf(d.project.binder, scene.id)}.`
 }
@@ -319,7 +356,7 @@ export async function addComment(a: { scene: string; quote: string; comment: str
 export async function snapshot(a: { scene: string; name?: string; book?: string }): Promise<string> {
   const d = await load(a.book)
   const { scene } = findScene(d, a.scene)
-  const snap = newSnapshot(scene, a.name || 'Snapshot by Claude', 'claude')
+  const snap = newSnapshot(scene, a.name || `Snapshot by ${agent}`, 'claude', agent)
   await writeSnapshot(d.dir, snap)
   return `Saved a snapshot of scene ${refOf(d.project.binder, scene.id)}.`
 }
@@ -329,7 +366,7 @@ export async function snapshots(a: { scene: string; book?: string }): Promise<st
   const { scene } = findScene(d, a.scene)
   const list = await listSnapshots(d.dir, scene.id)
   if (!list.length) return 'This scene has no snapshots.'
-  return list.map((s) => `- ${s.created} · ${s.name || 'Untitled'} · ${s.words} words · by ${s.by === 'claude' ? 'Claude' : 'the author'}`).join('\n')
+  return list.map((s) => `- ${s.created} · ${s.name || 'Untitled'} · ${s.words} words · by ${s.by === 'claude' ? agentLabel(s) : 'the author'}`).join('\n')
 }
 
 /* ---------- glossary ---------- */

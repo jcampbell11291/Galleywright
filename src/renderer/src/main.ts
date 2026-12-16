@@ -11,6 +11,7 @@ import {
   mentions,
   mergeProject,
   newSnapshot,
+  agentLabel,
   docText,
   newCase,
   newChapter,
@@ -66,6 +67,7 @@ import { buildDocx, buildText } from '../../export/docx'
 import { buildManuscript, DEFAULT_MS, type ManuscriptInfo } from '../../export/manuscript'
 import { compareParas, diffStats } from '../../core/diff'
 import type { ExternalChange, MenuAction, OpenedProject } from '../../shared/api'
+import { AI_APPS, configFor, type AiApp, type AiConnection, type AiOptions } from '../../shared/aiapps'
 import { loadFont } from './fonts'
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string): T => document.querySelector(s) as T
@@ -667,7 +669,7 @@ function renderRail(): void {
   const focused = (document.activeElement as HTMLElement | null)?.closest?.('.ccard')?.getAttribute('data-cid')
   const cards = sc.comments.map((c) => {
     const when = new Date(c.created).toLocaleDateString([], { month: 'short', day: 'numeric' })
-    return `<div class="ccard${c.id === activeComment ? ' active' : ''}${c.author === 'claude' ? ' claude' : ''}${at.has(c.id) ? '' : ' orphan'}" data-cid="${esc(c.id)}"><div class="who"><span>${c.author === 'claude' ? 'Claude' : 'You'}${at.has(c.id) ? '' : ' · text deleted'}</span><span>${when}</span></div><textarea rows="1" aria-label="Comment">${esc(c.text)}</textarea><div class="acts"><button data-done="${esc(c.id)}" title="Resolve and remove this comment">Done</button></div></div>`
+    return `<div class="ccard${c.id === activeComment ? ' active' : ''}${c.author === 'claude' ? ' claude' : ''}${at.has(c.id) ? '' : ' orphan'}" data-cid="${esc(c.id)}"><div class="who"><span>${c.author === 'claude' ? esc(agentLabel(c)) : 'You'}${at.has(c.id) ? '' : ' · text deleted'}</span><span>${when}</span></div><textarea rows="1" aria-label="Comment">${esc(c.text)}</textarea><div class="acts"><button data-done="${esc(c.id)}" title="Resolve and remove this comment">Done</button></div></div>`
   })
   // Keep the card being typed in, so its cursor isn't lost.
   const shown = Array.from(rail.querySelectorAll<HTMLElement>('.ccard')).map((e) => e.dataset.cid).join()
@@ -2127,7 +2129,7 @@ const panel = (id: string, on: boolean): void => {
   $('#' + id).classList.toggle('open', on)
 }
 const closePanels = (): void => {
-  ;['setup', 'filep', 'casep', 'snapp', 'msp'].forEach((p) => panel(p, false))
+  ;['setup', 'filep', 'casep', 'snapp', 'msp', 'aip'].forEach((p) => panel(p, false))
   if (!refPinned()) panel('refp', false)
 }
 $('#bsetup').onclick = (): void => {
@@ -2175,7 +2177,7 @@ async function renderSnaps(): Promise<void> {
     ? snapList
         .map(
           (x) =>
-            `<li><div><b>${esc(x.name || 'Snapshot')}</b><small>${esc(fmtWhen(x.created))} · ${x.words.toLocaleString()} words${x.by === 'claude' ? ' · by Claude' : ''}</small></div><button data-sncmp="${esc(x.id)}">Compare</button><button data-snrst="${esc(x.id)}">Restore</button><button data-sndel="${esc(x.id)}" aria-label="Delete snapshot" title="Delete snapshot">×</button></li>`
+            `<li><div><b>${esc(x.name || 'Snapshot')}</b><small>${esc(fmtWhen(x.created))} · ${x.words.toLocaleString()} words${x.by === 'claude' ? ' · by ' + esc(agentLabel(x)) : ''}</small></div><button data-sncmp="${esc(x.id)}">Compare</button><button data-snrst="${esc(x.id)}">Restore</button><button data-sndel="${esc(x.id)}" aria-label="Delete snapshot" title="Delete snapshot">×</button></li>`
         )
         .join('')
     : '<li class="note">No snapshots of this scene yet.</li>'
@@ -2340,13 +2342,78 @@ async function connectClaude(): Promise<void> {
 }
 $('#fclaude').onclick = (): void => void connectClaude()
 
-/* ---------- changes Claude makes (through Claude Desktop) ---------- */
+/* ---------- other AI apps (Gemini CLI, LM Studio, …) ---------- */
 
-api.onExternal((c) => void onExternal(c).catch((e) => console.error('Outside change', e)))
+let aiConn: AiConnection | null = null
+$<HTMLSelectElement>('#aiapp').innerHTML = AI_APPS.map((a) => `<option value="${a.id}">${esc(a.label)}</option>`).join('')
+const aiOpts = (): AiOptions => (aiConn?.book && $<HTMLInputElement>('#aibook').checked ? { book: aiConn.book } : {})
+function showAi(): void {
+  if (!aiConn) return
+  const app = $<HTMLSelectElement>('#aiapp').value as AiApp
+  const c = configFor(app, aiConn, aiOpts())
+  $('#aihow').textContent = c.how
+  $<HTMLTextAreaElement>('#aitext').value = c.text
+  $<HTMLInputElement>('#aibook').disabled = !aiConn.book
+  const add = $('#aiadd')
+  add.hidden = app !== 'gemini' && app !== 'lmstudio'
+  add.textContent = app === 'gemini' ? 'Add to Gemini CLI' : 'Add to LM Studio'
+  $('#aidone').textContent = ''
+}
+async function openAi(): Promise<void> {
+  aiConn = await api.aiConnection().catch((e) => (fail('Couldn’t find the server')(e), null))
+  if (!aiConn) return
+  closePanels()
+  showAi()
+  panel('aip', true)
+}
+$('#fai').onclick = (): void => void openAi()
+$('#xai').onclick = (): void => panel('aip', false)
+$('#aiapp').onchange = showAi
+$('#aibook').onchange = showAi
+$('#aicopy').onclick = (): void =>
+  void api.copyText($<HTMLTextAreaElement>('#aitext').value).then(() => ($('#aidone').textContent = 'Copied.'), fail('Couldn’t copy'))
+$('#aiadd').onclick = async (): Promise<void> => {
+  const app = $<HTMLSelectElement>('#aiapp').value
+  try {
+    if (app === 'gemini') {
+      const file = await api.addToGemini(aiOpts())
+      $('#aidone').textContent = `Added to ${file}. Start gemini (or restart it) and type /mcp to check.`
+    } else {
+      await api.openLmStudio(aiOpts())
+      $('#aidone').textContent = 'LM Studio should now ask to add Galleywright. If nothing happened, copy the text above into its mcp.json.'
+    }
+  } catch (e) {
+    fail('Couldn’t add Galleywright')(e)
+  }
+}
+
+/* ---------- changes an AI assistant makes (Claude Desktop, Gemini CLI, …) ---------- */
+
+/** The assistant that last changed the book, for messages about changes that don't record who made them. */
+let lastAgent = ''
+/**
+ * Which assistant changed a scene: the newer of its latest assistant snapshot
+ * (taken before each run of edits) and its latest assistant comment.
+ */
+async function whoChanged(sc: SceneFile): Promise<string> {
+  const snap = (await api.listSnapshots(sc.id).catch(() => [] as SnapshotInfo[])).find((x) => x.by === 'claude')
+  const note = sc.comments.filter((x) => x.author === 'claude').sort((a, b) => b.created.localeCompare(a.created))[0]
+  const pick = snap && (!note || snap.created >= note.created) ? snap : note
+  if (pick) lastAgent = agentLabel(pick)
+  return lastAgent || 'Your AI assistant'
+}
+const someone = (): string => lastAgent || 'Your AI assistant'
+
+// One change at a time, in the order they came: handling one can wait on the
+// disk, and a later change to the same scene must not land before it.
+let externalQueue: Promise<void> = Promise.resolve()
+api.onExternal((c) => {
+  externalQueue = externalQueue.then(() => onExternal(c)).catch((e) => console.error('Outside change', e))
+})
 async function onExternal(c: ExternalChange): Promise<void> {
   if (!data) return
   const d = data
-  // An earlier structural undo could otherwise remove what Claude added.
+  // An earlier structural undo could otherwise remove what the assistant added.
   if (c.kind !== 'scene' && c.kind !== 'snapshot') {
     structUndo.length = 0
     structRedo.length = 0
@@ -2361,11 +2428,13 @@ async function onExternal(c: ExternalChange): Promise<void> {
         renderTree()
         return
       }
+      const who = await whoChanged(c.value)
+      if (data !== d) return
       if (dirtyScenes.has(c.id)) {
         // Both changed it at once: what's on screen wins (it saves next), and
-        // Claude's version is kept as a snapshot to compare and take from.
-        await api.writeSnapshot(newSnapshot(c.value, 'Claude’s version (you were typing in this scene at the same time)', 'claude')).catch(fail('Couldn’t keep Claude’s version'))
-        toast(`Claude changed “${sceneLabel(sc, 0)}” while you were typing in it. Your text stays; Claude’s version is in this scene’s Snapshots.`)
+        // the assistant's version is kept as a snapshot to compare and take from.
+        await api.writeSnapshot(newSnapshot(c.value, `${who}’s version (you were typing in this scene at the same time)`, 'claude', who)).catch(fail(`Couldn’t keep ${who}’s version`))
+        toast(`${who} changed “${sceneLabel(sc, 0)}” while you were typing in it. Your text stays; ${who}’s version is in this scene’s Snapshots.`)
         return
       }
       sc.title = c.value.title
@@ -2380,7 +2449,7 @@ async function onExternal(c: ExternalChange): Promise<void> {
       renderTree()
       wordsFoot()
       schedule()
-      toast(`Claude changed “${sceneLabel(sc, 0)}”.${c.id === cur.scene ? ' Ctrl+Z undoes it.' : ''}`)
+      toast(`${who} changed “${sceneLabel(sc, 0)}”.${c.id === cur.scene ? ' Ctrl+Z undoes it.' : ''}`)
       return
     }
     case 'project': {
@@ -2395,11 +2464,11 @@ async function onExternal(c: ExternalChange): Promise<void> {
       renderGlossary()
       syncEntryLists()
       renderRef()
-      if (JSON.stringify(P().binder) !== before) toast('Claude added to the book.')
+      if (JSON.stringify(P().binder) !== before) toast(`${someone()} added to the book.`)
       return
     }
     case 'entry': {
-      if (dirtyEntries.has(c.id)) return void toast(`Claude changed the glossary entry “${c.value.name}” while you were editing it; your version stays.`)
+      if (dirtyEntries.has(c.id)) return void toast(`${someone()} changed the glossary entry “${c.value.name}” while you were editing it; your version stays.`)
       d.entries[c.id] = c.value
       refreshMatcher()
       renderGlossary()
@@ -2408,7 +2477,7 @@ async function onExternal(c: ExternalChange): Promise<void> {
       return
     }
     case 'case': {
-      if (dirtyCases.has(c.id)) return void toast(`Claude changed the case “${c.value.title}” while you were editing it; your version stays.`)
+      if (dirtyCases.has(c.id)) return void toast(`${someone()} changed the case “${c.value.title}” while you were editing it; your version stays.`)
       d.cases[c.id] = c.value
       renderCases()
       if (curCase === c.id) renderCaseForm()
@@ -3050,6 +3119,8 @@ api.onMenu((a: MenuAction) => {
       return openManuscript()
     case 'connect-claude':
       return void connectClaude()
+    case 'connect-ai':
+      return void openAi()
     case 'undo':
       return menuUndo(false)
     case 'redo':

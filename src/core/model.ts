@@ -138,8 +138,13 @@ export interface DocJSON {
 export interface SceneComment {
   id: string
   text: string
-  /** 'me' for the writer, 'claude' for notes Claude adds. */
+  /**
+   * 'me' for the writer, 'claude' for notes an AI assistant adds through the
+   * MCP server (Claude or another app; the value predates the others).
+   */
   author: 'me' | 'claude'
+  /** Which assistant added it, e.g. "Gemini". Missing means Claude. */
+  agent?: string
   created: string
 }
 
@@ -167,17 +172,27 @@ export interface Snapshot {
   /** What the writer called it, e.g. "Before cutting the raid". */
   name: string
   created: string
-  /** Who took it: the writer, or Claude (automatically, before it edits a scene). */
+  /** Who took it: the writer, or an AI assistant (automatically, before it edits a scene). */
   by: 'me' | 'claude'
+  /** Which assistant took it, e.g. "Gemini". Missing means Claude. */
+  agent?: string
   words: number
   doc: DocJSON
 }
 
 export type SnapshotInfo = Omit<Snapshot, 'doc'>
 
-export function newSnapshot(scene: SceneFile, name: string, by: Snapshot['by'] = 'me'): Snapshot {
-  return { schema: SCHEMA, id: newId(), scene: scene.id, name, created: now(), by, words: sceneWords(scene), doc: JSON.parse(JSON.stringify(scene.doc)) }
+export function newSnapshot(scene: SceneFile, name: string, by: Snapshot['by'] = 'me', agent?: string): Snapshot {
+  const s: Snapshot = { schema: SCHEMA, id: newId(), scene: scene.id, name, created: now(), by, words: sceneWords(scene), doc: JSON.parse(JSON.stringify(scene.doc)) }
+  if (by === 'claude' && agent) s.agent = agent
+  return s
 }
+
+/** An assistant's name as stored: short, one line, or nothing. */
+export const agentName = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.replace(/\s+/g, ' ').trim().slice(0, 40) : undefined)
+
+/** Who to name for a comment or snapshot an assistant made. */
+export const agentLabel = (x: { agent?: string }): string => x.agent || 'Claude'
 
 export function migrateSnapshot(raw: unknown, scene: string, id: string): Snapshot {
   const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<Snapshot>
@@ -189,6 +204,7 @@ export function migrateSnapshot(raw: unknown, scene: string, id: string): Snapsh
     name: typeof s.name === 'string' ? s.name.slice(0, 200) : '',
     created: typeof s.created === 'string' ? s.created : now(),
     by: s.by === 'claude' ? 'claude' : 'me',
+    ...(s.by === 'claude' && agentName(s.agent) ? { agent: agentName(s.agent) } : {}),
     words: typeof s.words === 'number' ? s.words : countWords(docText(doc, ' ')),
     doc
   }
@@ -433,6 +449,7 @@ export function migrateScene(raw: unknown, id: string): SceneFile {
             id: c.id,
             text: typeof c.text === 'string' ? c.text : '',
             author: c.author === 'claude' ? 'claude' : 'me',
+            ...(c.author === 'claude' && agentName(c.agent) ? { agent: agentName(c.agent) } : {}),
             created: typeof c.created === 'string' ? c.created : now()
           }))
       : [],

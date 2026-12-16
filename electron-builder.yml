@@ -14,6 +14,10 @@ extraResources:
   # The Claude Desktop extension (Book > Connect Claude Desktop).
   - from: out/mcp/galleywright.mcpb
     to: galleywright.mcpb
+  # The same server as one plain script: Galleywright.exe --mcp runs it, and AI
+  # apps that have their own Node can run it directly (Book > Connect other AI apps).
+  - from: out/mcp/server/index.mjs
+    to: galleywright-mcp.mjs
 win:
   icon: build/icon.png
   target:

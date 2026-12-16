@@ -179,6 +179,7 @@ textarea{width:100%;font:15px/1.45 var(--ui);color:inherit;background:var(--bg);
 .mentions button{text-align:left;justify-content:flex-start;display:flex;gap:8px;border:1px solid transparent;min-height:32px;font-size:14px}
 .mentions button span{color:var(--mute);margin-left:auto}
 .setup.wide{width:min(640px,100%)}
+.aitext{width:100%;box-sizing:border-box;font:12px/1.4 ui-monospace,Consolas,monospace;white-space:pre;overflow:auto;resize:vertical;margin:6px 0 8px;background:var(--bg);color:var(--ink);border:1px solid var(--line);padding:8px}
 .htitle{font:700 22px/1.2 var(--ui)!important;border-color:transparent!important;flex:1;margin-right:8px;padding:0 4px!important}
 .htitle:hover,.htitle:focus{border-color:var(--line)!important}
 .cgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
