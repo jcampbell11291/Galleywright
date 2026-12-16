@@ -491,3 +491,27 @@ test('exports PDF at the trim size and a Word file', async () => {
   expect(docx.subarray(0, 2).toString()).toBe('PK')
   console.log('output folder:', dir)
 })
+
+test('clicking a chapter in the sidebar shows the whole chapter read only; double-click edits a scene', async () => {
+  const ch = page.locator('#tree .row.ch').first()
+  const scenes = await page.locator('#tree li').first().locator('.row.scn').count()
+  await ch.click()
+  await expect(page.locator('#chv')).toBeVisible()
+  await expect(page.locator('#ed')).toBeHidden()
+  await expect(ch).toHaveClass(/cur/)
+  await expect(page.locator('#chv [contenteditable]')).toHaveCount(0)
+  if (scenes > 1) await expect(page.locator('#chv .chv-sc')).toHaveCount(scenes)
+  await expect(page.locator('#wscene')).toContainText('in this chapter')
+  // Typing goes nowhere: the text can't change here.
+  const before = await page.locator('#chv').innerText()
+  await page.locator('#chv p[data-s]').first().click()
+  await page.keyboard.type('zzz')
+  expect(await page.locator('#chv').innerText()).toBe(before)
+
+  const last = page.locator('#chv p[data-s]').last()
+  const sid = await last.getAttribute('data-s')
+  await last.dblclick()
+  await expect(page.locator('#ed')).toBeVisible()
+  await expect(page.locator('#chv')).toBeHidden()
+  await expect(page.locator(`#tree .row.scn[data-s="${sid}"]`)).toHaveClass(/cur/)
+})

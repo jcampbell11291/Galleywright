@@ -79,6 +79,8 @@ const api = window.galley
 let data: ProjectData | null = null
 let bookPath = ''
 let cur = { chapter: '', scene: '' }
+/** Id of the chapter shown whole and read only (a chapter clicked in the sidebar), or ''. */
+let chapterView = ''
 let view: EditorView | null = null
 const states = new Map<string, EditorState>()
 const dirtyScenes = new Set<string>()
@@ -732,7 +734,11 @@ function activateFromCursor(): void {
   if (m) setActive(m.attrs.id)
 }
 new ResizeObserver(() => scheduleRail()).observe($('.sheet'))
-$('#icom').onclick = (): void => void addComment()
+function userComment(): void {
+  if (chapterView) return void toast('Open a scene to comment on it: double-click the text.')
+  void addComment()
+}
+$('#icom').onclick = userComment
 
 /* ---------- quiet writing ---------- */
 
@@ -783,7 +789,9 @@ function wordsFoot(): void {
   const ch = chapterOf(cur.chapter)
   const cw = ch ? ch.scenes.reduce((a, s) => a + sceneWords(data!.scenes[s.id]), 0) : 0
   const total = bookWordCount(data)
-  $('#wscene').textContent = `${sw.toLocaleString()} words in this scene · ${cw.toLocaleString()} in the chapter`
+  $('#wscene').textContent = chapterView
+    ? `${cw.toLocaleString()} words in this chapter · ${ch!.scenes.length} ${ch!.scenes.length === 1 ? 'scene' : 'scenes'}`
+    : `${sw.toLocaleString()} words in this scene · ${cw.toLocaleString()} in the chapter`
   const target = +P().target || 0
   $('#wbook').textContent = `${total.toLocaleString()} words in the book${target ? ` · ${Math.round((total / target) * 100)}% of goal` : ''}`
 }
@@ -794,6 +802,7 @@ function openScene(sceneId: string, block?: number): void {
   if (!ch || !data.scenes[sceneId]) return
   if (cur.scene && view) states.set(cur.scene, view.state)
   cur = { chapter: ch.id, scene: sceneId }
+  if (chapterView) setChapterView('')
   let st = states.get(sceneId)
   if (!st) {
     st = makeState(data.scenes[sceneId].doc, [gPlugin, pPlugin, fPlugin])
@@ -956,7 +965,8 @@ function renderTree(): void {
 }
 function treeCur(): void {
   $$('#tree .row.cur').forEach((r) => r.classList.remove('cur'))
-  const row = document.querySelector(`#tree .row.scn[data-s="${cssq(cur.scene)}"]`) || document.querySelector(`#tree .row.ch[data-c="${cssq(cur.chapter)}"]`)
+  const row =
+    (!chapterView && document.querySelector(`#tree .row.scn[data-s="${cssq(cur.scene)}"]`)) || document.querySelector(`#tree .row.ch[data-c="${cssq(cur.chapter)}"]`)
   row?.classList.add('cur')
 }
 $('#tree').addEventListener('click', (e) => {
@@ -974,9 +984,97 @@ $('#tree').addEventListener('click', (e) => {
   const r = t.closest('.row') as HTMLElement | null
   if (!r) return
   if (app.classList.contains('pages')) setMode('both')
-  const sid = r.dataset.s || chapterOf(r.dataset.c!)?.scenes[0]?.id
-  if (sid) openScene(sid, 0)
-  if (!r.dataset.s) $<HTMLInputElement>('#ctitle').focus()
+  if (r.dataset.s) openScene(r.dataset.s, 0)
+  else openChapter(r.dataset.c!)
+})
+
+/* ---------- whole chapter, read only ---------- */
+
+/** Show a whole chapter, every scene in order, read only. The editor keeps its first scene underneath. */
+function openChapter(chId: string): void {
+  const ch = chapterOf(chId)
+  if (!data || !view || !ch) return
+  const first = ch.scenes.find((s) => data!.scenes[s.id])?.id
+  // The editor underneath holds the chapter's first scene, so the heading fields and
+  // anything that reads the open scene stay consistent. An empty chapter keeps the old scene.
+  if (first && first !== cur.scene) openScene(first, 0)
+  cur.chapter = ch.id
+  setChapterView(ch.id)
+  syncSceneHead()
+  treeCur()
+  $('.writer').scrollTop = 0
+}
+function setChapterView(chId: string): void {
+  chapterView = chId
+  app.classList.toggle('chview', !!chId)
+  $('#chv').hidden = !chId
+  $('#chnote').hidden = !chId
+  if (chId) renderChapterView()
+  else $('#chv').innerHTML = ''
+  wordsFoot()
+}
+function renderChapterView(): void {
+  if (!data || !chapterView) return
+  const ch = chapterOf(chapterView)
+  if (!ch) return void setChapterView('')
+  const host = $('#chv')
+  const { blocks, refs } = bookBlocks(data, document, { chapters: [ch.id] })
+  const pm = document.createElement('div')
+  pm.className = 'ProseMirror'
+  const many = ch.scenes.length > 1
+  const label = (sid: string): HTMLButtonElement => {
+    const si = ch.scenes.findIndex((s) => s.id === sid)
+    const b = document.createElement('button')
+    b.className = 'chv-sc'
+    b.dataset.s = sid
+    b.title = 'Edit this scene'
+    b.textContent = sceneLabel(data!.scenes[sid], si)
+    return b
+  }
+  if (many && ch.scenes[0]) pm.append(label(ch.scenes[0].id))
+  blocks.forEach((el, i) => {
+    const ref = refs[i]
+    if (el.tagName === 'H1') return
+    if (el.tagName === 'HR' && el.classList.contains('sb')) {
+      const o = document.createElement('p')
+      o.className = 'chv-orn'
+      o.textContent = S().orn || '*'
+      pm.append(o)
+      if (ref.scene) pm.append(label(ref.scene))
+      return
+    }
+    if (ref.scene) {
+      el.dataset.s = ref.scene
+      el.dataset.i = String(ref.index)
+    }
+    pm.append(el)
+  })
+  for (const s of ch.scenes) {
+    const sc = data.scenes[s.id]
+    if (sc?.unreadable) {
+      const p = document.createElement('p')
+      p.className = 'al-c'
+      p.textContent = `(The file for “${sceneLabel(sc, 0)}” couldn’t be read.)`
+      pm.querySelector(`.chv-sc[data-s="${cssq(s.id)}"]`)?.after(p)
+    }
+  }
+  if (!ch.scenes.length) {
+    const p = document.createElement('p')
+    p.textContent = 'This chapter has no scenes yet.'
+    pm.append(p)
+  }
+  host.replaceChildren(pm)
+}
+$('#chv').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest('.chv-sc') as HTMLElement | null
+  if (b) openScene(b.dataset.s!, 0)
+})
+$('#chv').addEventListener('dblclick', (e) => {
+  const el = (e.target as HTMLElement).closest('[data-s][data-i]') as HTMLElement | null
+  if (!el || !view) return
+  window.getSelection()?.removeAllRanges()
+  openScene(el.dataset.s!, +el.dataset.i!)
+  view.focus()
 })
 $('#tree').addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement
@@ -1061,6 +1159,15 @@ function addSceneFile(): { id: string } {
   return { id: s.id }
 }
 function afterBinderChange(): void {
+  if (chapterView) {
+    if (!chapterOf(chapterView)) setChapterView('')
+    else {
+      openChapter(chapterView)
+      projectChanged()
+      renderTree()
+      return void schedule(50)
+    }
+  }
   if (!chapterOfScene(cur.scene)) {
     const first = P().binder[0]?.scenes[0]
     if (first) openScene(first.id)
@@ -1093,7 +1200,7 @@ function addSceneNow(): void {
   if (!data) return
   const ch = chapterOf(cur.chapter)
   if (!ch) return
-  const idx = ch.scenes.findIndex((s) => s.id === cur.scene)
+  const idx = chapterView ? ch.scenes.length - 1 : ch.scenes.findIndex((s) => s.id === cur.scene)
   const ref = addSceneFile()
   ch.scenes.splice(idx + 1, 0, ref)
   afterBinderChange()
@@ -1419,7 +1526,13 @@ async function addFromSelection(): Promise<void> {
   if (!data) return
   // Use the selected text only while the editor has focus. Otherwise an old
   // selection left in the editor would reopen the same entry every time.
-  const sel = view && view.hasFocus() ? view.state.doc.textBetween(view.state.selection.from, view.state.selection.to, ' ').trim() : ''
+  const ws = window.getSelection()
+  const inChv = !!chapterView && !!ws && ws.rangeCount > 0 && $('#chv').contains(ws.anchorNode)
+  const sel = inChv
+    ? ws!.toString().trim()
+    : view && view.hasFocus()
+      ? view.state.doc.textBetween(view.state.selection.from, view.state.selection.to, ' ').trim()
+      : ''
   const name = sel.length <= 80 ? sel : ''
   const existing = name && matcher.byName.get(name)
   if (existing) return openEntry(existing.id)
@@ -1811,6 +1924,7 @@ function render(): void {
   PAGES = paginate({ blocks, settings: S(), title: P().title, author: P().author, stage })
   layout()
   renderTree()
+  if (chapterView) renderChapterView()
   if (curEntry) renderMentions()
   renderRef()
   lastCur = null
@@ -2415,6 +2529,7 @@ function load(o: OpenedProject): void {
   $('.writer').classList.toggle('typewriter', !!P().view.typewriter)
   const first = P().binder[0].scenes[0].id
   cur = { chapter: '', scene: '' }
+  setChapterView('')
   openScene(first)
   render()
   renderGlossary()
@@ -2651,6 +2766,8 @@ window.addEventListener('resize', () => findOpen() && placeFind())
 function openFind(replace: boolean): void {
   if (!data) return
   if (P().view.mode === 'pages') setMode('both')
+  // Matches are shown in the editor, so leave the read-only chapter for its first scene.
+  if (chapterView && cur.scene) openScene(cur.scene, 0)
   $('#findbar').hidden = false
   placeFind()
   setReplace(replace)
@@ -2953,7 +3070,7 @@ api.onMenu((a: MenuAction) => {
     case 'reference':
       return toggleRef()
     case 'add-comment':
-      return void addComment()
+      return userComment()
     case 'proof':
       return toggleProof()
     case 'toggle-theme':
