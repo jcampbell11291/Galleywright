@@ -10,12 +10,14 @@ import {
   PROJECT_EXT,
   SERIES_EXT,
   migrateCase,
+  migrateEvent,
   migrateEntry,
   migrateProject,
   migrateScene,
   migrateSeries,
   safeName,
   type CaseFile,
+  type TimelineEvent,
   type GlossaryEntry,
   type PlotThread,
   type ProjectData,
@@ -45,11 +47,13 @@ import {
   readSnapshot,
   setWriteHook,
   trashCase,
+  trashEvent,
   trashEntry,
   trashScene,
   trashSnapshot,
   writeAtomic,
   writeCase,
+  writeEvent,
   writeEntry,
   writeProject,
   writeScene,
@@ -131,6 +135,7 @@ function classify(rel: string, inSeries: boolean): { kind: ExternalChange['kind'
   if (!inSeries && parts.length === 2 && parts[0] === 'manuscript') return { kind: 'scene', id }
   if (parts.length === 2 && parts[0] === 'research') return { kind: 'entry', id }
   if (parts.length === 3 && parts[0] === 'research' && parts[1] === 'cases') return { kind: 'case', id }
+  if (!inSeries && parts.length === 3 && parts[0] === 'research' && parts[1] === 'timeline') return { kind: 'event', id }
   if (!inSeries && parts.length === 3 && parts[0] === 'snapshots') return { kind: 'snapshot', id: parts[1] }
   return null
 }
@@ -170,6 +175,9 @@ async function checkChange(dir: string, rel: string, sdir?: string): Promise<voi
         change = { kind: 'entry', id: what.id, value: e }
         break
       }
+      case 'event':
+        change = { kind: 'event', id: what.id, value: migrateEvent(raw, what.id) }
+        break
       default: {
         const c = migrateCase(raw, what.id)
         if (sdir) c.series = true
@@ -387,6 +395,7 @@ function buildMenu(): void {
         { label: 'Add scene', accelerator: 'CmdOrCtrl+Shift+M', click: send('add-scene') },
         { label: 'Add to glossary', accelerator: 'CmdOrCtrl+Shift+G', click: send('add-entry') },
         { label: 'Reference', accelerator: 'CmdOrCtrl+Shift+R', click: send('reference') },
+        { label: 'Story timeline', accelerator: 'CmdOrCtrl+Shift+Y', click: send('timeline') },
         { label: 'Comment', accelerator: 'CmdOrCtrl+Alt+M', click: send('add-comment') },
         { type: 'separator' },
         { label: 'Take snapshot of this scene', accelerator: 'CmdOrCtrl+5', click: send('snapshot') },
@@ -644,6 +653,8 @@ function handlers(): void {
   ipcMain.handle('entry:trash', async (_e, id: string) => trashEntry(await requireProject(), id))
   ipcMain.handle('case:write', async (_e, c: CaseFile) => writeCase(await requireProject(), c))
   ipcMain.handle('case:trash', async (_e, id: string) => trashCase(await requireProject(), id))
+  ipcMain.handle('event:write', async (_e, ev: TimelineEvent) => writeEvent(await requireProject(), ev))
+  ipcMain.handle('event:trash', async (_e, id: string) => trashEvent(await requireProject(), id))
   ipcMain.handle('series:create', async (_e, title: string): Promise<SeriesLink | null> => {
     const dir = await requireProject()
     const name = safeName(String(title)) + SERIES_EXT

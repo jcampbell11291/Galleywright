@@ -15,6 +15,12 @@ import {
   docText,
   newCase,
   newChapter,
+  newEvent,
+  cleanDate,
+  cleanTime,
+  readingOrder,
+  storyOrder,
+  TRACKS,
   newId,
   newEntry,
   newProject,
@@ -36,7 +42,8 @@ import {
   type SceneComment,
   type SceneFile,
   type SeriesView,
-  type SnapshotInfo
+  type SnapshotInfo,
+  type TimelineEvent
 } from '../../core/model'
 import { parseImport } from '../../core/import'
 import {
@@ -92,6 +99,7 @@ const states = new Map<string, EditorState>()
 const dirtyScenes = new Set<string>()
 const dirtyEntries = new Set<string>()
 const dirtyCases = new Set<string>()
+const dirtyEvents = new Set<string>()
 let matcher: GlossaryMatcher = makeMatcher([])
 const gPlugin = glossaryPlugin(
   () => matcher,
@@ -176,6 +184,7 @@ interface Shape {
   scenes: Map<string, SceneFile>
   entries: Map<string, GlossaryEntry>
   cases: Map<string, CaseFile>
+  events: Map<string, TimelineEvent>
   /** Scene texts the step changed (splitting a scene), by scene id. */
   docs: Map<string, DocJSON>
 }
@@ -223,6 +232,7 @@ function shape(docsFor: string[] = []): Shape {
     scenes,
     entries: new Map(Object.entries(d.entries)),
     cases: new Map(Object.entries(d.cases)),
+    events: new Map(Object.entries(d.events)),
     docs: new Map(docsFor.filter((id) => d.scenes[id]).map((id) => [id, d.scenes[id].doc]))
   }
 }
@@ -231,6 +241,7 @@ const sameShape = (a: Shape, b: Shape): boolean =>
   a.glossaries === b.glossaries &&
   [...a.entries.keys()].join() === [...b.entries.keys()].join() &&
   [...a.cases.keys()].join() === [...b.cases.keys()].join() &&
+  [...a.events.keys()].join() === [...b.events.keys()].join() &&
   [...a.docs].every(([id, doc]) => b.docs.get(id) === doc)
 
 /** Run a change to the book's structure as one undoable step. `fn` returns false if it was cancelled. */
@@ -327,6 +338,17 @@ function applyShape(sh: Shape): void {
       delete d.cases[id]
       void api.trashCase(id).catch(fail('Couldn’t move a case to trash'))
     }
+  for (const [id, e] of sh.events)
+    if (d.events[id] !== e) {
+      d.events[id] = e
+      dirtyEvents.add(id)
+    }
+  for (const id of Object.keys(d.events))
+    if (!sh.events.has(id)) {
+      dirtyEvents.delete(id)
+      delete d.events[id]
+      void api.trashEvent(id).catch(fail('Couldn’t move a timeline event to trash'))
+    }
   afterBinderChange()
   refreshMatcher()
   renderGlossary()
@@ -340,6 +362,8 @@ function applyShape(sh: Shape): void {
     panel('casep', false)
   }
   if (serOpen()) renderSeries()
+  if (curEv && !d.events[curEv]) curEv = ''
+  renderTimelineAll()
   scheduleSave()
 }
 
@@ -1635,6 +1659,7 @@ function openEntry(id: string): void {
   $<HTMLInputElement>('#esum').value = e.summary
   $<HTMLTextAreaElement>('#enotes').value = e.notes
   renderMentions()
+  renderEntryEvents()
   renderGlossary()
 }
 function renderMentions(): void {
@@ -1844,7 +1869,9 @@ function renderCaseForm(): void {
     sec('clues', 'Clues and red herrings', 'Clue', '<div class="colh r-clue"><span>Clue</span><span>Kind</span><span>Planted in</span><span>Pays off in</span></div>', clues) +
     sec('questions', 'Open questions', 'Question', '', qs) +
     sec('timeline', 'Timeline', 'Event', '<div class="colh r-tl"><span>When</span><span>What</span><span>Scene</span></div>', tl) +
+    `<div class="csec"><div class="sh"><h3>On the story timeline</h3><button data-tlcase>+ Timeline event</button></div><div id="casetl" class="mentions"></div></div>` +
     `<div class="csec"><h3>Notes</h3><div class="cgrid" data-sec=""><label class="full">${ta('notes', c.notes, 8)}</label></div></div>`
+  renderCaseEvents()
 }
 function caseChanged(): void {
   const c = data?.cases[curCase]
@@ -1893,6 +1920,12 @@ $('#caseform').addEventListener('click', (ev) => {
   const t = ev.target as HTMLElement
   const c = data?.cases[curCase]
   if (!c) return
+  const tev = t.closest('[data-tlev]') as HTMLElement | null
+  if (tev) return openTimeline('case:' + c.id, tev.dataset.tlev)
+  if (t.closest('[data-tlcase]')) {
+    tlFilter = 'case:' + c.id
+    return void addEvent({ cases: [c.id] })
+  }
   const add = t.closest('[data-add]') as HTMLElement | null
   const id = newId()
   if (add) {
@@ -1921,6 +1954,361 @@ $('#xcase').onclick = (): void => {
   curCase = ''
   renderCases()
 }
+
+/* ---------- story timeline ---------- */
+
+// Events in story time (when they happen), linked to the scenes that show
+// them, the cases they belong to and the glossary entries involved. Reading
+// order shows the same events as the reader meets them, and marks the ones
+// that jump back a day or more.
+let curEv = ''
+let tlView: 'story' | 'reading' = 'story'
+/** '' (everything), 'scene' (the open scene), 'case:<id>', 'entry:<id>' or 'track:<name>'. */
+let tlFilter = ''
+const tlOpen = (): boolean => $('#tlp').classList.contains('open')
+
+/** A scene's place, like "3.2" (chapter 3, scene 2) or "·1" in an unnumbered section. */
+function sceneRef(id: string): string {
+  let n = 0
+  for (const c of P().binder) {
+    const num = c.kind === 'chapter' ? ++n : 0
+    const i = c.scenes.findIndex((s) => s.id === id)
+    if (i >= 0) return num ? `${num}.${i + 1}` : `·${i + 1}`
+  }
+  return ''
+}
+function sceneLong(id: string): string {
+  const ch = chapterOfScene(id)
+  if (!ch) return 'Deleted scene'
+  const i = ch.scenes.findIndex((s) => s.id === id)
+  return `${sceneRef(id)} ${ch.title || 'Untitled'} – ${sceneLabel(data!.scenes[id], i)}`
+}
+const fmtDay = (d: string): string => {
+  const [y, m, dd] = d.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, dd)).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+}
+const fmtShortDay = (d: string): string => {
+  const [y, m, dd] = d.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, dd)).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
+}
+/** "11:42 p.m." */
+const fmtTime = (t: string): string => {
+  if (!t) return ''
+  const [h, m] = t.split(':').map(Number)
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'a.m.' : 'p.m.'}`
+}
+const dayNum = (d: string): number => {
+  const [y, m, dd] = d.split('-').map(Number)
+  return Date.UTC(y, m - 1, dd) / 86400000
+}
+const gapWords = (days: number): string => (days === 1 ? 'Next day' : days < 14 ? `${days} days later` : days < 60 ? `${Math.round(days / 7)} weeks later` : days < 730 ? `${Math.round(days / 30.44)} months later` : `${Math.round(days / 365.25)} years later`)
+
+function eventsShown(): TimelineEvent[] {
+  const all = Object.values(data!.events)
+  const [k, v] = tlFilter.split(/:(.*)/s)
+  if (k === 'scene') return all.filter((e) => e.scenes.includes(cur.scene))
+  if (k === 'case') return all.filter((e) => e.cases.includes(v))
+  if (k === 'entry') return all.filter((e) => e.entries.includes(v))
+  if (k === 'track') return all.filter((e) => e.track === v)
+  return all
+}
+
+function toggleTimeline(): void {
+  if (!data) return
+  if (tlOpen()) return panel('tlp', false)
+  openTimeline()
+}
+function openTimeline(filter?: string, ev?: string): void {
+  if (!data) return
+  if (filter !== undefined) tlFilter = filter
+  if (ev !== undefined) curEv = ev
+  closePanels()
+  panel('tlp', true)
+  renderTimeline()
+  if (ev) $(`#tllist [data-ev="${cssq(ev)}"]`)?.scrollIntoView({ block: 'center' })
+}
+function setTlView(v: 'story' | 'reading'): void {
+  tlView = v
+  renderTimeline()
+}
+
+/** Re-draw everything that shows timeline events. */
+function renderTimelineAll(): void {
+  if (!data) return
+  renderTlSide()
+  if (tlOpen()) renderTimeline()
+  if (curCase && $('#casep').classList.contains('open')) renderCaseEvents()
+  if (curEntry) renderEntryEvents()
+}
+function renderTlSide(): void {
+  const n = Object.keys(data!.events).length
+  $('#tlside').innerHTML = `<li><div class="row tlrow" data-tlopen tabindex="0"><span class="nm">Story timeline</span><span class="wc">${n ? `${n} event${n === 1 ? '' : 's'}` : 'empty'}</span></div></li>`
+}
+
+function renderTlFilter(): void {
+  const all = Object.values(data!.events)
+  const tracks = [...new Set([...TRACKS, ...all.map((e) => e.track)].filter(Boolean))].filter((t) => all.some((e) => e.track === t))
+  const cases = Object.values(data!.cases).sort((a, b) => a.title.localeCompare(b.title))
+  const used = new Set(all.flatMap((e) => e.entries))
+  const people = Object.values(data!.entries)
+    .filter((e) => used.has(e.id) || tlFilter === 'entry:' + e.id)
+    .sort((a, b) => a.name.localeCompare(b.name))
+  const group = (label: string, opts: string[]): string => (opts.length ? `<optgroup label="${esc(label)}">${opts.join('')}</optgroup>` : '')
+  $('#tlfilter').innerHTML =
+    opt('', tlFilter, 'All events') +
+    opt('scene', tlFilter, 'In the open scene') +
+    group('Strand', tracks.map((t) => opt('track:' + t, tlFilter, t))) +
+    group('Case', cases.map((c) => opt('case:' + c.id, tlFilter, c.title))) +
+    group('Who or where', people.map((e) => opt('entry:' + e.id, tlFilter, e.name || 'Unnamed')))
+  if ($<HTMLSelectElement>('#tlfilter').value !== tlFilter) tlFilter = ''
+}
+
+function chips(kind: 'scenes' | 'cases' | 'entries', ids: string[]): string {
+  return ids
+    .map((id) => {
+      const label = kind === 'scenes' ? (data!.scenes[id] && chapterOfScene(id) ? sceneLong(id) : '') : kind === 'cases' ? data!.cases[id]?.title : data!.entries[id]?.name
+      if (label === undefined || label === '') return '' // its scene, case or entry was deleted
+      return `<span class="chip"><button class="go" data-tgo="${kind}" data-id="${esc(id)}" title="Open">${esc(label.slice(0, 60))}</button><button class="x" data-trm="${kind}" data-id="${esc(id)}" title="Remove link" aria-label="Remove link">×</button></span>`
+    })
+    .join('')
+}
+function eventEditor(e: TimelineEvent): string {
+  const lists = P().glossaries
+  const people = lists
+    .map((g) => {
+      const es = entriesIn(g.id).filter((x) => !e.entries.includes(x.id))
+      return es.length ? `<optgroup label="${esc(g.name)}">${es.map((x) => opt(x.id, '', x.name || 'Unnamed')).join('')}</optgroup>` : ''
+    })
+    .join('')
+  const cases = Object.values(data!.cases)
+    .filter((c) => !e.cases.includes(c.id))
+    .sort((a, b) => a.title.localeCompare(b.title))
+    .map((c) => opt(c.id, '', c.title))
+    .join('')
+  const inp = (f: string, v: string, type = 'text', ph = ''): string => `<input type="${type}" data-tf="${f}" value="${esc(v)}"${ph ? ` placeholder="${esc(ph)}"` : ''}>`
+  return (
+    `<div class="tedit">` +
+    `<label class="full">What happens${inp('title', e.title, 'text', 'e.g. Body found under the Key Bridge')}</label>` +
+    `<label>Date${inp('date', e.date, 'date')}</label>` +
+    `<label>Time${inp('time', e.time, 'time')}</label>` +
+    `<label>When, in words${inp('when', e.when, 'text', e.date ? 'Optional' : 'e.g. Twenty years earlier')}</label>` +
+    `<label>Strand${inp('track', e.track, 'text', 'e.g. Crime').replace('<input', '<input list="tltracks"')}</label>` +
+    `<datalist id="tltracks">${[...new Set([...TRACKS, ...Object.values(data!.events).map((x) => x.track)].filter(Boolean))].map((t) => `<option value="${esc(t)}">`).join('')}</datalist>` +
+    `<div class="full lk"><span>Scenes</span><div class="chips">${chips('scenes', e.scenes)}<select data-tadd="scenes" aria-label="Link a scene">${sceneOptions('').replace('<option value="">—</option>', '<option value="">+ Scene</option>')}</select></div></div>` +
+    `<div class="full lk"><span>Cases</span><div class="chips">${chips('cases', e.cases)}${cases ? `<select data-tadd="cases" aria-label="Link a case"><option value="">+ Case</option>${cases}</select>` : ''}</div></div>` +
+    `<div class="full lk"><span>Who and where</span><div class="chips">${chips('entries', e.entries)}${people ? `<select data-tadd="entries" aria-label="Link a glossary entry"><option value="">+ From the glossary</option>${people}</select>` : ''}</div></div>` +
+    `<label class="full">Notes<textarea data-tf="notes" rows="3">${esc(e.notes)}</textarea></label>` +
+    `<div class="full tbtns"><button data-tdel>Delete event</button><button data-tclose class="pri">Done</button></div>` +
+    `</div>`
+  )
+}
+function eventRow(e: TimelineEvent, o: { scene?: string; flashback?: boolean } = {}): string {
+  const meta = [
+    e.track,
+    o.scene === undefined ? e.scenes.filter((s) => chapterOfScene(s)).map(sceneRef).join(', ') : '',
+    ...e.cases.map((c) => data!.cases[c]?.title || ''),
+    ...e.entries.map((x) => data!.entries[x]?.name || '')
+  ].filter(Boolean)
+  const when = o.scene !== undefined ? [e.date ? fmtShortDay(e.date) : e.when || 'Undated', fmtTime(e.time)].filter(Boolean).join(', ') : e.date ? fmtTime(e.time) || e.when : e.when
+  const open = e.id === curEv
+  return (
+    `<div class="tev${open ? ' open' : ''}${o.flashback ? ' flash' : ''}" data-ev="${esc(e.id)}">` +
+    `<div class="tevh" tabindex="0" role="button" aria-expanded="${open}"><span class="tm">${esc(when)}</span><span class="tt">${esc(e.title || 'Untitled event')}</span>${o.flashback ? '<span class="stag" title="Happens on an earlier day than something the reader has already seen">earlier</span>' : ''}<span class="tmeta">${esc(meta.join(' · '))}</span></div>` +
+    (open ? eventEditor(e) : '') +
+    `</div>`
+  )
+}
+
+function renderTimeline(): void {
+  if (!data || !tlOpen()) return
+  renderTlFilter()
+  $$('#tlview button').forEach((b) => {
+    b.classList.toggle('on', b.dataset.v === tlView)
+    b.setAttribute('aria-pressed', String(b.dataset.v === tlView))
+  })
+  const shown = eventsShown()
+  const total = Object.keys(data.events).length
+  let html = ''
+  if (tlView === 'story') {
+    let day: string | null = null
+    for (const e of storyOrder(shown)) {
+      const d = e.date || ''
+      if (d !== day) {
+        if (d && day) {
+          const gap = dayNum(d) - dayNum(day)
+          if (gap > 1) html += `<p class="tgap">${esc(gapWords(gap))}</p>`
+        }
+        html += `<h3 class="tday">${d ? esc(fmtDay(d)) : 'Not dated'}</h3>`
+        day = d
+      }
+      html += eventRow(e)
+    }
+  } else {
+    const rows = readingOrder(shown, P().binder)
+    let at = ''
+    for (const r of rows) {
+      if (r.scene !== at) {
+        html += `<h3 class="tday"><button class="tscene" data-tgo="scenes" data-id="${esc(r.scene)}">${esc(sceneLong(r.scene))}</button></h3>`
+        at = r.scene
+      }
+      html += eventRow(r.event, { scene: r.scene, flashback: r.flashback })
+    }
+    const loose = shown.length - rows.length
+    if (loose) html += `<p class="note">${loose} event${loose === 1 ? ' isn’t' : 's aren’t'} in any scene yet, so ${loose === 1 ? 'it isn’t' : 'they aren’t'} shown here.</p>`
+  }
+  if (!shown.length)
+    html = total
+      ? '<p class="note">No events match.</p>'
+      : '<p class="note">Nothing on the timeline yet. Add the moments the plot turns on: the crime, when the body is found, interviews, alibis, the things that happened years before. Give each a date and time, and link it to its scenes, cases and characters.</p>'
+  $('#tllist').innerHTML = html
+}
+
+function addEvent(o: Partial<TimelineEvent> = {}): TimelineEvent | undefined {
+  let e: TimelineEvent | undefined
+  void structural('add timeline event', () => void (e = addEventNow(o)))
+  return e
+}
+function addEventNow(o: Partial<TimelineEvent>): TimelineEvent | undefined {
+  if (!data) return
+  const e = { ...newEvent(), ...o }
+  const [k, v] = tlFilter.split(/:(.*)/s)
+  // A new event starts linked to whatever the list is showing.
+  if (!o.scenes && cur.scene && (k === 'scene' || !k)) e.scenes = [cur.scene]
+  if (!o.cases && k === 'case') e.cases = [v]
+  if (!o.entries && k === 'entry') e.entries = [v]
+  if (!o.track && k === 'track') e.track = v
+  data.events[e.id] = e
+  dirtyEvents.add(e.id)
+  scheduleSave()
+  openTimeline(undefined, e.id)
+  renderTlSide()
+  $<HTMLInputElement>(`#tllist [data-ev="${cssq(e.id)}"] [data-tf="title"]`)?.focus()
+  return e
+}
+function deleteEvent(id: string): void {
+  const e = data?.events[id]
+  if (!e) return
+  void structural('delete timeline event', async () => {
+    await api.trashEvent(id).catch(fail('Couldn’t move the event to trash'))
+    dirtyEvents.delete(id)
+    delete data!.events[id]
+    if (curEv === id) curEv = ''
+    renderTimelineAll()
+  }).then(() => toast(`Deleted “${e.title || 'Untitled event'}” from the timeline.`, undoStruct))
+}
+function eventChanged(e: TimelineEvent): void {
+  e.updated = new Date().toISOString()
+  dirtyEvents.add(e.id)
+  scheduleSave()
+}
+const evOf = (el: Element): TimelineEvent | undefined => data?.events[(el.closest('[data-ev]') as HTMLElement | null)?.dataset.ev || '']
+
+$('#tllist').addEventListener('input', (ev) => {
+  const el = ev.target as HTMLInputElement
+  const f = el.dataset.tf
+  const e = evOf(el)
+  if (!f || !e || f === 'date' || f === 'time') return
+  ;(e as unknown as Record<string, string>)[f] = f === 'track' ? el.value.trim() : el.value
+  eventChanged(e)
+  if (f === 'title') el.closest('.tev')!.querySelector('.tt')!.textContent = el.value || 'Untitled event'
+})
+$('#tllist').addEventListener('change', (ev) => {
+  const el = ev.target as HTMLInputElement
+  const e = evOf(el)
+  if (!e) return
+  const f = el.dataset.tf
+  if (f === 'date' || f === 'time') {
+    // The list re-sorts when the event is closed, not while its date is being typed.
+    e[f] = f === 'date' ? cleanDate(el.value) : cleanTime(el.value)
+    eventChanged(e)
+    const row = el.closest('.tev')!
+    row.querySelector('.tm')!.textContent = e.date ? fmtTime(e.time) || e.when : e.when
+    renderTlSide()
+    return
+  }
+  const add = el.dataset.tadd as 'scenes' | 'cases' | 'entries' | undefined
+  if (add && el.value) {
+    if (!e[add].includes(el.value)) e[add].push(el.value)
+    eventChanged(e)
+    renderTimeline()
+    $<HTMLSelectElement>(`#tllist [data-ev="${cssq(e.id)}"] [data-tadd="${add}"]`)?.focus()
+  }
+})
+$('#tllist').addEventListener('click', (ev) => {
+  const t = ev.target as HTMLElement
+  const go = t.closest('[data-tgo]') as HTMLElement | null
+  if (go) {
+    const id = go.dataset.id!
+    if (go.dataset.tgo === 'scenes') {
+      if (!chapterOfScene(id)) return
+      if (app.classList.contains('pages')) setMode('both')
+      return openScene(id, 0)
+    }
+    if (go.dataset.tgo === 'cases') return openCase(id)
+    return openEntry(id)
+  }
+  const e = evOf(t)
+  if (!e) return
+  const rm = t.closest('[data-trm]') as HTMLElement | null
+  if (rm) {
+    const k = rm.dataset.trm as 'scenes' | 'cases' | 'entries'
+    e[k] = e[k].filter((x) => x !== rm.dataset.id)
+    eventChanged(e)
+    return renderTimeline()
+  }
+  if (t.closest('[data-tdel]')) return deleteEvent(e.id)
+  if (t.closest('[data-tclose]') || t.closest('.tevh')) {
+    curEv = curEv === e.id && t.closest('.tevh, [data-tclose]') ? '' : e.id
+    renderTimeline()
+    $(`#tllist [data-ev="${cssq(e.id)}"] .tevh`)?.focus()
+  }
+})
+$('#tllist').addEventListener('keydown', (ev) => {
+  const t = ev.target as HTMLElement
+  if ((ev as KeyboardEvent).key === 'Enter' && t.classList.contains('tevh')) t.click()
+})
+$('#tlfilter').addEventListener('change', (ev) => {
+  tlFilter = (ev.target as HTMLSelectElement).value
+  renderTimeline()
+})
+$('#tlview').addEventListener('click', (ev) => {
+  const b = (ev.target as HTMLElement).closest('[data-v]') as HTMLElement | null
+  if (b) setTlView(b.dataset.v as 'story' | 'reading')
+})
+$('#tladd').onclick = (): void => void addEvent()
+$('#xtl').onclick = (): void => panel('tlp', false)
+$('#addev').onclick = (): void => {
+  tlFilter = ''
+  void addEvent()
+}
+$('#tlside').addEventListener('click', (ev) => {
+  if ((ev.target as HTMLElement).closest('[data-tlopen]')) toggleTimeline()
+})
+$('#tlside').addEventListener('keydown', (ev) => {
+  if ((ev as KeyboardEvent).key === 'Enter') toggleTimeline()
+})
+
+/** A short, clickable list of the events linked to a case or entry. */
+function eventLinks(list: TimelineEvent[]): string {
+  return storyOrder(list)
+    .map((e) => `<button data-tlev="${esc(e.id)}">${esc(e.title || 'Untitled event')}<span>${esc(e.date ? fmtShortDay(e.date) + (e.time ? ', ' + fmtTime(e.time) : '') : e.when || 'Undated')}</span></button>`)
+    .join('')
+}
+function renderCaseEvents(): void {
+  const box = document.querySelector('#casetl')
+  if (!box || !data) return
+  const list = Object.values(data.events).filter((e) => e.cases.includes(curCase))
+  box.innerHTML = list.length ? eventLinks(list) : '<p class="note">No events on the story timeline are linked to this case yet.</p>'
+}
+function renderEntryEvents(): void {
+  if (!data) return
+  const list = Object.values(data.events).filter((e) => e.entries.includes(curEntry))
+  $('#etl').innerHTML = list.length ? eventLinks(list) : '<p class="note">Not linked to any event on the story timeline.</p>'
+}
+$('#etl').addEventListener('click', (ev) => {
+  const b = (ev.target as HTMLElement).closest('[data-tlev]') as HTMLElement | null
+  if (b) openTimeline('entry:' + curEntry, b.dataset.tlev)
+})
 
 /* ---------- pages ---------- */
 
@@ -2137,7 +2525,7 @@ const panel = (id: string, on: boolean): void => {
   $('#' + id).classList.toggle('open', on)
 }
 const closePanels = (): void => {
-  ;['setup', 'filep', 'casep', 'snapp', 'msp', 'aip', 'serp'].forEach((p) => panel(p, false))
+  ;['setup', 'filep', 'casep', 'tlp', 'snapp', 'msp', 'aip', 'serp'].forEach((p) => panel(p, false))
   if (!refPinned()) panel('refp', false)
 }
 $('#bsetup').onclick = (): void => {
@@ -2492,6 +2880,12 @@ async function onExternal(c: ExternalChange): Promise<void> {
       renderRef()
       return
     }
+    case 'event': {
+      if (dirtyEvents.has(c.id)) return void toast(`${someone()} changed the timeline event “${c.value.title}” while you were editing it; your version stays.`)
+      d.events[c.id] = c.value
+      renderTimelineAll()
+      return
+    }
     case 'snapshot':
       if (snapOpen() && snapScene === c.id && !$('#snhome').hidden) void renderSnaps()
       return
@@ -2517,7 +2911,7 @@ let saving: Promise<void> | null = null
 let saveError = ''
 /** Copies of repaired scenes being made (see keepOriginals); saves wait for them. */
 let backups: Promise<void> = Promise.resolve()
-const unsaved = (): boolean => dirtyProject || dirtyScenes.size > 0 || dirtyEntries.size > 0 || dirtyCases.size > 0
+const unsaved = (): boolean => dirtyProject || dirtyScenes.size > 0 || dirtyEntries.size > 0 || dirtyCases.size > 0 || dirtyEvents.size > 0
 function projectChanged(): void {
   dirtyProject = true
   scheduleSave()
@@ -2545,6 +2939,8 @@ async function saveNow(): Promise<boolean> {
     dirtyEntries.clear()
     const cids = [...dirtyCases]
     dirtyCases.clear()
+    const vids = [...dirtyEvents]
+    dirtyEvents.clear()
     const proj = dirtyProject
     dirtyProject = false
     status('Saving…')
@@ -2553,6 +2949,7 @@ async function saveNow(): Promise<boolean> {
       for (const id of ids) if (data!.scenes[id] && !data!.scenes[id].unreadable) await api.writeScene(data!.scenes[id])
       for (const id of eids) if (data!.entries[id]) await api.writeEntry(data!.entries[id])
       for (const id of cids) if (data!.cases[id]) await api.writeCase(data!.cases[id])
+      for (const id of vids) if (data!.events[id]) await api.writeEvent(data!.events[id])
       if (proj) {
         P().updated = new Date().toISOString()
         await api.writeProject(P())
@@ -2564,6 +2961,7 @@ async function saveNow(): Promise<boolean> {
       ids.forEach((id) => dirtyScenes.add(id))
       eids.forEach((id) => dirtyEntries.add(id))
       cids.forEach((id) => dirtyCases.add(id))
+      vids.forEach((id) => dirtyEvents.add(id))
       if (proj) dirtyProject = true
       fail('Couldn’t save')(e)
       clearTimeout(saveT)
@@ -2583,7 +2981,7 @@ api.onFlush(async () => ((await saveNow()) ? null : saveError || 'Some changes h
 /* ---------- opening books ---------- */
 
 function load(o: OpenedProject): void {
-  data = { project: o.project, scenes: o.scenes, entries: o.entries || {}, cases: o.cases || {} }
+  data = { project: o.project, scenes: o.scenes, entries: o.entries || {}, cases: o.cases || {}, events: o.events || {} }
   series = o.series ?? null
   if (series?.problem) toast(series.problem)
   // Scenes whose files couldn't be read keep their place, as locked stand-ins
@@ -2599,6 +2997,9 @@ function load(o: OpenedProject): void {
   dirtyScenes.clear()
   dirtyEntries.clear()
   dirtyCases.clear()
+  dirtyEvents.clear()
+  curEv = ''
+  tlFilter = ''
   closePanels()
   refreshMatcher()
   dirtyProject = false
@@ -2627,6 +3028,7 @@ function load(o: OpenedProject): void {
   render()
   renderGlossary()
   renderCases()
+  renderTimelineAll()
   // A new book starts at the Reference list, still open if it was pinned.
   panel('refp', refPinned())
   refHome()
@@ -3518,6 +3920,8 @@ api.onMenu((a: MenuAction) => {
       return void openAi()
     case 'series':
       return openSeries()
+    case 'timeline':
+      return toggleTimeline()
     case 'undo':
       return menuUndo(false)
     case 'redo':
@@ -3591,6 +3995,9 @@ if (api.testMode) (window as unknown as Record<string, unknown>).__galleyTest = 
   splitScene,
   addEntry: (list: string, name: string) => addEntry(list, name),
   addCase: () => addCase(),
+  addEvent: (o?: Partial<TimelineEvent>) => addEvent(o),
+  openTimeline,
+  timelineView: (v: 'story' | 'reading') => setTlView(v),
   addComment: (text: string) => addComment(text),
   proofRun: () => proofer.run(),
   openEntry: (id: string) => openEntry(id),
