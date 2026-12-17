@@ -26,9 +26,9 @@ export function plugins() {
       'Mod-z': undo,
       'Mod-y': redo,
       'Mod-Shift-z': redo,
-      'Mod-b': toggleMark(schema.marks.strong),
-      'Mod-i': toggleMark(schema.marks.em),
-      'Mod-u': toggleMark(schema.marks.underline),
+      'Mod-b': toggle('strong'),
+      'Mod-i': toggle('em'),
+      'Mod-u': toggle('underline'),
       'Shift-Enter': insertBreak,
       'Mod-Enter': (state, dispatch) => insertPageBreak(state, dispatch)
     }),
@@ -180,7 +180,30 @@ export function markActive(state: EditorState, type: MarkType): boolean {
   return state.doc.rangeHasMark(from, to, type)
 }
 
-export const toggle = (name: 'strong' | 'em' | 'underline' | 'strike' | 'smallcaps'): Command => toggleMark(schema.marks[name])
+/**
+ * Bold, italic, underline, strike or small caps on or off. On a selection,
+ * spaces at its ends are left out (prosemirror-commands does this already).
+ * With no selection, turning a mark off right after a space that has it
+ * (italic on, type "Not now. ", italic off) takes the mark off those spaces
+ * too, so the mark ends at the last word, the way it reads on the page.
+ */
+export function toggle(name: 'strong' | 'em' | 'underline' | 'strike' | 'smallcaps'): Command {
+  const type = schema.marks[name]
+  const base = toggleMark(type)
+  return (state, dispatch) => {
+    const $cursor = (state.selection as TextSelection).$cursor
+    if (!$cursor || !type.isInSet(state.storedMarks || $cursor.marks())) return base(state, dispatch)
+    const before = $cursor.parent.textBetween(0, $cursor.parentOffset, undefined, '\n')
+    const space = /[^\S\n]+$/.exec(before)?.[0].length || 0
+    if (!space || !type.isInSet($cursor.marks())) return base(state, dispatch)
+    if (dispatch) {
+      const tr = state.tr.removeMark($cursor.pos - space, $cursor.pos, type)
+      tr.setStoredMarks(type.removeFromSet(state.storedMarks || $cursor.marks()))
+      dispatch(tr)
+    }
+    return true
+  }
+}
 
 export function insertPageBreak(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
   if (!dispatch) return true
