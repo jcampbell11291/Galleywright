@@ -39,6 +39,7 @@ import {
   type SnapshotInfo
 } from '../../core/model'
 import { parseImport } from '../../core/import'
+import { addOthers, cleanDay, dailyTarget, dayKey, dayWords, history, pace, streak, tick } from '../../core/goals'
 import {
   readDoc,
   blockKind,
@@ -104,6 +105,8 @@ proofer.onError = (m) => console.warn('Spell check:', m)
 proofer.enabled = localStorage.getItem('galley:proof') !== 'off'
 proofer.swearLimit = () => (data ? S().swear : 0)
 let dirtyProject = false
+/** The day's word count changed since project.json was last written. */
+let logPending = false
 let PAGES: Page[] = []
 let REFS: BlockRef[] = []
 
@@ -430,7 +433,7 @@ const HS: [string, string][] = [
   ['none', 'Nothing']
 ]
 const SPEC: [string, Field[]][] = [
-  ['Book', [['title', 'Book title', 'text'], ['author', 'Author', 'text'], ['target', 'Word goal', 'num', { min: 0, step: 1000 }]]],
+  ['Book', [['title', 'Book title', 'text'], ['author', 'Author', 'text']]],
   [
     'Page size and margins',
     [
@@ -482,7 +485,7 @@ const SPEC: [string, Field[]][] = [
   ],
   ['Spelling and grammar check', [['swear', 'Flag swearing above, per 1,000 words (0: never)', 'num', { min: 0, max: 100, step: 1 }]]]
 ]
-const PROJECT_KEYS = new Set(['title', 'author', 'target'])
+const PROJECT_KEYS = new Set(['title', 'author'])
 
 function buildForm(): void {
   $('#form').innerHTML = SPEC.map(
@@ -505,7 +508,7 @@ function buildForm(): void {
   ).join('')
 }
 function syncForm(): void {
-  const src = { ...S(), title: P().title, author: P().author, target: P().target } as Record<string, unknown>
+  const src = { ...S(), title: P().title, author: P().author } as Record<string, unknown>
   for (const [, fs] of SPEC)
     for (const [k, , t] of fs) {
       const el = document.getElementById('s-' + k) as HTMLInputElement | null
@@ -804,6 +807,7 @@ function wordsFoot(): void {
     : `${sw.toLocaleString()} words in this scene · ${cw.toLocaleString()} in the chapter`
   const target = +P().target || 0
   $('#wbook').textContent = `${total.toLocaleString()} words in the book${target ? ` · ${Math.round((total / target) * 100)}% of goal` : ''}`
+  goalsCount(total)
 }
 
 function openScene(sceneId: string, block?: number): void {
@@ -950,6 +954,7 @@ function renderTree(): void {
   const target = +P().target || 0
   $('#gsub').textContent = target ? `words of ${target.toLocaleString()} goal · ${Math.round((total / target) * 100)}%` : 'words'
   $('#gbar').style.width = target ? Math.min(100, (total / target) * 100) + '%' : '0'
+  goalsCount(total)
   let n = 0
   $('#tree').innerHTML = P()
     .binder.map((c) => {
@@ -2137,7 +2142,7 @@ const panel = (id: string, on: boolean): void => {
   $('#' + id).classList.toggle('open', on)
 }
 const closePanels = (): void => {
-  ;['setup', 'filep', 'casep', 'snapp', 'msp', 'aip', 'serp'].forEach((p) => panel(p, false))
+  ;['setup', 'filep', 'casep', 'snapp', 'msp', 'aip', 'serp', 'goalp'].forEach((p) => panel(p, false))
   if (!refPinned()) panel('refp', false)
 }
 $('#bsetup').onclick = (): void => {
@@ -2156,6 +2161,198 @@ $('#xfile').onclick = (): void => panel('filep', false)
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closePanels()
 })
+
+/* ---------- writing goals ---------- */
+
+/** Book words when this sitting began (set at the first count after opening), and words others added since. */
+let sittingBase: number | null = null
+let sittingOthers = 0
+/** The last count this sitting, so a day that starts while the book is open starts where the last one ended. */
+let lastCount: number | undefined
+let logWrittenAt = 0
+/** Goals already reached, so each is announced once. */
+let toldDay = ''
+let toldSitting = false
+let goalsSeen = false
+
+const G = (): ProjectFile['goals'] => P().goals
+const n0 = (v: number): string => v.toLocaleString()
+const pct = (v: number, of: number): string => (of > 0 ? Math.max(0, Math.min(100, (v / of) * 100)) + '%' : '0')
+
+function startSitting(): void {
+  sittingBase = null
+  sittingOthers = 0
+  lastCount = undefined
+  logWrittenAt = 0
+  toldDay = ''
+  toldSitting = false
+  goalsSeen = false
+}
+
+/** Record the book's word count in today's log and show progress. Cheap: no write unless a day starts or a minute has passed. */
+function goalsCount(total: number): void {
+  if (!data) return
+  const today = dayKey()
+  if (sittingBase === null) sittingBase = total
+  const r = tick(G(), total, today, lastCount)
+  lastCount = total
+  if (r) logPending = true
+  if (r === 'new' || (r === 'changed' && Date.now() - logWrittenAt > 60_000)) {
+    logWrittenAt = Date.now()
+    projectChanged()
+  }
+  goalsShow(total, today)
+}
+
+/** Words an AI assistant or an import added (or removed): part of the book, not of the writer's day. */
+function othersAdded(delta: number): void {
+  if (!data || !delta) return
+  const total = bookWordCount(data)
+  addOthers(G(), delta, total, dayKey())
+  sittingOthers += delta
+  lastCount = total
+  logPending = true
+  goalsShow(total, dayKey())
+}
+
+function sittingWords(total: number): number {
+  return total - (sittingBase ?? total) - sittingOthers
+}
+
+/** "Mar 1", or "Mar 1, 2028" when it isn't this year. */
+function niceDay(day: string): string {
+  const [y, m, d] = day.split('-').map(Number)
+  const t = new Date(y, m - 1, d)
+  return t.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(y !== new Date().getFullYear() ? { year: 'numeric' } : {}) })
+}
+
+function paceText(total: number, today: string): string {
+  const p = pace(G(), +P().target || 0, total, today)
+  if (!p) return ''
+  if (!p.remaining) return `Goal reached. Deadline ${niceDay(G().deadline)}.`
+  if (p.daysLeft <= 0) return `The deadline (${niceDay(G().deadline)}) has passed with ${n0(p.remaining)} words to go.`
+  return `${n0(p.perDay)} a day to finish by ${niceDay(G().deadline)} · ${p.daysLeft} ${p.daysLeft === 1 ? 'day' : 'days'} left`
+}
+
+function goalsShow(total: number, today: string): void {
+  const g = G()
+  const target = +P().target || 0
+  const daily = dailyTarget(g, target, total, today)
+  const mine = dayWords(g, today)
+  const sit = sittingWords(total)
+
+  // Footer: quiet, and only for goals that are set.
+  const bits: string[] = []
+  if (daily) bits.push(`Today ${n0(mine)} of ${n0(daily)}${mine >= daily ? ' ✓' : ''}`)
+  if (g.session) bits.push(`Sitting ${n0(sit)} of ${n0(g.session)}${sit >= g.session ? ' ✓' : ''}`)
+  const wg = $<HTMLButtonElement>('#wgoal')
+  // With no goal for the day or sitting, a plain word to open the goals.
+  wg.textContent = bits.join(' · ') || 'Goals'
+  wg.classList.toggle('met', (!daily || mine >= daily) && (!g.session || sit >= g.session) && bits.length > 0)
+
+  if (daily && mine >= daily && toldDay !== today) {
+    // Not when the book opens on a day already met: only when the words take it over the line.
+    if (goalsSeen) toast(`Today’s goal reached: ${n0(mine)} words.`)
+    toldDay = today
+  }
+  goalsSeen = true
+  if (g.session && sit >= g.session && !toldSitting) {
+    toast(`Sitting goal reached: ${n0(sit)} words.`)
+    toldSitting = true
+  }
+
+  const pt = paceText(total, today)
+  const gp = $('#gpace')
+  gp.hidden = !pt
+  gp.textContent = pt
+  if ($('#goalp').classList.contains('open')) goalPanel(total, today)
+}
+
+function goalPanel(total: number, today: string): void {
+  const g = G()
+  const target = +P().target || 0
+  const daily = dailyTarget(g, target, total, today)
+  const mine = dayWords(g, today)
+  const sit = sittingWords(total)
+  for (const [id, v] of [
+    ['g-target', target ? String(target) : '0'],
+    ['g-deadline', g.deadline],
+    ['g-daily', String(g.daily)],
+    ['g-session', String(g.session)]
+  ] as const) {
+    const el = $<HTMLInputElement>('#' + id)
+    if (document.activeElement !== el) el.value = v
+  }
+  const pt = paceText(total, today)
+  $('#gp-pace').textContent = target
+    ? `${n0(total)} of ${n0(target)} words (${Math.round((total / target) * 100)}%).${pt ? ' ' + pt + '.' : ' Set a date to see the pace it needs.'}`
+    : 'Set a word goal for the book to track it here and in the sidebar.'
+  $('#gp-today').textContent = n0(mine)
+  $('#gp-todaysub').textContent = daily ? `of ${n0(daily)} today${g.daily ? '' : ' (the deadline’s pace)'}` : 'words today'
+  $('#gp-todaybar').style.width = pct(mine, daily)
+  $('#gp-sess').textContent = n0(sit)
+  $('#gp-sesssub').textContent = g.session ? `of ${n0(g.session)} this sitting` : 'words this sitting'
+  $('#gp-sessbar').style.width = pct(sit, g.session)
+
+  const days = history(g, today, 14)
+  const top = Math.max(1, daily, ...days.map((d) => d.words))
+  const box = $('#gp-hist')
+  box.setAttribute('aria-label', 'Words each day, last 14 days: ' + days.map((d) => `${niceDay(d.day)} ${n0(d.words)}`).join(', '))
+  box.innerHTML =
+    (daily ? `<i class="gline" style="bottom:${(daily / top) * 100}%" title="Goal: ${n0(daily)}"></i>` : '') +
+    days
+      .map((d) => {
+        const wd = new Date(d.day + 'T12:00').toLocaleDateString(undefined, { weekday: 'narrow' })
+        const met = daily > 0 && d.words >= daily
+        return `<span class="gday${met ? ' met' : ''}${d.day === today ? ' today' : ''}" title="${esc(niceDay(d.day))}: ${n0(d.words)} words"><i style="height:${pct(Math.max(0, d.words), top)}"></i><b>${esc(wd)}</b></span>`
+      })
+      .join('')
+  const run = streak(g, today, g.daily)
+  $('#gp-streak').textContent = run > 1 ? `${run} days in a row ${g.daily ? 'at your daily goal' : 'with words written'}.` : ''
+}
+
+function openGoals(): void {
+  if (!data) return
+  const on = !$('#goalp').classList.contains('open')
+  closePanels()
+  panel('goalp', on)
+  if (on) goalPanel(bookWordCount(data), dayKey())
+}
+$('#bgoal').onclick = openGoals
+$('#wgoal').onclick = openGoals
+$('#xgoal').onclick = (): void => panel('goalp', false)
+$('#goalp').addEventListener('input', (e) => {
+  if (!data) return
+  const el = e.target as HTMLInputElement
+  const num = (): number | null => {
+    const v = Math.round(parseFloat(el.value))
+    return isFinite(v) && v >= 0 ? Math.min(v, el.id === 'g-target' ? 10_000_000 : 1_000_000) : null
+  }
+  if (el.id === 'g-deadline') G().deadline = cleanDay(el.value)
+  else {
+    const v = num()
+    if (v === null) return
+    if (el.id === 'g-target') P().target = v
+    else if (el.id === 'g-daily') G().daily = v
+    else if (el.id === 'g-session') G().session = v
+    else return
+  }
+  projectChanged()
+  renderTree()
+  goalPanel(bookWordCount(data), dayKey())
+})
+$('#g-reset').onclick = (): void => {
+  if (!data) return
+  sittingBase = bookWordCount(data)
+  sittingOthers = 0
+  toldSitting = false
+  goalsShow(sittingBase, dayKey())
+  status('New sitting started.')
+}
+// Moves the day on at midnight while the book stays open.
+setInterval(() => {
+  if (data) goalsCount(bookWordCount(data))
+}, 60_000)
 
 /* ---------- snapshots ---------- */
 
@@ -2416,7 +2613,14 @@ const someone = (): string => lastAgent || 'Your AI assistant'
 // disk, and a later change to the same scene must not land before it.
 let externalQueue: Promise<void> = Promise.resolve()
 api.onExternal((c) => {
-  externalQueue = externalQueue.then(() => onExternal(c)).catch((e) => console.error('Outside change', e))
+  externalQueue = externalQueue
+    .then(async () => {
+      const d = data
+      const before = d ? bookWordCount(d) : 0
+      await onExternal(c)
+      if (d && data === d) othersAdded(bookWordCount(d) - before)
+    })
+    .catch((e) => console.error('Outside change', e))
 })
 async function onExternal(c: ExternalChange): Promise<void> {
   if (!data) return
@@ -2463,7 +2667,7 @@ async function onExternal(c: ExternalChange): Promise<void> {
     case 'project': {
       const before = JSON.stringify(P().binder)
       if (dirtyProject) d.project = mergeProject(P(), c.value)
-      else d.project = { ...c.value, view: P().view, settings: P().settings }
+      else d.project = { ...c.value, view: P().view, settings: P().settings, goals: P().goals }
       for (const ch of P().binder)
         for (const r of ch.scenes)
           if (!d.scenes[r.id]) d.scenes[r.id] = (await api.readScene(r.id).catch(() => null)) || unreadableScene(r.id, 'missing file')
@@ -2555,6 +2759,7 @@ async function saveNow(): Promise<boolean> {
       for (const id of cids) if (data!.cases[id]) await api.writeCase(data!.cases[id])
       if (proj) {
         P().updated = new Date().toISOString()
+        logPending = false
         await api.writeProject(P())
       }
       saveError = ''
@@ -2578,13 +2783,22 @@ async function saveNow(): Promise<boolean> {
   return !unsaved()
 }
 // Before the window closes: null means all saved; otherwise the main process asks before closing.
-api.onFlush(async () => ((await saveNow()) ? null : saveError || 'Some changes haven’t been saved yet.'))
+/**
+ * Save everything, the day's word count included. Autosave writes the count to
+ * project.json at most once a minute; saving by hand or closing writes it now.
+ */
+function saveAll(): Promise<boolean> {
+  if (data && logPending) dirtyProject = true
+  return saveNow()
+}
+api.onFlush(async () => ((await saveAll()) ? null : saveError || 'Some changes haven’t been saved yet.'))
 
 /* ---------- opening books ---------- */
 
 function load(o: OpenedProject): void {
   data = { project: o.project, scenes: o.scenes, entries: o.entries || {}, cases: o.cases || {} }
   series = o.series ?? null
+  startSitting()
   if (series?.problem) toast(series.problem)
   // Scenes whose files couldn't be read keep their place, as locked stand-ins
   // that are never saved, so the next save can't drop them from the book.
@@ -2708,6 +2922,7 @@ async function importDraft(): Promise<void> {
   }
   const d = data
   const chapters = r.chapters
+  const before = bookWordCount(d)
   await structural('import', () => {
     for (const s of r.scenes!) {
       d.scenes[s.id] = s
@@ -2717,6 +2932,7 @@ async function importDraft(): Promise<void> {
     afterBinderChange()
     openScene(chapters[0].scenes[0].id, 0)
   })
+  if (data === d) othersAdded(bookWordCount(d) - before)
   toast(`Added ${chapters.length} chapter(s) from ${f.name}.`, undoStruct)
 }
 
@@ -2743,7 +2959,7 @@ $('#wimp').onclick = (): void => void importDraft()
 $('#fnew').onclick = (): void => void newBook()
 $('#fopen').onclick = (): void => void openBook()
 $('#fimp').onclick = (): void => void importDraft()
-$('#fsave').onclick = (): void => void saveNow()
+$('#fsave').onclick = (): void => void saveAll()
 $('#fshow').onclick = (): void => void api.showProjectFolder()
 
 /* ---------- find and replace (Ctrl+F, Ctrl+H) ---------- */
@@ -3505,11 +3721,13 @@ api.onMenu((a: MenuAction) => {
     case 'import':
       return void importDraft()
     case 'save':
-      return void saveNow()
+      return void saveAll()
     case 'snapshot':
       return void takeSnapshot('')
     case 'snapshots':
       return toggleSnaps()
+    case 'goals':
+      return openGoals()
     case 'export-manuscript':
       return openManuscript()
     case 'connect-claude':
@@ -3584,6 +3802,7 @@ if (api.testMode) (window as unknown as Record<string, unknown>).__galleyTest = 
   state: () => ({ cur, data, bookPath }),
   render,
   saveNow,
+  saveAll,
   exportPdf,
   exportDocx,
   importDraft,
