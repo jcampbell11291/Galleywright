@@ -12,6 +12,10 @@ export interface OpenedProject extends ProjectData {
   unreadable: Record<string, string>
   /** The book's series, when it is in one. */
   series?: SeriesView | null
+  /** The sync service whose folder holds the book (a guess from the folder's path), or null. */
+  cloud?: string | null
+  /** Things to tell the writer on opening: the book is open on another computer, conflict copies were found… */
+  notices?: string[]
 }
 
 /** Glossary lists, entries and cases from another book, for copying into this one. */
@@ -41,8 +45,12 @@ export interface PdfRequest {
   pages: string
 }
 
-/** A book file that another program (Claude, through the MCP server) changed. */
-export type ExternalChange =
+/**
+ * A book file that changed outside this window: `by` 'assistant' when the MCP
+ * server wrote it, otherwise 'elsewhere' (a sync app bringing another
+ * computer's edit, or another program).
+ */
+export type ExternalChange = { by?: 'assistant' | 'elsewhere' } & (
   | { kind: 'project'; id: ''; value: ProjectFile }
   | { kind: 'scene'; id: string; value: SceneFile }
   | { kind: 'entry'; id: string; value: GlossaryEntry }
@@ -50,6 +58,7 @@ export type ExternalChange =
   | { kind: 'snapshot'; id: string; value?: undefined }
   /** series.json changed: its plot, books or shared lists (`lists`: the shared lists now). */
   | { kind: 'series'; id: ''; value: SeriesView; lists: GlossaryList[] }
+)
 
 export type MenuAction =
   | 'new'
@@ -134,7 +143,11 @@ export interface GalleyApi {
   reloadBook(): Promise<OpenedProject>
   /** Pick another book and read its glossary lists, entries and cases. */
   readLibrary(): Promise<BookLibrary | null>
+  /** Keep another version of a glossary entry or case in the book's trash/ (when it changed elsewhere while being edited here); returns where, relative to the book folder. */
+  keepCopy(kind: 'entry' | 'case', value: GlossaryEntry | CaseFile): Promise<string>
   onExternal(cb: (c: ExternalChange) => void): void
+  /** A sentence to show the writer, from the main process (sync conflicts, the book being open elsewhere). */
+  onNotice(cb: (message: string) => void): void
   onMenu(cb: (action: MenuAction) => void): void
   /** Before the window closes: save, and return null if all is saved, otherwise what went wrong. */
   onFlush(cb: () => Promise<string | null>): void

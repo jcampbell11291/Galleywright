@@ -49,8 +49,12 @@ const api: GalleyApi = {
   seriesNextBook: (data) => call('series:next-book', data),
   reloadBook: () => call('book:reload'),
   readLibrary: () => call('book:library'),
+  keepCopy: (kind, value) => call('file:keep-copy', kind, value),
   onExternal: (cb) => {
     ipcRenderer.on('external', (_e, c: ExternalChange) => cb(c))
+  },
+  onNotice: (cb) => {
+    ipcRenderer.on('notice', (_e, m: string) => cb(String(m)))
   },
   onMenu: (cb) => {
     ipcRenderer.on('menu', (_e, a: MenuAction) => cb(a))

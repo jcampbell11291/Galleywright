@@ -43,7 +43,9 @@ import {
   readProjectFolder,
   readScene,
   readSnapshot,
-  setWriteHook,
+  knownText,
+  rememberText,
+  setNoticeHook,
   trashCase,
   trashEntry,
   trashScene,
@@ -55,6 +57,7 @@ import {
   writeScene,
   writeSnapshot
 } from './store'
+import { OPEN_DIR, cloudOf, conflictCopy, markOpen, openElsewhere, openElsewhereMessage, settleConflictCopies, wasAssistantWrite } from './sync'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const preloadPath = path.join(here, '../preload/index.cjs')
@@ -109,17 +112,39 @@ async function addRecent(p: string, title: string): Promise<void> {
   await writeAtomic(recentFile(), JSON.stringify(list.slice(0, 12), null, 1))
 }
 
-/* ---------- changes made outside the app (Claude, through the MCP server) ---------- */
+/* ---------- changes made outside the app (an AI assistant, or a sync app bringing another computer's edits) ---------- */
 
-// What this app last wrote to each book file, so its own saves aren't mistaken
-// for someone else's change.
-const ownWrites = new Map<string, string>()
-setWriteHook((file, data) => {
-  ownWrites.set(path.resolve(file), data)
-  if (ownWrites.size > 5000) ownWrites.delete(ownWrites.keys().next().value!)
-})
+// store.ts remembers what this window last read or wrote to each book file, so
+// its own saves (and a sync app merely touching a file) aren't taken for a change.
 let watchers: FSWatcher[] = []
 const pendingChecks = new Map<string, ReturnType<typeof setTimeout>>()
+setNoticeHook((m) => win?.webContents.send('notice', m))
+
+/** This computer's note that the book is open (see markOpen), and who else was already warned about. */
+let closeNote: (() => void) | null = null
+const warnedOpen = new Set<string>()
+const leaveBook = (): void => {
+  const c = closeNote
+  closeNote = null
+  warnedOpen.clear()
+  c?.()
+}
+
+async function checkOpenElsewhere(dir: string): Promise<string | null> {
+  const who = (await openElsewhere(dir)).filter((w) => !warnedOpen.has(w.computer))
+  if (!who.length) return null
+  for (const w of who) warnedOpen.add(w.computer)
+  return openElsewhereMessage(who)
+}
+
+let settling: Promise<void> = Promise.resolve()
+/** Deal with a sync app's conflict copies (see settleConflictCopies) and tell the window. */
+function settleCopies(dir: string, sdir?: string): void {
+  settling = settling.then(async () => {
+    if (projectDir !== dir) return
+    for (const m of await settleConflictCopies(dir, sdir).catch(() => [])) win?.webContents.send('notice', m)
+  })
+}
 
 /** Which book (or series) file a changed path is, if it's one the app shows. */
 function classify(rel: string, inSeries: boolean): { kind: ExternalChange['kind']; id: string } | null {
@@ -147,7 +172,8 @@ async function checkChange(dir: string, rel: string, sdir?: string): Promise<voi
   } catch {
     return // moved to trash or not there yet
   }
-  if (ownWrites.get(file) === text) return
+  if (knownText(file) === text) return
+  const by: ExternalChange['by'] = (await wasAssistantWrite(app.getPath('userData'), file, text)) ? 'assistant' : 'elsewhere'
   let change: ExternalChange
   try {
     const raw = JSON.parse(text)
@@ -181,7 +207,8 @@ async function checkChange(dir: string, rel: string, sdir?: string): Promise<voi
     return // half-written by a sync client; the next event will have it whole
   }
   // From now on this is what the file holds; saving the same thing back isn't a change.
-  ownWrites.set(file, text)
+  rememberText(file, text)
+  change.by = by
   win.webContents.send('external', change)
 }
 
@@ -191,6 +218,24 @@ function watchFolder(dir: string, sdir?: string): void {
       if (!name) return
       const rel = String(name)
       if (/\.tmp$/.test(rel) || rel.startsWith('trash')) return
+      const parts = rel.split(/[\\/]/)
+      const base = parts[parts.length - 1]
+      const where = parts.length === 1 ? (sdir ? 'series-root' : 'root') : parts.length === 2 && parts[0] === 'manuscript' ? 'manuscript' : parts.length === 2 && parts[0] === 'research' ? 'research' : parts.length === 3 && parts[1] === 'cases' ? 'cases' : null
+      if (where && conflictCopy(base, where)) {
+        clearTimeout(pendingChecks.get('copies'))
+        pendingChecks.set('copies', setTimeout(() => settleCopies(dir, watchedSeries ?? undefined), 1500))
+        return
+      }
+      if (!sdir && parts[0] === OPEN_DIR) {
+        clearTimeout(pendingChecks.get('open'))
+        pendingChecks.set(
+          'open',
+          setTimeout(() => {
+            void checkOpenElsewhere(dir).then((m) => m && projectDir === dir && win?.webContents.send('notice', m))
+          }, 1000)
+        )
+        return
+      }
       const key = (sdir ? 'series:' : '') + rel
       clearTimeout(pendingChecks.get(key))
       pendingChecks.set(
@@ -211,20 +256,29 @@ function watchFolder(dir: string, sdir?: string): void {
   }
 }
 
+let watchedSeries: string | null = null
 function watchBook(dir: string, sdir?: string): void {
   for (const w of watchers) w.close()
   watchers = []
+  watchedSeries = sdir ?? null
   watchFolder(dir)
   if (sdir) watchFolder(dir, sdir)
 }
 
 async function openAt(dir: string): Promise<OpenedProject> {
+  if (projectDir !== dir) leaveBook()
+  // A sync app's conflict copies become snapshots first, so the book opens with them.
+  const sdir = seriesDirOf(dir, migrateProject(JSON.parse(await fs.readFile(path.join(dir, 'project.json'), 'utf8'))))
+  const notices = await settleConflictCopies(dir, sdir).catch(() => [] as string[])
   const data = await readProjectFolder(dir)
   projectDir = dir
   watchBook(dir, data.series && !data.series.problem ? data.series.folder : undefined)
+  const elsewhere = await checkOpenElsewhere(dir)
+  if (elsewhere) notices.unshift(elsewhere)
+  closeNote ??= markOpen(dir)
   await addRecent(dir, data.project.title)
   win?.setTitle(`${data.project.title} · ${APP_NAME}`)
-  return data
+  return { ...data, cloud: cloudOf(dir), notices }
 }
 
 /** The open book's folder, after checking it is still there (see assertBook). */
@@ -328,6 +382,7 @@ function createWindow(): void {
     w.webContents.send('flush')
   })
   win.on('closed', () => {
+    leaveBook()
     win = null
     closing = false
   })
@@ -726,6 +781,17 @@ function handlers(): void {
     data.project.series = { path: relPath(dir, sdir), number: Math.max(0, ...s.books.map((b) => b.number)) + 1 }
     await createProjectFolder(dir, data)
     return openAt(dir)
+  })
+  ipcMain.handle('file:keep-copy', async (_e, kind: 'entry' | 'case', value: GlossaryEntry | CaseFile): Promise<string> => {
+    const dir = await requireProject()
+    const id = String((value as { id?: unknown })?.id)
+    if (!ID_RE.test(id)) throw new Error('Bad id')
+    const clean = kind === 'case' ? migrateCase(value, id) : migrateEntry(value, id)
+    const root = kind === 'case' && (value as CaseFile).series && watchedSeries ? watchedSeries : dir
+    await fs.mkdir(path.join(root, 'trash'), { recursive: true })
+    const name = `${kind === 'case' ? 'case-' : ''}${id}.from-elsewhere-${new Date().toISOString().replace(/[:.]/g, '-')}.json`
+    await writeAtomic(path.join(root, 'trash', name), JSON.stringify(clean, null, 1))
+    return root === dir ? `trash/${name}` : `trash/${name} in the series folder`
   })
   ipcMain.handle('book:reload', async () => openAt(await requireProject()))
   ipcMain.handle('book:library', async (): Promise<BookLibrary | null> => {
