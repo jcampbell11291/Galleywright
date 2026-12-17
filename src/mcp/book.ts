@@ -32,7 +32,8 @@ import {
   type SeriesView
 } from '../core/model'
 import { commentQuotes, docToMarkup, markComment, markupToDoc, replaceText } from '../editor/textops'
-import { isProjectFolder, listSnapshots, readProjectFolder, readScene, writeCase, writeEntry, writeProject, writeScene, writeSnapshot } from '../main/store'
+import { isProjectFolder, listSnapshots, readProjectFolder, readScene, setWriteHook, writeCase, writeEntry, writeProject, writeScene, writeSnapshot } from '../main/store'
+import { noteAssistantWrite } from '../main/sync'
 
 /* ---------- finding the book ---------- */
 
@@ -48,6 +49,10 @@ export function appDataDir(): string {
         : process.env.XDG_CONFIG_HOME || path.join(home, '.config')
   return path.join(base, 'Galleywright')
 }
+
+// Note each file written here, so the app can tell the writer an assistant
+// changed it (rather than a sync app bringing in another computer's edit).
+setWriteHook((file, data) => noteAssistantWrite(appDataDir(), file, data))
 
 /* ---------- which assistant is calling ---------- */
 

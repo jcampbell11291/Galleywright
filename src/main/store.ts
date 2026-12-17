@@ -22,6 +22,7 @@ import {
   migrateSeries,
   migrateSnapshot,
   newSeries,
+  newSnapshot,
   type CaseFile,
   type GlossaryEntry,
   type GlossaryList,
@@ -40,13 +41,92 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 let tmpSeq = 0
 
 /**
- * Called with each book file's path and new contents just before it is written.
- * The app uses it to tell its own saves from changes another program made.
+ * What this process last read from or wrote to each book file: the version the
+ * window has seen. Saving over a file that has since changed on disk (a sync
+ * client brought in another computer's edit, or another program wrote it, and
+ * the change wasn't seen in time) keeps the version on disk first; see keepStale.
  */
-let onWrite: ((file: string, data: string) => void) | null = null
+const known = new Map<string, string>()
+const remember = (file: string, text: string): void => {
+  const k = path.resolve(file)
+  known.delete(k)
+  known.set(k, text)
+  if (known.size > 5000) known.delete(known.keys().next().value!)
+}
+/** Record that the window now has this version of a file (read, or adopted from an outside change). */
+export const rememberText = remember
+export const knownText = (file: string): string | undefined => known.get(path.resolve(file))
+const readKnown = async (file: string): Promise<string> => {
+  const text = await fs.readFile(file, 'utf8')
+  remember(file, text)
+  return text
+}
+
+/**
+ * Called with each book file's path and new contents just before it is written.
+ * The MCP server uses it to note its own saves, so the app can say who made a change.
+ */
+let onWrite: ((file: string, data: string) => void | Promise<void>) | null = null
 export const setWriteHook = (f: typeof onWrite): void => void (onWrite = f)
-const writeBookFile = async (file: string, data: string): Promise<void> => {
-  onWrite?.(file, data)
+
+/** Told, in a sentence for the writer, when a version from elsewhere was kept before saving over it. */
+let onNotice: ((message: string) => void) | null = null
+export const setNoticeHook = (f: typeof onNotice): void => void (onNotice = f)
+
+const stamp = (): string => new Date().toISOString().replace(/[:.]/g, '-')
+
+/**
+ * `file` holds something this process never saw. Keep it before it is saved
+ * over: a scene's as a snapshot (to compare and restore in the app), anything
+ * else as a copy in trash/.
+ */
+async function keepStale(file: string, text: string): Promise<void> {
+  const parts = path.resolve(file).split(path.sep)
+  const name = parts[parts.length - 1]
+  const id = name.replace(/\.json$/, '')
+  const inDir = parts[parts.length - 2]
+  if (inDir === 'manuscript' && ID_RE.test(id)) {
+    const root = parts.slice(0, -2).join(path.sep)
+    let scene: SceneFile
+    try {
+      scene = migrateScene(JSON.parse(text), id)
+    } catch {
+      scene = null as unknown as SceneFile
+    }
+    if (scene) {
+      await writeSnapshot(root, newSnapshot(scene, 'Version from elsewhere (another computer or program), kept before this window saved over it'))
+      onNotice?.(`“${scene.title || 'A scene'}” had been changed somewhere else (another computer or program) since this window last read it. This window’s text was saved; the other version is in that scene’s Snapshots.`)
+      return
+    }
+  }
+  const up = inDir === 'cases' ? 3 : inDir === 'research' ? 2 : 1
+  const root = parts.slice(0, -up).join(path.sep)
+  await fs.mkdir(path.join(root, 'trash'), { recursive: true })
+  const to = path.join(root, 'trash', `${id}.replaced-${stamp()}.json`)
+  await fs.writeFile(to, text)
+  onNotice?.(`${name === 'project.json' ? 'The book’s outline and settings' : 'A glossary entry or case file'} had been changed somewhere else (another computer or program) since this window last read it. This window’s version was saved; the other one was kept as trash/${path.basename(to)} in the book folder.`)
+}
+
+/**
+ * `guard`: check first that the file still holds what this process last read or
+ * wrote, and keep it if not. Off for files whose writers merge in what's on disk
+ * themselves (series.json).
+ */
+const writeBookFile = async (file: string, data: string, guard = true): Promise<void> => {
+  if (guard) {
+    const was = knownText(file)
+    if (was !== undefined) {
+      let disk: string | null = null
+      try {
+        disk = await fs.readFile(file, 'utf8')
+      } catch {
+        /* gone: nothing to keep */
+      }
+      if (disk !== null && disk !== was && disk !== data) await keepStale(file, disk)
+    }
+  }
+  await onWrite?.(file, data)
+  remember(file, data)
   await writeAtomic(file, data)
 }
 
@@ -158,7 +238,7 @@ async function readEntriesIn(root: string, problems: string[], where: string): P
     const id = n.replace(/\.json$/, '')
     if (!ID_RE.test(id) || !n.endsWith('.json')) continue
     try {
-      entries[id] = migrateEntry(JSON.parse(await fs.readFile(path.join(root, 'research', n), 'utf8')), id)
+      entries[id] = migrateEntry(JSON.parse(await readKnown(path.join(root, 'research', n))), id)
     } catch (e) {
       problems.push(`${where}glossary entry ${id} could not be read (${(e as Error).message})`)
     }
@@ -178,7 +258,7 @@ async function readCasesIn(root: string, problems: string[], where: string): Pro
     const id = n.replace(/\.json$/, '')
     if (!ID_RE.test(id) || !n.endsWith('.json')) continue
     try {
-      cases[id] = migrateCase(JSON.parse(await fs.readFile(caseFile(root, id), 'utf8')), id)
+      cases[id] = migrateCase(JSON.parse(await readKnown(caseFile(root, id))), id)
     } catch (e) {
       problems.push(`${where}case ${id} could not be read (${(e as Error).message})`)
     }
@@ -194,7 +274,7 @@ export async function readProjectFolder(dir: string): Promise<OpenedProject> {
   for (const ch of project.binder) {
     for (const ref of ch.scenes) {
       try {
-        const s = JSON.parse(await fs.readFile(sceneFile(dir, ref.id), 'utf8'))
+        const s = JSON.parse(await readKnown(sceneFile(dir, ref.id)))
         scenes[ref.id] = migrateScene(s, ref.id)
       } catch (e) {
         unreadable[ref.id] = (e as Error).message
@@ -242,7 +322,7 @@ export async function readSeries(sdir: string): Promise<SeriesFile> {
 
 export async function writeSeries(sdir: string, s: SeriesFile): Promise<void> {
   const clean = migrateSeries(s)
-  await writeBookFile(path.join(sdir, 'series.json'), JSON.stringify(clean, null, 2))
+  await writeBookFile(path.join(sdir, 'series.json'), JSON.stringify(clean, null, 2), false)
 }
 
 export async function isSeriesFolder(dir: string): Promise<boolean> {
@@ -278,7 +358,7 @@ export function seriesView(sdir: string | null, s: SeriesFile | null, problem?: 
  * (each marked `series`), and the series itself, or why it couldn't be read.
  */
 export async function readBookProject(dir: string): Promise<{ project: ProjectFile; sdir: string | null; series: SeriesFile | null; problem?: string }> {
-  const project = migrateProject(JSON.parse(await fs.readFile(path.join(dir, 'project.json'), 'utf8')))
+  const project = migrateProject(JSON.parse(await readKnown(path.join(dir, 'project.json'))))
   return withSeries(dir, project)
 }
 
@@ -339,7 +419,7 @@ async function moveEntries(from: string, to: string, lists: Set<string>): Promis
     }
     if (!lists.has(e.list)) continue
     await fs.mkdir(path.join(to, 'research'), { recursive: true })
-    await writeBookFile(entryFile(to, id), JSON.stringify(e, null, 1))
+    await writeBookFile(entryFile(to, id), JSON.stringify(e, null, 1), false)
     await fs.rm(entryFile(from, id), { force: true })
   }
 }
@@ -492,7 +572,7 @@ export async function trashScene(dir: string, id: string): Promise<void> {
 /** One scene file as it is on disk, or null if it can't be read. */
 export async function readScene(dir: string, id: string): Promise<SceneFile | null> {
   try {
-    return migrateScene(JSON.parse(await fs.readFile(sceneFile(dir, id), 'utf8')), id)
+    return migrateScene(JSON.parse(await readKnown(sceneFile(dir, id))), id)
   } catch {
     return null
   }

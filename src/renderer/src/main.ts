@@ -2410,7 +2410,24 @@ async function whoChanged(sc: SceneFile): Promise<string> {
   if (pick) lastAgent = agentLabel(pick)
   return lastAgent || 'Your AI assistant'
 }
-const someone = (): string => lastAgent || 'Your AI assistant'
+/** Who made an outside change, for messages about it. */
+const someone = (c?: ExternalChange): string => (c?.by === 'elsewhere' ? 'Another computer or program' : lastAgent || 'Your AI assistant')
+
+// Messages from the main process (sync conflicts, the book being open on
+// another computer) can come several at once: show each in turn, long enough to read.
+const notices: string[] = []
+let noticeT = 0
+function notice(m: string): void {
+  notices.push(m)
+  if (!noticeT) nextNotice()
+}
+function nextNotice(): void {
+  const m = notices.shift()
+  if (!m) return void (noticeT = 0)
+  toast(m)
+  noticeT = window.setTimeout(nextNotice, 12000)
+}
+api.onNotice(notice)
 
 // One change at a time, in the order they came: handling one can wait on the
 // disk, and a later change to the same scene must not land before it.
@@ -2436,8 +2453,16 @@ async function onExternal(c: ExternalChange): Promise<void> {
         renderTree()
         return
       }
-      const who = await whoChanged(c.value)
+      const elsewhere = c.by === 'elsewhere'
+      const who = elsewhere ? 'Another computer or program' : await whoChanged(c.value)
       if (data !== d) return
+      if (dirtyScenes.has(c.id) && elsewhere) {
+        // Typing here while a sync app brought in another computer's version:
+        // what's on screen wins (it saves next); the other version becomes a snapshot.
+        await api.writeSnapshot(newSnapshot(c.value, 'Version from elsewhere (another computer or program), changed while you were typing here')).catch(fail('Couldn’t keep the other version'))
+        toast(`“${sceneLabel(sc, 0)}” was changed somewhere else (another computer or program) while you were typing in it. Your text stays; the other version is in this scene’s Snapshots.`)
+        return
+      }
       if (dirtyScenes.has(c.id)) {
         // Both changed it at once: what's on screen wins (it saves next), and
         // the assistant's version is kept as a snapshot to compare and take from.
@@ -2457,7 +2482,7 @@ async function onExternal(c: ExternalChange): Promise<void> {
       renderTree()
       wordsFoot()
       schedule()
-      toast(`${who} changed “${sceneLabel(sc, 0)}”.${c.id === cur.scene ? ' Ctrl+Z undoes it.' : ''}`)
+      toast(`${elsewhere ? `“${sceneLabel(sc, 0)}” changed on another computer or in another program` : `${who} changed “${sceneLabel(sc, 0)}”`}.${c.id === cur.scene ? ' Ctrl+Z undoes it.' : ''}`)
       return
     }
     case 'project': {
@@ -2472,11 +2497,14 @@ async function onExternal(c: ExternalChange): Promise<void> {
       renderGlossary()
       syncEntryLists()
       renderRef()
-      if (JSON.stringify(P().binder) !== before) toast(`${someone()} added to the book.`)
+      if (JSON.stringify(P().binder) !== before) toast(c.by === 'elsewhere' ? 'The book’s outline changed on another computer or in another program.' : `${someone()} added to the book.`)
       return
     }
     case 'entry': {
-      if (dirtyEntries.has(c.id)) return void toast(`${someone()} changed the glossary entry “${c.value.name}” while you were editing it; your version stays.`)
+      if (dirtyEntries.has(c.id)) {
+        const kept = await api.keepCopy('entry', c.value).catch(() => '')
+        return void toast(`${someone(c)} changed the glossary entry “${c.value.name}” while you were editing it; your version stays.${kept ? ` The other version is kept in the book folder as ${kept}.` : ''}`)
+      }
       d.entries[c.id] = c.value
       refreshMatcher()
       renderGlossary()
@@ -2485,7 +2513,10 @@ async function onExternal(c: ExternalChange): Promise<void> {
       return
     }
     case 'case': {
-      if (dirtyCases.has(c.id)) return void toast(`${someone()} changed the case “${c.value.title}” while you were editing it; your version stays.`)
+      if (dirtyCases.has(c.id)) {
+        const kept = await api.keepCopy('case', c.value).catch(() => '')
+        return void toast(`${someone(c)} changed the case “${c.value.title}” while you were editing it; your version stays.${kept ? ` The other version is kept in the book folder as ${kept}.` : ''}`)
+      }
       d.cases[c.id] = c.value
       renderCases()
       if (curCase === c.id) renderCaseForm()
@@ -2615,6 +2646,10 @@ function load(o: OpenedProject): void {
   backups = keepOriginals().catch((e) => fail('Couldn’t check the scenes')(e))
   $('#welcome').hidden = true
   $('#fwhere').textContent = `Saved automatically to ${o.path}`
+  $('#fcloud').textContent = o.cloud
+    ? `This folder is in ${o.cloud}, so ${o.cloud}’s own app backs it up and brings it to your other computers. Saving still happens here first and works offline. Close the book on one computer before writing on another, and let it sync.`
+    : 'To keep a copy in Google Drive or OneDrive, create or move the book’s folder inside the folder their desktop app syncs (for Google Drive, “My Drive”; for OneDrive, your OneDrive folder), then open it from there.'
+  for (const m of o.notices || []) notice(m)
   syncForm()
   applyVars()
   setMode(P().view.mode)

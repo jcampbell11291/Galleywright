@@ -107,6 +107,7 @@ My Book.galley/
   research/cases/<id>.json  case files
   snapshots/<scene>/<id>.json  saved copies of a scene
   trash/<id>.json       deleted scenes and entries, kept in case you want them back
+  open-on/<computer>.json  present while a computer has the book open
 ```
 
 A book in a series also uses a series folder, by default next to the book's:
@@ -123,6 +124,36 @@ The book's `project.json` records where its series folder is, relative to the
 book, so moving both folders together keeps them linked. If the series folder
 can't be found, the book opens with its own lists only, and Series → *Find the
 series folder* links it again.
+
+## Google Drive, OneDrive and other sync apps
+
+Galleywright doesn't sign in to any cloud service. To back a book up and use it
+on more than one computer, keep its folder inside the folder that the
+service's desktop app syncs: your OneDrive folder (OneDrive comes with
+Windows), "My Drive" from Google Drive for desktop, or a Dropbox or iCloud
+Drive folder. Saving still happens on your computer first and works offline;
+the sync app uploads afterwards. File → *This book* says when a book is in
+one of these folders. If the sync app keeps files online-only, mark the book
+folder "Always keep on this device" (OneDrive) or "Available offline" (Google
+Drive) so it opens without a connection.
+
+What the app does to keep two computers from losing each other's work:
+
+- **Changes from the other computer show up** in the open book as the sync
+  app brings them in, as they do for an AI assistant's changes.
+- **Never saving over a version it hasn't seen.** If a file changed on disk
+  and the app didn't see it in time, the version on disk is kept first: a
+  scene's as a snapshot (Snapshots, to compare and restore), anything else in
+  the book's `trash/`.
+- **Conflict copies.** When a file was changed on both computers before they
+  synced, the sync app keeps both, renaming one (OneDrive adds the
+  computer's name; others add "(1)" or "conflicted copy"). The app finds
+  these, turns a scene's copy into a snapshot of that scene, moves other
+  copies to `trash/` untouched, and tells you.
+- **Open on another computer.** While a book is open, the app keeps a small
+  note in `open-on/`. Opening the book on another computer while that note is
+  fresh (renewed every two minutes) shows a warning. Close the book on one
+  computer, and let it sync, before writing on the other.
 
 Saving is automatic, a moment after you stop typing, and every write goes to a
 temporary file first and is then renamed, so a crash never leaves half a file.
