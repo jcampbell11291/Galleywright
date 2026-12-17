@@ -89,6 +89,9 @@ anyway**.
   book shows in all of them; each book can still keep lists of its own.
   *Start the next book* makes book two with the same page setup and the shared
   lists. *Copy from a book* copies lists, entries and cases from any book once.
+  *Leave the series* takes a book out: it keeps its own copies of the shared
+  lists, entries and cases, and a read-only copy of the series plot, while the
+  series folder keeps the originals for the other books.
 - **Import**: Book Writer v1 files (`.book.json`) open as new books; `.txt`,
   `.md` and `.html` drafts are added as chapters.
 - Works offline. Ten typefaces are bundled.
