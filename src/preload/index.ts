@@ -29,6 +29,7 @@ const api: GalleyApi = {
   trashCase: (id) => call('case:trash', id),
   showProjectFolder: () => call('project:show'),
   importFile: () => call('file:import'),
+  addImage: () => call('image:add'),
   saveExport: (name, kind, data) => call('file:save-export', name, kind, data),
   exportPdf: (req) => call('file:export-pdf', req),
   readScene: (id) => call('scene:read', id),

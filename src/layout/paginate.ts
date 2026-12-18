@@ -3,6 +3,7 @@
 // (the app window), and the same pages are sent to the PDF exporter as HTML.
 import { hyphenateSync } from 'hyphen/en-us'
 import { chapterLabel, headText, matterInfo, type BookSettings, type MatterKind } from '../core/model'
+import { getImage, ratio } from './images'
 
 export interface Page {
   el: HTMLElement
@@ -193,9 +194,21 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
     const num = h.dataset.num ? +h.dataset.num : 0
     const t = (h.textContent || '').trim()
     const slug = (h.dataset.slug || '').trim()
-    if (!num && !t) return null
+    const pic = h.dataset.image ? getImage(h.dataset.image) : undefined
+    if (!num && !t && !pic) return null
     const o = document.createElement('div')
     o.dataset.i = String(i)
+    if (pic) {
+      // A chapter heading picture sits above the number and title.
+      const d = document.createElement('div')
+      d.className = 'chimg'
+      const img = document.createElement('img')
+      img.src = pic.url
+      img.alt = ''
+      img.style.aspectRatio = `1 / ${ratio(pic.name).toFixed(4)}`
+      d.append(img)
+      o.append(d)
+    }
     const div = (cls: string, text: string): void => {
       const d = document.createElement('div')
       d.className = cls
@@ -285,6 +298,19 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
       h.dataset.i = String(i)
       h.append(...Array.from(b.childNodes).map((x) => x.cloneNode(true)))
       place(h, false)
+      noind = true
+      return
+    }
+    if (tag === 'FIGURE') {
+      const el = b.cloneNode(true) as HTMLElement
+      el.dataset.i = String(i)
+      if (el.classList.contains('page')) {
+        // A full-page picture gets a page to itself, and the text goes on after it.
+        if (pg.flow.childElementCount) newPage()
+        pg.el.classList.add('imgpage')
+        pg.flow.append(el)
+        newPage()
+      } else place(el, false)
       noind = true
       return
     }

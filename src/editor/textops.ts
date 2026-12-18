@@ -6,12 +6,14 @@
 //   ## Heading            > Block quote          [page break]
 //   [epigraph] Text       [source] Attribution
 //   [center] / [left] / [right] before any of these sets the alignment.
+//   [image 01J….png 60%] Caption    a picture at 60% of the text width
+//   [image 01J….png page] Caption   a picture on a page of its own
 // Inline: *italic*, **bold**, <u>underline</u>, ~~strike~~, <sc>small caps</sc>.
 // A single line break inside a block is a line break in the text.
 // A backslash makes the next character literal: \* \< \~ \\ \[ and a leading \# or \>.
 import { Fragment, Node as PMNode, type Mark } from 'prosemirror-model'
 import { EditorState } from 'prosemirror-state'
-import type { DocJSON } from '../core/model'
+import { IMAGE_RE, type DocJSON } from '../core/model'
 import { readDoc, schema } from './editor'
 
 type MarkName = 'strong' | 'em' | 'underline' | 'strike' | 'smallcaps'
@@ -55,6 +57,10 @@ export function docToMarkup(json: DocJSON): string {
   const blocks: string[] = []
   doc.forEach((b) => {
     if (b.type === schema.nodes.page_break) return void blocks.push('[page break]')
+    if (b.type === schema.nodes.image) {
+      const cap = String(b.attrs.caption || '').replace(/\s*\n\s*/g, ' ')
+      return void blocks.push(`[image ${b.attrs.src} ${b.attrs.page ? 'page' : `${b.attrs.size}%`}]${cap ? ' ' + cap : ''}`)
+    }
     let pre = b.attrs.align ? `[${ALIGN_TAG[b.attrs.align]}] ` : ''
     if (b.type === schema.nodes.heading) pre += '## '
     else if (b.type === schema.nodes.blockquote) pre += '> '
@@ -127,6 +133,12 @@ export function markupToDoc(text: string): DocJSON {
   for (let p of parts) {
     if (/^\[page break\]$/i.test(p.trim())) {
       blocks.push(schema.nodes.page_break.create())
+      continue
+    }
+    const im = /^\[image\s+(\S+)(?:\s+(\d{1,3})%)?(\s+page)?\]\s*([\s\S]*)$/i.exec(p.trim())
+    if (im && IMAGE_RE.test(im[1])) {
+      const size = Math.min(100, Math.max(10, im[2] ? +im[2] : 100))
+      blocks.push(schema.nodes.image.create({ src: im[1], size, page: !!im[3], caption: im[4].replace(/\s*\n\s*/g, ' ').trim() }))
       continue
     }
     let align = ''

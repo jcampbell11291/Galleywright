@@ -23,6 +23,8 @@ window.__galleyPrint = async (req: PdfRequest): Promise<number> => {
   void document.body.offsetHeight
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
   await document.fonts.ready
+  // Pictures are data: URLs; make sure each one is decoded before printing.
+  await Promise.all(Array.from(document.images).map((i) => i.decode().catch(() => {})))
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
   return document.querySelectorAll('.page').length
 }

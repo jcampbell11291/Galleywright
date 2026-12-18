@@ -5,6 +5,7 @@ import path from 'node:path'
 import type { Readable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { ExportKind } from '../shared/api'
+import { addImage, listImages, MAX_IMAGE } from './store'
 import {
   APP_NAME,
   ID_RE,
@@ -220,7 +221,7 @@ function watchBook(dir: string, sdir?: string): void {
 }
 
 async function openAt(dir: string): Promise<OpenedProject> {
-  const data = await readProjectFolder(dir)
+  const data: OpenedProject = { ...(await readProjectFolder(dir)), images: await listImages(dir) }
   projectDir = dir
   watchBook(dir, data.series && !data.series.problem ? data.series.folder : undefined)
   await addRecent(dir, data.project.title)
@@ -754,6 +755,26 @@ function handlers(): void {
   })
   ipcMain.handle('project:show', () => {
     if (projectDir) shell.showItemInFolder(path.join(projectDir, 'project.json'))
+  })
+
+  ipcMain.handle('image:add', async () => {
+    const dir = await requireProject()
+    let file = testDir ? process.env.GALLEY_E2E_IMAGE : undefined
+    if (!file) {
+      const r = await dialog.showOpenDialog(win!, {
+        title: 'Add a picture',
+        filters: [
+          { name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] },
+          { name: 'All files', extensions: ['*'] }
+        ],
+        properties: ['openFile']
+      })
+      if (r.canceled || !r.filePaths[0]) return null
+      file = r.filePaths[0]
+    }
+    if ((await fs.stat(file)).size > MAX_IMAGE) throw new Error('That picture is over 25 MB. Save a smaller copy and try again.')
+    const data = new Uint8Array(await fs.readFile(file))
+    return { name: await addImage(dir, data), data }
   })
 
   ipcMain.handle('file:import', async () => {

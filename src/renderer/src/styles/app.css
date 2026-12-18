@@ -107,6 +107,14 @@ body.quiet .app .binder.peeking{opacity:1}
 :is(#ed,#chv) .ProseMirror hr.pb{border:0;border-top:1px dashed var(--acc);height:0;margin:1.4em 0;overflow:visible;text-align:center}
 :is(#ed,#chv) .ProseMirror hr.pb::before{content:"Page break";font:12px var(--ui);color:var(--acc);background:var(--paper);padding:0 6px;position:relative;top:-.8em}
 :is(#ed,#chv) .ProseMirror hr.ProseMirror-selectednode{outline:2px solid var(--acc)}
+:is(#ed,#chv) .ProseMirror figure.img{margin:1em auto;text-align:center;text-indent:0}
+:is(#ed,#chv) .ProseMirror figure.img img{display:block;width:100%;height:auto;max-height:60vh;object-fit:contain;background:var(--line)}
+:is(#ed,#chv) .ProseMirror figure.img figcaption{font-size:.85em;font-style:italic;margin-top:.4em}
+:is(#ed,#chv) .ProseMirror figure.img .imiss{font-size:13px;color:var(--mute)}
+:is(#ed,#chv) .ProseMirror figure.ProseMirror-selectednode{outline:2px solid var(--acc);outline-offset:4px}
+.imgbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--mute);padding:6px 0}
+.imgbar[hidden]{display:none}
+.imgbar input[type=text]{flex:1;min-width:10em}
 :is(#ed,#chv) .ProseMirror .al-l{text-align:left;text-indent:0}
 :is(#ed,#chv) .ProseMirror .al-c{text-align:center;text-indent:0}
 :is(#ed,#chv) .ProseMirror .al-r{text-align:right;text-indent:0}

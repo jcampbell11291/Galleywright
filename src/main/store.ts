@@ -6,6 +6,7 @@
 //     research/<id>.json      glossary entries (characters, places, terms…)
 //     research/cases/<id>.json  case files
 //     snapshots/<scene>/<id>.json  saved copies of a scene's text
+//     images/<id>.<ext>       pictures used in the text, chapter openings and the cover
 //     trash/<id>.json         scenes and entries that were deleted
 //
 // A book in a series also reads and writes its series folder (see SeriesFile in
@@ -15,6 +16,9 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import {
   ID_RE,
+  IMAGE_RE,
+  newId,
+  sniffImage,
   migrateCase,
   migrateEntry,
   migrateProject,
@@ -106,6 +110,40 @@ const snapFile = (root: string, scene: string, id: string): string => {
 const caseFile = (root: string, id: string): string => {
   if (!ID_RE.test(id)) throw new Error('Bad case id')
   return path.join(root, 'research', 'cases', id + '.json')
+}
+
+/** Largest picture the app takes: big enough for a full-page map at print resolution. */
+export const MAX_IMAGE = 25 * 1024 * 1024
+
+/** Copy a picture into the book's images folder under a new name. Returns that name. */
+export async function addImage(dir: string, bytes: Uint8Array): Promise<string> {
+  if (bytes.length > MAX_IMAGE) throw new Error('That picture is over 25 MB. Save a smaller copy and try again.')
+  const kind = sniffImage(bytes)
+  if (!kind) throw new Error('That isn’t a picture the app can use. Use a PNG, JPEG, GIF or WebP file.')
+  const name = `${newId()}.${kind}`
+  await fs.mkdir(path.join(dir, 'images'), { recursive: true })
+  await writeAtomic(path.join(dir, 'images', name), bytes)
+  return name
+}
+
+/** Every picture in the book's images folder. Files with other names are left alone. */
+export async function listImages(dir: string): Promise<{ name: string; data: Uint8Array }[]> {
+  let names: string[]
+  try {
+    names = await fs.readdir(path.join(dir, 'images'))
+  } catch {
+    return []
+  }
+  const out: { name: string; data: Uint8Array }[] = []
+  for (const name of names.filter((n) => IMAGE_RE.test(n)).sort()) {
+    try {
+      const data = new Uint8Array(await fs.readFile(path.join(dir, 'images', name)))
+      if (data.length <= MAX_IMAGE && sniffImage(data)) out.push({ name, data })
+    } catch {
+      // A picture that can't be read shows as missing; the text still opens.
+    }
+  }
+  return out
 }
 
 export async function isProjectFolder(dir: string): Promise<boolean> {

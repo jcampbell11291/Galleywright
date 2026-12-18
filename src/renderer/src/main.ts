@@ -2,7 +2,7 @@ import './fonts'
 import './styles/app.css'
 import './styles/book.css'
 import { Fragment, Slice, type Node as PMNode } from 'prosemirror-model'
-import { EditorState, TextSelection, type Transaction } from 'prosemirror-state'
+import { EditorState, NodeSelection, TextSelection, type Transaction } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import {
   APP_NAME,
@@ -72,6 +72,7 @@ import { compareParas, diffStats } from '../../core/diff'
 import type { ExternalChange, MenuAction, OpenedProject } from '../../shared/api'
 import { AI_APPS, configFor, type AiApp, type AiConnection, type AiOptions } from '../../shared/aiapps'
 import { loadFont } from './fonts'
+import { clearImages, getImage, setImage } from '../../layout/images'
 import { parseImportFile } from '../../core/import'
 import { MATTER, matterIndex, matterInfo, type MatterKind } from '../../core/model'
 import { markupToDoc } from '../../editor/textops'
@@ -850,6 +851,7 @@ function syncSceneHead(): void {
   chh.placeholder = `Running head: ${ch.title.trim() ? 'the chapter title' : `“${P().title}” (the book title)`}. Type to change it for this chapter.`
   $<HTMLInputElement>('#cnum').checked = ch.kind === 'chapter'
   const mi = matterInfo(ch.matter)
+  syncChapterImage()
   $('#cnumw').hidden = !!mi
   $('#cslug').hidden = !!mi
   ct.placeholder = mi ? (mi.plain ? `${mi.label} (no title is printed)` : mi.label) : 'Chapter title'
@@ -949,6 +951,139 @@ $('.tools').addEventListener('click', (e) => {
 })
 $<HTMLSelectElement>('#blk').addEventListener('change', (e) => run(setBlock((e.target as HTMLSelectElement).value as BlockKind)))
 $('#ipb').onclick = (): void => run(insertPageBreak)
+
+/* ---------- pictures ---------- */
+
+/** Ask for a picture file; it is copied into the book's images folder. */
+async function pickImage(): Promise<string | null> {
+  const r = await api.addImage().catch(fail('Couldn’t add the picture'))
+  if (!r) return null
+  setImage(r.name, r.data)
+  return r.name
+}
+async function insertPicture(): Promise<void> {
+  if (!view || !data || locked() || chapterView) return
+  const name = await pickImage()
+  if (!name || !view) return
+  const st = view.state
+  const node = schema.nodes.image.create({ src: name, size: 100 })
+  const sel = st.selection
+  const $from = sel.$from
+  const tr = st.tr
+  let pos: number
+  // In an empty paragraph the picture takes its place; otherwise it goes after the paragraph (or the selected block).
+  if (!(sel instanceof NodeSelection) && $from.depth === 1 && !$from.parent.content.size) {
+    pos = $from.before(1)
+    tr.replaceWith(pos, $from.after(1), node)
+  } else {
+    pos = sel instanceof NodeSelection ? sel.to : $from.depth ? $from.after(1) : $from.pos
+    tr.insert(pos, node)
+  }
+  tr.setSelection(NodeSelection.create(tr.doc, pos))
+  view.dispatch(tr.scrollIntoView())
+  view.focus()
+}
+$('#iimg').onclick = (): void => void insertPicture()
+const selImage = (): { pos: number; node: PMNode } | null => {
+  const sel = view?.state.selection
+  return sel instanceof NodeSelection && sel.node.type === schema.nodes.image ? { pos: sel.from, node: sel.node } : null
+}
+function syncImageBar(): void {
+  const im = selImage()
+  $('#imgbar').hidden = !im
+  if (!im) return
+  const sizeSel = $<HTMLSelectElement>('#imsize')
+  sizeSel.value = String(im.node.attrs.size)
+  if (sizeSel.value !== String(im.node.attrs.size)) sizeSel.value = '100'
+  sizeSel.disabled = im.node.attrs.page
+  $<HTMLInputElement>('#impage').checked = im.node.attrs.page
+  const cap = $<HTMLInputElement>('#imcap')
+  if (document.activeElement !== cap) cap.value = im.node.attrs.caption
+}
+function setImageAttrs(a: Record<string, unknown>, refocus = true): void {
+  const im = selImage()
+  if (!im || !view) return
+  const tr = view.state.tr.setNodeMarkup(im.pos, null, { ...im.node.attrs, ...a })
+  tr.setSelection(NodeSelection.create(tr.doc, im.pos))
+  view.dispatch(tr)
+  if (refocus) view.focus()
+}
+$('#imsize').addEventListener('change', (e) => setImageAttrs({ size: +(e.target as HTMLSelectElement).value }))
+$('#impage').addEventListener('change', (e) => setImageAttrs({ page: (e.target as HTMLInputElement).checked }))
+$('#imcap').addEventListener('input', (e) => setImageAttrs({ caption: (e.target as HTMLInputElement).value.replace(/\s*\n\s*/g, ' ') }, false))
+$('#imcap').addEventListener('keydown', (e) => {
+  if ((e as KeyboardEvent).key === 'Enter') {
+    e.preventDefault()
+    view?.focus()
+  }
+})
+$('#imgbar').addEventListener('mousedown', (e) => {
+  // Keep the picture selected while using the bar's buttons and lists.
+  if ((e.target as HTMLElement).closest('button')) e.preventDefault()
+})
+$('#imdel').onclick = (): void => {
+  const im = selImage()
+  if (!im || !view) return
+  view.dispatch(view.state.tr.delete(im.pos, im.pos + im.node.nodeSize))
+  view.focus()
+}
+function syncChapterImage(): void {
+  const ch = chapterOf(cur.chapter)
+  $('#chimgrow').hidden = !ch || !!matterInfo(ch.matter)?.plain
+  $('#chimgx').hidden = !ch?.image
+  $('#chimg').textContent = ch?.image ? (getImage(ch.image) ? 'Change chapter picture…' : 'Chapter picture missing: choose again…') : 'Chapter picture…'
+}
+$('#chimg').onclick = async (): Promise<void> => {
+  const ch = chapterOf(cur.chapter)
+  if (!ch) return
+  const name = await pickImage()
+  if (!name) return
+  await structural('chapter picture', () => {
+    ch.image = name
+    projectChanged()
+    syncChapterImage()
+    schedule(50)
+  })
+}
+$('#chimgx').onclick = (): void => {
+  const ch = chapterOf(cur.chapter)
+  if (!ch?.image) return
+  void structural('remove chapter picture', () => {
+    delete ch.image
+    projectChanged()
+    syncChapterImage()
+    schedule(50)
+  })
+}
+function syncCover(): void {
+  if (!data) return
+  const c = P().cover
+  $('#xcoverx').hidden = !c
+  $('#xcover').textContent = c ? 'Change ebook cover…' : 'Ebook cover…'
+  const info = c ? getImage(c) : undefined
+  $('#xcovern').textContent = !c
+    ? 'The ebook has no cover picture yet. Stores usually want at least 1600 × 2560 pixels.'
+    : info
+      ? `Cover: ${info.w} × ${info.h} pixels.${info.w && info.h && (info.w < 1600 || info.h < 2560) ? ' Stores usually want at least 1600 × 2560.' : ''}`
+      : 'The cover picture’s file is missing from the book’s images folder.'
+}
+$('#xcover').onclick = async (): Promise<void> => {
+  const name = await pickImage()
+  if (!name || !data) return
+  await structural('cover', () => {
+    P().cover = name
+    projectChanged()
+    syncCover()
+  })
+}
+$('#xcoverx').onclick = (): void => {
+  if (!data?.project.cover) return
+  void structural('remove cover', () => {
+    delete P().cover
+    projectChanged()
+    syncCover()
+  })
+}
 $('#bundo').onclick = (): void => undoAny()
 $('#bredo').onclick = (): void => redoAny()
 $('#isplit').onclick = (): void => splitScene()
@@ -961,6 +1096,7 @@ function syncToolbar(): void {
   const node = st.selection.$from.parent
   const al = (node.attrs && (node.attrs.align as string)) || ''
   for (const b of $$('.tools [data-al]')) b.classList.toggle('on', b.dataset.al === al)
+  syncImageBar()
   $<HTMLButtonElement>('#bundo').disabled = !canUndo()
   $<HTMLButtonElement>('#bredo').disabled = !canRedo()
   void st
@@ -2645,6 +2781,8 @@ api.onFlush(async () => ((await saveNow()) ? null : saveError || 'Some changes h
 /* ---------- opening books ---------- */
 
 function load(o: OpenedProject): void {
+  clearImages()
+  for (const im of o.images || []) setImage(im.name, im.data)
   data = { project: o.project, scenes: o.scenes, entries: o.entries || {}, cases: o.cases || {} }
   series = o.series ?? null
   if (series?.problem) toast(series.problem)
@@ -3118,6 +3256,7 @@ function syncExportScope(): void {
     sel.value = P().binder.some((c) => c.id === was) ? was : cur.chapter
   }
   $('#xrange').hidden = $<HTMLSelectElement>('#xscope').value !== 'range'
+  syncCover()
   const sc = exportScope()
   $('#xwhat').textContent = `These buttons export ${sc.label}. (The File menu’s export commands always export the whole book.)`
   $('#mswhat').innerHTML = `Exports ${esc(sc.label)}. To export part of the book, choose it under File → <b>What to export</b>.`
@@ -3183,7 +3322,7 @@ async function exportEpub(sc = exportScope()): Promise<void> {
   if (!data) return
   status('Making ebook…')
   try {
-    const bytes = await buildEpub({ blocks: scopedBlocks(sc), settings: S(), title: exportName(sc), author: P().author, id: P().id + (sc.name ? '-' + sc.name.replace(/[^A-Za-z0-9]+/g, '-') : '') })
+    const bytes = await buildEpub({ blocks: scopedBlocks(sc), settings: S(), title: exportName(sc), author: P().author, cover: P().cover, id: P().id + (sc.name ? '-' + sc.name.replace(/[^A-Za-z0-9]+/g, '-') : '') })
     const p = await api.saveExport(exportName(sc), 'epub', bytes)
     status(p ? 'Exported ' + p.split(/[\\/]/).pop() : 'Export cancelled')
   } catch (e) {
@@ -3678,6 +3817,8 @@ if (api.testMode) (window as unknown as Record<string, unknown>).__galleyTest = 
   addChapter,
   addScene,
   addMatter,
+  insertPicture,
+  setImageAttrs,
   openScene,
   undo: undoAny,
   redo: redoAny,

@@ -16,7 +16,7 @@ declare const __APP_VERSION__: string
 const INSTRUCTIONS = `Galleywright is the author's book-writing app. These tools read and change the author's manuscript on their computer.
 
 - Start with get_outline. Chapters are numbered by position in the outline; scenes are referred to as "chapter.scene", e.g. "3.2". Prologues and other unnumbered sections count as positions too, so use the [x.y] references the outline shows.
-- Scene text uses light markup: blank lines between paragraphs, *italic*, **bold**, "## " headings, "> " block quotes, [epigraph], [source], [page break], [center]. Write a literal asterisk as \\*.
+- Scene text uses light markup: blank lines between paragraphs, *italic*, **bold**, "## " headings, "> " block quotes, [epigraph], [source], [page break], [center]. A line like "[image 01J….png 60%] Caption" is a picture the writer placed: keep it as it is when you rewrite a scene. Write a literal asterisk as \\*.
 - Prefer margin comments (add_comment) for suggestions, notes and continuity problems. Change the author's text only when they ask you to.
 - For small edits use replace_in_scene; use write_scene only to rewrite a whole scene. Every scene you change gets a snapshot of the earlier text first, which the author can compare and restore in the app.
 - The app saves about a second after the author types, so very recent typing may not be in the files yet.

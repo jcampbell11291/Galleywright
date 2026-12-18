@@ -2,6 +2,7 @@
 // from the v1 page. Reads the same block list as the page preview.
 import JSZip from 'jszip'
 import { chapterLabel, headText, matterInfo, type BookSettings, type MatterKind } from '../core/model'
+import { getImage, ratio } from '../layout/images'
 
 type Fmt = { b?: 1; i?: 1; u?: 1; s?: 1; sc?: 1; caps?: 1; sz?: number; spacing?: number }
 type Run = [string, Fmt]
@@ -104,6 +105,29 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
     }
     return out
   }
+  // Pictures: each file once in word/media, placed inline in its own centered paragraph.
+  const media = new Map<string, { id: string; file: string; mime: string; data: Uint8Array }>()
+  let pics = 0
+  const textW = S.w - S.mi - S.mo
+  const textH = S.h - S.mt - S.mb
+  function picture(name: string, widthIn: number, maxHIn: number): string {
+    const info = getImage(name)
+    if (!info) return ''
+    let m = media.get(name)
+    if (!m) {
+      m = { id: 'rIdM' + (media.size + 1), file: `image${media.size + 1}.${name.split('.').pop()}`, mime: info.mime, data: info.data }
+      media.set(name, m)
+    }
+    let w = widthIn
+    let h = w * ratio(name)
+    if (h > maxHIn) {
+      w *= maxHIn / h
+      h = maxHIn
+    }
+    const emu = (inch: number): number => Math.round(inch * 914400)
+    const n = ++pics
+    return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${emu(w)}" cy="${emu(h)}"/><wp:docPr id="${n}" name="Picture ${n}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${n}" name="${X(name)}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${m.id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`
+  }
   const runsXML = (rs: Run[]): string => rs.map(([t, f]) => (t === '\n' ? '<w:r><w:br/></w:r>' : run(t, f))).join('')
   const para = (style: string, body: string, extra = ''): string => `<w:p><w:pPr><w:pStyle w:val="${style}"/>${extra}</w:pPr>${body}</w:p>`
   const hdrs: Record<string, { name: string; kind: string; xml: string }> = {}
@@ -190,6 +214,10 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
         noind = true
         continue
       }
+      if (b.dataset.image) {
+        const pic = picture(b.dataset.image, textW, textH * 0.3)
+        if (pic) cur.paras.push(para('Picture', pic, `<w:spacing w:before="${sinkTw}" w:after="${line}"/>`))
+      }
       const titleText = (b.textContent || '').trim()
       const num = b.dataset.num ? +b.dataset.num : 0
       const slug = (b.dataset.slug || '').trim()
@@ -224,6 +252,20 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
     if (t === 'HR') {
       if (b.classList.contains('pb')) cur.paras.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
       else cur.paras.push(para('SceneBreak', run(S.orn || ' ')))
+      noind = true
+      continue
+    }
+    if (t === 'FIGURE') {
+      const page = b.dataset.page === '1'
+      const size = Math.min(100, Math.max(10, +(b.dataset.size || 100) || 100))
+      const cap = (b.querySelector('figcaption')?.textContent || '').trim()
+      const capH = cap ? (S.size * S.lead * 2) / 72 : 0
+      const pic = picture(b.dataset.img || '', textW * (page ? 1 : size / 100), textH - capH - (page ? 0 : (S.size * S.lead) / 72))
+      if (pic) {
+        cur.paras.push(para('Picture', pic, page && cur.paras.length ? '<w:pageBreakBefore/>' : ''))
+        if (cap) cur.paras.push(para('Caption', run(cap)))
+        if (page) cur.paras.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
+      }
       noind = true
       continue
     }
@@ -312,7 +354,7 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
       return lp.startsWith('<w:p><w:pPr>') ? ps.slice(0, -1).join('') + withSect : ps.join('') + withSect
     })
     .join('')
-  const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+  const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"'
   const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${NS}><w:body>${body}</w:body></w:document>`
   const ind = Math.round(S.indent * em)
   const st = (id: string, name: string, ppr: string, rpr = '', based = 'Normal', next = ''): string =>
@@ -342,13 +384,15 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
     st('Copyright', 'Copyright Page', `<w:jc w:val="left"/><w:ind w:firstLine="0"/><w:spacing w:after="${Math.round(S.size * 0.8 * 20)}" w:line="${Math.round(S.size * 0.8 * 1.45 * 20)}" w:lineRule="exact"/>`, `<w:sz w:val="${hp(S.size * 0.8)}"/><w:szCs w:val="${hp(S.size * 0.8)}"/>`, 'Normal', 'Copyright') +
     st('Dedication', 'Dedication', '<w:jc w:val="center"/><w:ind w:firstLine="0"/>', '<w:i/>', 'Normal', 'Dedication') +
     st('TOC1', 'toc 1', `<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${tw(S.w - S.mi - S.mo)}"/></w:tabs><w:ind w:firstLine="0"/><w:jc w:val="left"/><w:spacing w:after="${Math.round(line / 4)}"/>`, '', 'Normal', 'BodyText') +
+    st('Picture', 'Picture', `<w:keepNext/><w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:before="${Math.round(line / 2)}" w:after="${Math.round(line / 4)}" w:line="240" w:lineRule="auto"/>`, '', 'Normal', 'BodyFirst') +
+    st('Caption', 'Caption', `<w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:after="${Math.round(line / 2)}"/>`, `<w:i/><w:sz w:val="${hp(S.size * 0.85)}"/>`, 'Normal', 'BodyFirst') +
     st('HeaderBW', 'Running Head', '<w:jc w:val="center"/>', `<w:sz w:val="${hp(S.size * 0.82)}"/>`) +
     `</w:styles>`
   const settings = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:mirrorMargins/><w:defaultTabStop w:val="720"/>${S.hyph ? '<w:autoHyphenation/>' : ''}<w:evenAndOddHeaders/>${hasToc ? '<w:updateFields w:val="true"/>' : ''}<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`
   const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdT" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>${Object.entries(hdrs)
     .map(([id, h]) => `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${h.kind}" Target="${h.name}"/>`)
-    .join('')}</Relationships>`
-  const ct = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${Object.values(
+    .join('')}${[...media.values()].map((m) => `<Relationship Id="${m.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${m.file}"/>`).join('')}</Relationships>`
+  const ct = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${[...new Map([...media.values()].map((m) => [m.file.split('.').pop()!, m.mime])).entries()].map(([ext, mime]) => `<Default Extension="${ext}" ContentType="${mime}"/>`).join('')}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${Object.values(
     hdrs
   )
     .map((h) => `<Override PartName="/word/${h.name}" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${h.kind}+xml"/>`)
@@ -367,6 +411,7 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
   put('word/settings.xml', settings)
   put('word/_rels/document.xml.rels', rels)
   for (const h of Object.values(hdrs)) put('word/' + h.name, orderProps(h.xml))
+  for (const m of media.values()) z.file('word/media/' + m.file, m.data, { createFolders: false, binary: true })
   return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
 }
 
@@ -384,6 +429,10 @@ export function buildText(blocks: HTMLElement[]): string {
       }
       if (b.tagName === 'H2') return '## ' + t
       if (b.tagName === 'BLOCKQUOTE') return '> ' + t
+      if (b.tagName === 'FIGURE') {
+        const cap = (b.querySelector('figcaption')?.textContent || '').trim()
+        return `[Picture${cap ? ': ' + cap : ''}]`
+      }
       if (b.classList.contains('toce')) return (b.querySelector('.tt')?.textContent || '').trim()
       return t
     })
