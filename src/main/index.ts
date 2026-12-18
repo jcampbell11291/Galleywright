@@ -6,6 +6,8 @@ import type { Readable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { ExportKind } from '../shared/api'
 import { addImage, listImages, MAX_IMAGE } from './store'
+import { backupBook, backupName, isInside, restoreBackup } from './backup'
+import { readBookProject } from './store'
 import {
   APP_NAME,
   ID_RE,
@@ -358,6 +360,9 @@ function buildMenu(): void {
         { label: 'Export plain text…', click: send('export-text') },
         { label: 'Export standard manuscript (.docx)…', click: send('export-manuscript') },
         { type: 'separator' },
+        { label: 'Back up whole book (.zip)…', accelerator: 'CmdOrCtrl+Shift+B', click: send('backup') },
+        { label: 'Restore from backup…', click: send('restore') },
+        { type: 'separator' },
         { label: 'Book setup', accelerator: 'CmdOrCtrl+,', click: send('setup') },
         { type: 'separator' },
         isMac ? { role: 'close' } : { role: 'quit', label: 'Exit' }
@@ -441,6 +446,18 @@ const FILTERS: Record<ExportKind, Electron.FileFilter[]> = {
   txt: [{ name: 'Plain text', extensions: ['txt'] }],
   pdf: [{ name: 'PDF', extensions: ['pdf'] }],
   epub: [{ name: 'EPUB ebook', extensions: ['epub'] }]
+}
+
+/** Where the last backup went, so the next one is offered the same folder. */
+let lastBackupFile: string | null = null
+const backupPrefs = (): string => path.join(app.getPath('userData'), 'backups.json')
+async function lastBackupDir(): Promise<string | null> {
+  try {
+    const d = JSON.parse(await fs.readFile(backupPrefs(), 'utf8')).dir
+    return typeof d === 'string' && (await fs.stat(d)).isDirectory() ? d : null
+  } catch {
+    return null
+  }
 }
 
 async function askSavePath(defaultName: string, kind: ExportKind): Promise<string | null> {
@@ -797,6 +814,45 @@ function handlers(): void {
     const stat = await fs.stat(p)
     if (stat.size > 50 * 1024 * 1024) throw new Error('That file is over 50 MB')
     return read(p)
+  })
+
+  ipcMain.handle('book:backup', async (): Promise<{ path: string; files: number; bytes: number } | null> => {
+    const dir = await requireProject()
+    const { project, sdir } = await readBookProject(dir)
+    const name = backupName(safeName(project.title))
+    const last = await lastBackupDir()
+    let file: string | null
+    if (testDir) file = path.join(testDir, name)
+    else {
+      const r = await dialog.showSaveDialog(win!, { title: 'Back up the whole book', buttonLabel: 'Back up', defaultPath: path.join(last || path.dirname(dir), name), filters: [{ name: 'Zip file', extensions: ['zip'] }] })
+      file = r.canceled || !r.filePath ? null : r.filePath
+    }
+    if (!file) return null
+    if (!file.toLowerCase().endsWith('.zip')) file += '.zip'
+    if (isInside(dir, file) || (sdir && isInside(sdir, file))) throw new Error('Save the backup outside the book’s own folder, for example on another drive or in a cloud folder.')
+    const { data, manifest } = await backupBook(dir, app.getVersion())
+    await writeAtomic(file, data)
+    lastBackupFile = file
+    await fs.writeFile(backupPrefs(), JSON.stringify({ dir: path.dirname(file) })).catch(() => undefined)
+    if (!testDir) shell.showItemInFolder(file)
+    return { path: file, files: manifest.files, bytes: data.length }
+  })
+  ipcMain.handle('book:restore', async (): Promise<{ opened: OpenedProject; seriesRestored: boolean; linkedSeries: boolean } | null> => {
+    // Tests restore the backup they just made.
+    let zip: string | null = testDir ? process.env.GALLEY_E2E_BACKUP || lastBackupFile : null
+    let into: string | null = testDir ? path.join(testDir, 'restored') : null
+    if (!testDir) {
+      const r = await dialog.showOpenDialog(win!, { title: 'Restore a book from a backup', buttonLabel: 'Restore', defaultPath: (await lastBackupDir()) || app.getPath('documents'), filters: [{ name: 'Galleywright backup', extensions: ['zip'] }], properties: ['openFile'] })
+      zip = r.canceled ? null : r.filePaths[0] || null
+      if (!zip) return null
+      const d = await dialog.showOpenDialog(win!, { title: 'Choose where to put the restored book', buttonLabel: 'Restore here', defaultPath: path.join(app.getPath('documents'), APP_NAME), properties: ['openDirectory', 'createDirectory'] })
+      into = d.canceled ? null : d.filePaths[0] || null
+    }
+    if (!zip || !into) return null
+    const st = await fs.stat(zip)
+    if (st.size > 4 * 1024 * 1024 * 1024) throw new Error('That backup is too big to restore.')
+    const r = await restoreBackup(await fs.readFile(zip), into)
+    return { opened: await openAt(r.dir), seriesRestored: !!r.series?.restored, linkedSeries: !!r.series && !r.series.restored }
   })
 
   ipcMain.handle('file:save-export', async (_e, name: string, kind: ExportKind, data: Uint8Array | string) => {

@@ -113,6 +113,12 @@ anyway**.
 - **Snapshots** of a scene (Ctrl+5, or the Snapshots button): compare any
   snapshot with the scene as it is now, word by word, and restore it. Restoring
   keeps a snapshot of the text it replaces.
+- **Whole-book backup** (File → Back up whole book, Ctrl+Shift+B): one .zip
+  with every scene, picture, snapshot, glossary entry and case file (and the
+  series folder, for a book in a series); deleted things in trash/ are left
+  out. Keep it off the book's own drive or in a cloud folder. File → Restore
+  from backup (also on the start screen) makes a new copy, never overwriting
+  a book: "Title (restored).galley" if the name is taken.
 - **Running heads**: each side can show the book title, the author, the
   chapter, custom text or nothing. A chapter with no title shows the book
   title, and any chapter can have its own shorter running head.
