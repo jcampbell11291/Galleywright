@@ -1,4 +1,4 @@
-import { baseKeymap, setBlockType, toggleMark, chainCommands, exitCode } from 'prosemirror-commands'
+import { baseKeymap, setBlockType, splitBlockAs, toggleMark, chainCommands, exitCode } from 'prosemirror-commands'
 import { dropCursor } from 'prosemirror-dropcursor'
 import { gapCursor } from 'prosemirror-gapcursor'
 import { closeHistory, history, redo, redoDepth, undo, undoDepth } from 'prosemirror-history'
@@ -12,12 +12,31 @@ import { schema, type BlockAlign } from './schema'
 
 export { schema }
 
-export type BlockKind = 'p' | 'h2' | 'bq' | 'epi' | 'attr'
+export type BlockKind = 'p' | 'h2' | 'bq' | 'epi' | 'attr' | 'verse' | 'letter' | 'ul' | 'ol' | 'msgin' | 'msgout'
+
+/** Styles where Enter starts another paragraph of the same style: the next list item, message, stanza or letter paragraph. */
+const CONTINUES = new Set(['ul', 'ol', 'msgin', 'msgout', 'verse', 'letter'])
 
 const insertBreak: Command = chainCommands(exitCode, (state, dispatch) => {
   if (dispatch) dispatch(state.tr.replaceSelectionWith(schema.nodes.hard_break.create()).scrollIntoView())
   return true
 })
+
+/**
+ * Enter in a list item, message, verse or letter starts another of the same;
+ * Enter in an empty one ends the run and goes back to body text, as word
+ * processors do with lists.
+ */
+const continueStyle: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection
+  const node = $from.parent
+  if (!empty || node.type !== schema.nodes.paragraph || !CONTINUES.has(node.attrs.style)) return false
+  if (!node.content.size) {
+    if (dispatch) dispatch(state.tr.setNodeMarkup($from.before(), undefined, { ...node.attrs, style: 'p', align: '' }))
+    return true
+  }
+  return splitBlockAs(() => ({ type: schema.nodes.paragraph, attrs: { style: node.attrs.style, align: node.attrs.align } }))(state, dispatch)
+}
 
 export function plugins() {
   return [
@@ -30,7 +49,8 @@ export function plugins() {
       'Mod-i': toggleMark(schema.marks.em),
       'Mod-u': toggleMark(schema.marks.underline),
       'Shift-Enter': insertBreak,
-      'Mod-Enter': (state, dispatch) => insertPageBreak(state, dispatch)
+      'Mod-Enter': (state, dispatch) => insertPageBreak(state, dispatch),
+      Enter: continueStyle
     }),
     keymap(baseKeymap),
     history(),
@@ -143,7 +163,13 @@ export function setBlock(kind: BlockKind): Command {
     case 'epi':
       return setBlockType(n.paragraph, { style: 'epi' })
     case 'attr':
-      return setBlockType(n.paragraph, { style: 'attr' })
+    case 'verse':
+    case 'letter':
+    case 'ul':
+    case 'ol':
+    case 'msgin':
+    case 'msgout':
+      return setBlockType(n.paragraph, { style: kind })
     default:
       return setBlockType(n.paragraph, { style: 'p' })
   }
@@ -153,7 +179,7 @@ export function blockKind(state: EditorState): BlockKind {
   const node = state.selection.$from.parent
   if (node.type === schema.nodes.heading) return 'h2'
   if (node.type === schema.nodes.blockquote) return 'bq'
-  if (node.type === schema.nodes.paragraph && (node.attrs.style === 'epi' || node.attrs.style === 'attr')) return node.attrs.style
+  if (node.type === schema.nodes.paragraph && node.attrs.style !== 'p') return node.attrs.style
   return 'p'
 }
 

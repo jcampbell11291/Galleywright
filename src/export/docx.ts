@@ -68,6 +68,9 @@ export function orderProps(xml: string): string {
   })
 }
 
+const SPECIAL = ['verse', 'letter', 'ul', 'ol', 'msgin', 'msgout'] as const
+const SPECIAL_STYLE: Record<(typeof SPECIAL)[number], string> = { verse: 'Verse', letter: 'Letter', ul: 'ListBullet', ol: 'ListNumber', msgin: 'TextReceived', msgout: 'TextSent' }
+
 export interface DocxInput {
   blocks: HTMLElement[]
   settings: BookSettings
@@ -281,6 +284,14 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
       noind = true
       continue
     }
+    const special = SPECIAL.find((c) => b.classList.contains(c))
+    if (special) {
+      const pre = special === 'ul' ? run('•') + '<w:r><w:tab/></w:r>' : special === 'ol' ? run((b.dataset.n || '1') + '.') + '<w:r><w:tab/></w:r>' : ''
+      cur.paras.push(para(SPECIAL_STYLE[special], pre + runsXML(runs(b)), special === 'ul' || special === 'ol' || special.startsWith('msg') ? '' : jc))
+      noind = true
+      drop = false
+      continue
+    }
     if (b.classList.contains('epi')) {
       cur.paras.push(para('Epigraph', runsXML(runs(b)), jc))
       noind = true
@@ -386,6 +397,12 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
     st('TOC1', 'toc 1', `<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${tw(S.w - S.mi - S.mo)}"/></w:tabs><w:ind w:firstLine="0"/><w:jc w:val="left"/><w:spacing w:after="${Math.round(line / 4)}"/>`, '', 'Normal', 'BodyText') +
     st('Picture', 'Picture', `<w:keepNext/><w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:before="${Math.round(line / 2)}" w:after="${Math.round(line / 4)}" w:line="240" w:lineRule="auto"/>`, '', 'Normal', 'BodyFirst') +
     st('Caption', 'Caption', `<w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:after="${Math.round(line / 2)}"/>`, `<w:i/><w:sz w:val="${hp(S.size * 0.85)}"/>`, 'Normal', 'BodyFirst') +
+    st('Verse', 'Verse', `<w:ind w:left="${Math.round(2 * em)}" w:firstLine="0"/><w:jc w:val="left"/><w:spacing w:after="${Math.round(line / 2)}"/>`, '', 'Normal', 'Verse') +
+    st('Letter', 'Letter', `<w:ind w:left="${Math.round(1.6 * em)}" w:right="${Math.round(1.6 * em)}" w:firstLine="${ind}"/><w:jc w:val="left"/>`, '', 'Normal', 'Letter') +
+    st('ListBullet', 'List Bullet', `<w:tabs><w:tab w:val="left" w:pos="${Math.round(1.8 * em)}"/></w:tabs><w:ind w:left="${Math.round(1.8 * em)}" w:hanging="${Math.round(1.2 * em)}"/><w:jc w:val="left"/>`, '', 'Normal', 'ListBullet') +
+    st('ListNumber', 'List Number', `<w:tabs><w:tab w:val="left" w:pos="${Math.round(1.8 * em)}"/></w:tabs><w:ind w:left="${Math.round(1.8 * em)}" w:hanging="${Math.round(1.8 * em)}"/><w:jc w:val="left"/>`, '', 'Normal', 'ListNumber') +
+    st('TextReceived', 'Text Message (received)', `<w:pBdr><w:top w:val="single" w:sz="6" w:space="3" w:color="auto"/><w:left w:val="single" w:sz="6" w:space="6" w:color="auto"/><w:bottom w:val="single" w:sz="6" w:space="3" w:color="auto"/><w:right w:val="single" w:sz="6" w:space="6" w:color="auto"/></w:pBdr><w:spacing w:before="${Math.round(line / 2)}" w:after="${Math.round(line / 2)}" w:line="${Math.round(S.size * 0.8 * 1.35 * 20)}" w:lineRule="exact"/><w:ind w:left="120" w:right="${tw((S.w - S.mi - S.mo) * 0.3)}" w:firstLine="0"/><w:jc w:val="left"/>`, `<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="${hp(S.size * 0.8)}"/><w:szCs w:val="${hp(S.size * 0.8)}"/>`, 'Normal', 'TextReceived') +
+    st('TextSent', 'Text Message (sent)', `<w:pBdr><w:top w:val="single" w:sz="6" w:space="3" w:color="D9D9D9"/><w:left w:val="single" w:sz="6" w:space="6" w:color="D9D9D9"/><w:bottom w:val="single" w:sz="6" w:space="3" w:color="D9D9D9"/><w:right w:val="single" w:sz="6" w:space="6" w:color="D9D9D9"/></w:pBdr><w:shd w:val="clear" w:color="auto" w:fill="ECECEC"/><w:spacing w:before="${Math.round(line / 2)}" w:after="${Math.round(line / 2)}" w:line="${Math.round(S.size * 0.8 * 1.35 * 20)}" w:lineRule="exact"/><w:ind w:left="${tw((S.w - S.mi - S.mo) * 0.3)}" w:right="120" w:firstLine="0"/><w:jc w:val="left"/>`, `<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="${hp(S.size * 0.8)}"/><w:szCs w:val="${hp(S.size * 0.8)}"/>`, 'Normal', 'TextSent') +
     st('HeaderBW', 'Running Head', '<w:jc w:val="center"/>', `<w:sz w:val="${hp(S.size * 0.82)}"/>`) +
     `</w:styles>`
   const settings = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:mirrorMargins/><w:defaultTabStop w:val="720"/>${S.hyph ? '<w:autoHyphenation/>' : ''}<w:evenAndOddHeaders/>${hasToc ? '<w:updateFields w:val="true"/>' : ''}<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`
@@ -429,6 +446,10 @@ export function buildText(blocks: HTMLElement[]): string {
       }
       if (b.tagName === 'H2') return '## ' + t
       if (b.tagName === 'BLOCKQUOTE') return '> ' + t
+      if (b.classList.contains('ul')) return '• ' + t
+      if (b.classList.contains('ol')) return `${b.dataset.n || 1}. ` + t
+      if (b.classList.contains('msgin')) return '← ' + t
+      if (b.classList.contains('msgout')) return '→ ' + t
       if (b.tagName === 'FIGURE') {
         const cap = (b.querySelector('figcaption')?.textContent || '').trim()
         return `[Picture${cap ? ': ' + cap : ''}]`

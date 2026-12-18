@@ -106,7 +106,7 @@ describe('a Word file made by another program', () => {
     const path = (await import('node:path')).default
     const html = await docxToHtml(readFileSync(path.join(import.meta.dirname, '../fixtures/word-draft.docx')))
     expect(html).toBe(
-      '<h1>Chapter One: Arrival</h1><p>It was a <i>dark</i> and <b>stormy</b> night.</p><hr class="sb"><p>Next scene starts here.</p><blockquote><i>A quote here.</i></blockquote><p>Item one</p><h1>Chapter Two</h1><p>Text before break.</p><hr class="pb"><p>After.</p>'
+      '<h1>Chapter One: Arrival</h1><p>It was a <i>dark</i> and <b>stormy</b> night.</p><hr class="sb"><p>Next scene starts here.</p><blockquote><i>A quote here.</i></blockquote><p class="ul">Item one</p><h1>Chapter Two</h1><p>Text before break.</p><hr class="pb"><p>After.</p>'
     )
   })
 })

@@ -726,3 +726,30 @@ test('inserts a picture, sizes and captions it, shows it on the page and saves i
   expect(JSON.stringify(scene.doc)).toContain(`"src":"${imgs[0]}"`)
   expect(JSON.stringify(scene.doc)).toContain('"caption":"Map of the Mall"')
 })
+
+test('sets text messages and a numbered list from the style list, and lays them out on the page', async () => {
+  await page.click('#ed .ProseMirror')
+  await page.keyboard.press('Control+End')
+  await page.keyboard.press('Enter')
+  await page.selectOption('#blk', 'msgin')
+  await page.keyboard.type('Where are you?')
+  await page.keyboard.press('Enter')
+  await page.selectOption('#blk', 'msgout')
+  await page.keyboard.type('On my way')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter') // an empty message ends the run
+  await page.selectOption('#blk', 'ol')
+  await page.keyboard.type('Secure the scene')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('Call it in')
+  await expect(page.locator('#ed p.msgin')).toHaveText('Where are you?')
+  await expect(page.locator('#ed p.ol')).toHaveCount(2)
+  await T('render')
+  const sent = page.locator('#pages p.msgout')
+  await expect(sent).toHaveText('On my way')
+  const inBox = (await page.locator('#pages p.msgin').boundingBox())!
+  const outBox = (await sent.boundingBox())!
+  // Received on the left, sent on the right.
+  expect(outBox.x).toBeGreaterThan(inBox.x + 20)
+  expect(await page.locator('#pages p.ol').nth(1).getAttribute('data-n')).toBe('2')
+})

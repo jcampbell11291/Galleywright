@@ -69,7 +69,7 @@ function lineage(styles: Map<string, Style>, id: string | null): Style[] {
   return out
 }
 
-type Block = 'h1' | 'num' | 'h2' | 'blockquote' | 'epi' | 'attr' | 'p' | 'skip'
+type Block = 'h1' | 'num' | 'h2' | 'blockquote' | 'epi' | 'attr' | 'verse' | 'letter' | 'ul' | 'ol' | 'msgin' | 'msgout' | 'p' | 'skip'
 function blockOf(styles: Map<string, Style>, id: string | null): Block {
   for (const s of lineage(styles, id)) {
     // The book's own title and subtitle, usually at the top of a draft (the book
@@ -80,6 +80,12 @@ function blockOf(styles: Map<string, Style>, id: string | null): Block {
     if (/^(heading 1|chapter( title( \(modern\))?| heading)?)$/.test(s.name)) return 'h1'
     if (/^(heading [2-9]|section heading)$/.test(s.name)) return 'h2'
     if (s.name === 'epigraph') return 'epi'
+    if (/^(list number|list numbered)( \d)?$/.test(s.name)) return 'ol'
+    if (/^(list bullet|list paragraph|list)( \d)?$/.test(s.name)) return 'ul'
+    if (/^(verse|poem|poetry)$/.test(s.name)) return 'verse'
+    if (s.name === 'letter') return 'letter'
+    if (s.name === 'text message (received)') return 'msgin'
+    if (s.name === 'text message (sent)') return 'msgout'
     if (s.name === 'epigraph source') return 'attr'
     if (/quote|block ?text/.test(s.name)) return 'blockquote'
   }
@@ -178,6 +184,8 @@ export function docxBodyToHtml(documentXml: string, stylesXml: string | null = n
     if (block === 'skip') return
     const outline = val(kid(ppr, 'outlineLvl'))
     if (block === 'p' && outline === '0') block = 'h1'
+    // A paragraph Word numbers or bullets through its numbering settings.
+    if (block === 'p' && kid(ppr, 'numPr')) block = 'ul'
     const jc = val(kid(ppr, 'jc'))
     const al = jc === 'center' ? 'al-c' : jc === 'right' || jc === 'end' ? 'al-r' : ''
     if (on(kid(ppr, 'pageBreakBefore')) && out.length) out.push('<hr class="pb">')
@@ -209,6 +217,11 @@ export function docxBodyToHtml(documentXml: string, stylesXml: string | null = n
         return void out.push(`<h1>${text}</h1>`)
       }
       const cls = al ? ` class="${al}"` : ''
+      if (block === 'ul' || block === 'ol' || block === 'verse' || block === 'letter' || block === 'msgin' || block === 'msgout') {
+        // Our own Word export types the bullet or number before a tab; the list style puts it back.
+        const body = block === 'ul' || block === 'ol' ? html.replace(/^(?:<[^>]+>)*\s*(?:•|\d+\.)\s+/, (m) => m.replace(/\s*(?:•|\d+\.)\s+$/, '')) : html
+        return void out.push(`<p class="${block}${al && !/^(ul|ol|msg)/.test(block) ? ' ' + al : ''}">${body}</p>`)
+      }
       if (block === 'epi' || block === 'attr') return void out.push(`<p class="${block}${al ? ' ' + al : ''}">${block === 'attr' ? html.replace(/^\s*[—–-]\s*/, '') : html}</p>`)
       out.push(`<${block}${cls}>${html}</${block}>`)
     })

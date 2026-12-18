@@ -323,6 +323,15 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
     }
     const el = b.cloneNode(true) as HTMLElement
     el.dataset.i = String(i)
+    const special = ['verse', 'letter', 'ul', 'ol', 'msgin', 'msgout'].find((c) => el.classList.contains(c))
+    if (special) {
+      // Verse keeps its lines as typed and a message stays whole, so neither is hyphenated.
+      if (S.hyph && special !== 'verse' && special !== 'msgin' && special !== 'msgout') hyphenate(el)
+      place(el, special !== 'msgin' && special !== 'msgout')
+      noind = true
+      drop = false
+      return
+    }
     if (S.hyph) hyphenate(el)
     if (tag === 'BLOCKQUOTE') {
       place(el, true)

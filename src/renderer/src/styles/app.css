@@ -107,6 +107,15 @@ body.quiet .app .binder.peeking{opacity:1}
 :is(#ed,#chv) .ProseMirror hr.pb{border:0;border-top:1px dashed var(--acc);height:0;margin:1.4em 0;overflow:visible;text-align:center}
 :is(#ed,#chv) .ProseMirror hr.pb::before{content:"Page break";font:12px var(--ui);color:var(--acc);background:var(--paper);padding:0 6px;position:relative;top:-.8em}
 :is(#ed,#chv) .ProseMirror hr.ProseMirror-selectednode{outline:2px solid var(--acc)}
+:is(#ed,#chv) .ProseMirror p.verse{text-indent:0;text-align:left;padding-left:2em;margin:0 0 .6em}
+:is(#ed,#chv) .ProseMirror p.letter{margin:0 1.6em;text-align:left}
+:is(#ed,#chv) .ProseMirror p:is(.ul,.ol){text-indent:0;text-align:left;padding-left:1.8em;position:relative}
+:is(#ed,#chv) .ProseMirror p.ul::before{content:"•";position:absolute;left:.6em}
+:is(#ed,#chv) .ProseMirror > :not(.ol){counter-reset:ol}
+:is(#ed,#chv) .ProseMirror p.ol{counter-increment:ol}
+:is(#ed,#chv) .ProseMirror p.ol::before{content:counter(ol) ".";position:absolute;left:0;width:1.3em;text-align:right}
+:is(#ed,#chv) .ProseMirror p:is(.msgin,.msgout){text-indent:0;text-align:left;font-family:"Instrument Sans",system-ui,sans-serif;font-size:.85em;line-height:1.35;border:1px solid currentColor;border-radius:.9em;padding:.3em .75em;width:fit-content;min-width:3em;max-width:72%;margin:.4em 0}
+:is(#ed,#chv) .ProseMirror p.msgout{margin-left:auto;background:var(--line);border-color:var(--line)}
 :is(#ed,#chv) .ProseMirror figure.img{margin:1em auto;text-align:center;text-indent:0}
 :is(#ed,#chv) .ProseMirror figure.img img{display:block;width:100%;height:auto;max-height:60vh;object-fit:contain;background:var(--line)}
 :is(#ed,#chv) .ProseMirror figure.img figcaption{font-size:.85em;font-style:italic;margin-top:.4em}

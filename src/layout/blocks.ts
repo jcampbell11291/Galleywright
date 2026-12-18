@@ -94,8 +94,12 @@ export function bookBlocks(data: ProjectData, doc: Document = document, scope: B
       }
       if (!scene || scene.unreadable) return
       const pm = docFromJSON(scene.doc)
+      let olN = 0
       pm.forEach((node, _off, i) => {
         const el = ser.serializeNode(node, { document: doc }) as HTMLElement
+        // Numbered list items count up until something else comes between them.
+        olN = node.attrs.style === 'ol' ? olN + 1 : 0
+        if (olN) el.dataset.n = String(olN)
         // Margin comments belong to the manuscript, not the printed book.
         for (const cm of Array.from(el.querySelectorAll('span.cm'))) cm.replaceWith(...Array.from(cm.childNodes))
         blocks.push(el)

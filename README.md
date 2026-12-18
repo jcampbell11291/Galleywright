@@ -26,6 +26,13 @@ anyway**.
   raised cap).
 - **Styles**: body text, section heading, block quote, epigraph and source,
   bold, italic, underline, small caps, alignment, page breaks, smart quotes.
+- **Special blocks** (the style list): verse (lines kept as typed), letter
+  or document (set in from both sides), bulleted and numbered lists
+  (numbers count up until other text comes between), and text messages
+  received (a bubble on the left) and sent (a shaded bubble on the right).
+  Enter continues the same style; Enter on an empty one goes back to body
+  text. They carry through the PDF, Word (with their own styles, which
+  read back on import), EPUB, plain text and the standard manuscript.
 - **Front and back matter** (sidebar → "+ Front or back matter…"): title
   page, copyright page (with starter wording), dedication, epigraph,
   contents, foreword, prologue, epilogue, afterword, acknowledgments, about

@@ -79,3 +79,18 @@
 .opener .chimg{margin:0 auto calc(var(--lh) * 1);text-align:center}
 .opener .chimg img{display:block;width:100%;max-height:calc((var(--h) - var(--mt) - var(--mb)) * 1in * .3);height:auto;object-fit:contain}
 .opener.modern .chimg{text-align:left}
+
+/* Special blocks: verse, letters, lists, text messages */
+.flow p.verse{text-indent:0;text-align:left;padding-left:2em;margin:0 0 calc(var(--lh) * .5)}
+.flow :not(.verse) + p.verse{margin-top:calc(var(--lh) * .5)}
+.flow p.letter{margin:0 1.6em;text-align:left}
+.flow :not(.letter) + p.letter{margin-top:calc(var(--lh) * .5)}
+.flow p.letter + :not(.letter){margin-top:calc(var(--lh) * .5)}
+.flow p.ul,.flow p.ol{text-indent:0;text-align:left;padding-left:1.8em;position:relative}
+.flow p.ul::before{content:"•";position:absolute;left:.6em}
+.flow p.ol::before{content:attr(data-n) ".";position:absolute;left:0;width:1.3em;text-align:right;font-variant-numeric:lining-nums}
+.flow p.ul.cont::before,.flow p.ol.cont::before{content:none}
+.flow :not(.ul):not(.ol) + p:is(.ul,.ol){margin-top:calc(var(--lh) * .5)}
+.flow p:is(.ul,.ol) + :not(.ul):not(.ol){margin-top:calc(var(--lh) * .5)}
+.flow p.msgin,.flow p.msgout{text-indent:0;text-align:left;font-family:"Instrument Sans",system-ui,sans-serif;font-size:.8em;line-height:1.35;border:.75pt solid currentColor;border-radius:.9em;padding:.3em .75em;width:fit-content;max-width:72%;margin:.4em 0;hyphens:none}
+.flow p.msgout{margin-left:auto;background:#ececec;border-color:#ececec}
