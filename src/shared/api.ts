@@ -1,7 +1,7 @@
 // The narrow bridge between the page and the main process. The page never gets
 // raw file-system access: every call names an action, and paths come from
 // native dialogs or the recent-books list kept by the main process.
-import type { CaseFile, GlossaryEntry, GlossaryList, ProjectData, ProjectFile, SceneFile, SeriesView, Snapshot, SnapshotInfo, PlotThread, SeriesLink } from '../core/model'
+import type { CaseFile, GlossaryEntry, GlossaryList, ProjectData, ProjectFile, SceneFile, SeriesView, Snapshot, SnapshotInfo, PlotThread, SeriesLink, TimelineEvent } from '../core/model'
 import type { AiConnection, AiOptions } from './aiapps'
 
 export interface OpenedProject extends ProjectData {
@@ -56,6 +56,7 @@ export type ExternalChange =
   | { kind: 'scene'; id: string; value: SceneFile }
   | { kind: 'entry'; id: string; value: GlossaryEntry }
   | { kind: 'case'; id: string; value: CaseFile }
+  | { kind: 'event'; id: string; value: TimelineEvent }
   | { kind: 'snapshot'; id: string; value?: undefined }
   /** series.json changed: its plot, books or shared lists (`lists`: the shared lists now). */
   | { kind: 'series'; id: ''; value: SeriesView; lists: GlossaryList[] }
@@ -92,6 +93,7 @@ export type MenuAction =
   | 'connect-ai'
   | 'proof'
   | 'series'
+  | 'timeline'
   | 'about'
 
 export interface GalleyApi {
@@ -109,6 +111,8 @@ export interface GalleyApi {
   trashEntry(id: string): Promise<void>
   writeCase(c: CaseFile): Promise<void>
   trashCase(id: string): Promise<void>
+  writeEvent(e: TimelineEvent): Promise<void>
+  trashEvent(id: string): Promise<void>
   showProjectFolder(): Promise<void>
   importFile(): Promise<{ name: string; text: string } | null>
   saveExport(defaultName: string, kind: 'docx' | 'txt' | 'pdf', data: Uint8Array | string): Promise<string | null>

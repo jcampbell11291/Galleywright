@@ -15,7 +15,12 @@ import {
   mentions,
   migrateCase,
   migrateEntry,
+  migrateEvent,
+  cleanDate,
+  cleanTime,
   newCase,
+  newEvent,
+  storyOrder,
   newChapter,
   newEntry,
   newId,
@@ -29,10 +34,11 @@ import {
   type GlossaryEntry,
   type ProjectData,
   type SceneFile,
-  type SeriesView
+  type SeriesView,
+  type TimelineEvent
 } from '../core/model'
 import { commentQuotes, docToMarkup, markComment, markupToDoc, replaceText } from '../editor/textops'
-import { isProjectFolder, listSnapshots, readProjectFolder, readScene, writeCase, writeEntry, writeProject, writeScene, writeSnapshot } from '../main/store'
+import { isProjectFolder, listSnapshots, readProjectFolder, readScene, writeCase, writeEntry, writeEvent, writeProject, writeScene, writeSnapshot } from '../main/store'
 
 /* ---------- finding the book ---------- */
 
@@ -150,7 +156,7 @@ interface Loaded extends ProjectData {
 async function load(book?: string): Promise<Loaded> {
   const dir = await resolveBook(book)
   const o = await readProjectFolder(dir)
-  return { dir, project: o.project, scenes: o.scenes, entries: o.entries, cases: o.cases, series: o.series ?? null }
+  return { dir, project: o.project, scenes: o.scenes, entries: o.entries, cases: o.cases, events: o.events || {}, series: o.series ?? null }
 }
 
 /** Position-based reference for each scene, like "3.2" (third chapter in the book, second scene). */
@@ -218,6 +224,8 @@ export async function outline(book?: string): Promise<string> {
   lines.push(`Glossary lists: ${lists.join(', ') || 'none'}.`)
   const cases = Object.values(d.cases)
   lines.push(`Case files: ${cases.length ? cases.map((c) => `${c.title} [${c.status}]${c.series ? ' (series)' : ''} id ${c.id}`).join('; ') : 'none'}.`)
+  const evs = Object.values(d.events).length
+  lines.push(`Story timeline: ${evs ? `${evs} event${evs === 1 ? '' : 's'} (list_timeline shows them)` : 'empty'}.`)
   if (d.series) lines.push(d.series.problem ? `Series: ${d.series.problem}` : `Series: book ${p.series?.number ?? '?'} of “${d.series.title}”. read_series shows its plot and other books.`)
   return lines.join('\n')
 }
@@ -550,6 +558,100 @@ export async function updateCase(a: CaseChanges): Promise<string> {
   const c = applyCase(d, findCase(d, a.case), a)
   await writeCase(d.dir, c)
   return `Updated case “${c.title}”.`
+}
+
+/* ---------- story timeline ---------- */
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+const weekday = (date: string): string => WEEKDAYS[new Date(date + 'T12:00:00Z').getUTCDay()]
+
+function eventLine(d: ProjectData, e: TimelineEvent): string {
+  const when = e.date ? `${e.date} (${weekday(e.date)})${e.time ? ' ' + e.time : ''}` : e.when || 'undated'
+  const scenes = e.scenes.filter((s) => d.scenes[s]).map((s) => refOf(d.project.binder, s))
+  const cases = e.cases.map((c) => d.cases[c]?.title).filter(Boolean)
+  const people = e.entries.map((x) => d.entries[x]?.name).filter(Boolean)
+  return [
+    `- ${when}${e.date && e.when ? ` [${e.when}]` : ''} · ${e.title || 'Untitled event'}${e.track ? ` [${e.track}]` : ''}`,
+    scenes.length ? `scenes ${scenes.join(', ')}` : '',
+    cases.length ? `cases: ${cases.join(', ')}` : '',
+    people.length ? `with: ${people.join(', ')}` : '',
+    `id ${e.id}`
+  ]
+    .filter(Boolean)
+    .join(' · ') + (e.notes ? `\n  ${e.notes.replace(/\n+/g, ' ').slice(0, 300)}` : '')
+}
+
+export async function listTimeline(a: { case?: string; entry?: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  let list = storyOrder(Object.values(d.events))
+  if (a.case) {
+    const c = findCase(d, a.case)
+    list = list.filter((e) => e.cases.includes(c.id))
+  }
+  if (a.entry) {
+    const g = findEntry(d, a.entry)
+    list = list.filter((e) => e.entries.includes(g.id))
+  }
+  if (!list.length) return Object.keys(d.events).length ? 'No timeline events match.' : 'The story timeline is empty.'
+  return ['Story timeline, in story order (dates are the story’s, not when the reader sees them):', ...list.map((e) => eventLine(d, e))].join('\n')
+}
+
+function findEvent(d: ProjectData, ref: string): TimelineEvent {
+  const q = ref.trim().toLowerCase()
+  const e = d.events[ref.trim()] || Object.values(d.events).find((x) => x.title.toLowerCase() === q)
+  if (!e) throw new Error(`No timeline event “${ref}”. Use an id from list_timeline.`)
+  return e
+}
+
+export interface EventChanges {
+  event?: string
+  title?: string
+  date?: string
+  time?: string
+  when?: string
+  track?: string
+  scenes?: string[]
+  cases?: string[]
+  entries?: string[]
+  notes?: string
+  append_notes?: string
+  book?: string
+}
+
+function applyEvent(d: ProjectData, e: TimelineEvent, a: EventChanges): TimelineEvent {
+  const raw: Record<string, unknown> = { ...e }
+  for (const k of ['title', 'when', 'track', 'notes'] as const) if (typeof a[k] === 'string') raw[k] = a[k]
+  if (typeof a.date === 'string') {
+    if (a.date.trim() && !cleanDate(a.date)) throw new Error(`“${a.date}” isn’t a date. Use YYYY-MM-DD, or put loose words in “when”.`)
+    raw.date = a.date.trim()
+  }
+  if (typeof a.time === 'string') {
+    if (a.time.trim() && !cleanTime(a.time)) throw new Error(`“${a.time}” isn’t a time. Use HH:MM (24-hour) or e.g. 11:42 pm.`)
+    raw.time = cleanTime(a.time)
+  }
+  if (a.append_notes) raw.notes = (e.notes ? e.notes.replace(/\s+$/, '') + '\n\n' : '') + a.append_notes
+  if (Array.isArray(a.scenes)) raw.scenes = a.scenes.map((r) => findScene(d, r).scene.id)
+  if (Array.isArray(a.cases)) raw.cases = a.cases.map((r) => findCase(d, r).id)
+  if (Array.isArray(a.entries)) raw.entries = a.entries.map((r) => findEntry(d, r).id)
+  const out = migrateEvent(raw, e.id)
+  out.updated = now()
+  return out
+}
+
+export async function createEvent(a: EventChanges): Promise<string> {
+  const d = await load(a.book)
+  if (!a.title?.trim()) throw new Error('The event needs a title: what happens.')
+  const e = applyEvent(d, newEvent(a.title.trim()), a)
+  await writeEvent(d.dir, e)
+  return `Added to the story timeline: ${eventLine(d, e)}`
+}
+
+export async function updateEvent(a: EventChanges): Promise<string> {
+  const d = await load(a.book)
+  if (!a.event) throw new Error('Say which event (its id from list_timeline).')
+  const e = applyEvent(d, findEvent(d, a.event), a)
+  await writeEvent(d.dir, e)
+  return `Updated: ${eventLine(d, e)}`
 }
 
 /** For tests: the scene id at a reference. */

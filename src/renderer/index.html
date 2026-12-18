@@ -61,6 +61,8 @@
   <ul id="gloss"></ul>
   <div class="ghead"><h3>Cases</h3><button id="addcase" title="Add a case file">+ Case</button></div>
   <ul id="cases"></ul>
+  <div class="ghead"><h3>Timeline</h3><button id="addev" title="Add an event to the story timeline">+ Event</button></div>
+  <ul id="tlside"></ul>
   <p class="note">Names from the glossary are underlined in the text. Hover for the summary; Ctrl+click to open the entry in the Reference panel, which you can pin open beside the text.</p>
  </aside>
  <section class="writer" aria-label="Manuscript">
@@ -170,6 +172,8 @@
   <label class="f v"><span>Notes</span><textarea id="enotes" rows="10"></textarea></label>
   <h3>Appears in</h3>
   <div id="ementions" class="mentions"></div>
+  <h3>On the story timeline</h3>
+  <div id="etl" class="mentions"></div>
   <div class="badd" style="margin-top:18px"><button id="edel">Delete entry</button></div>
  </div>
 </aside>
@@ -221,6 +225,18 @@
 <aside class="setup" id="serp" aria-label="Series">
  <div class="hd2"><h2>Series</h2><button id="xser">Close</button></div>
  <div id="serbody"></div>
+</aside>
+
+<aside class="setup wide" id="tlp" aria-label="Story timeline">
+ <div class="stick">
+  <div class="hd2"><h2>Story timeline</h2><button id="xtl">Close</button></div>
+  <div class="rtools tltools">
+   <div class="seg" id="tlview" role="group" aria-label="Order"><button data-v="story" title="When things happen in the story">Story order</button><button data-v="reading" title="When the reader meets them, scene by scene">Reading order</button></div>
+   <select id="tlfilter" aria-label="Show"></select>
+   <button id="tladd" class="pri">+ Event</button>
+  </div>
+ </div>
+ <div id="tllist" class="tllist"></div>
 </aside>
 
 <aside class="setup wide" id="casep" aria-label="Case file">

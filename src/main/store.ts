@@ -5,6 +5,7 @@
 //     manuscript/<id>.json    one file per scene
 //     research/<id>.json      glossary entries (characters, places, terms…)
 //     research/cases/<id>.json  case files
+//     research/timeline/<id>.json  story timeline events
 //     snapshots/<scene>/<id>.json  saved copies of a scene's text
 //     trash/<id>.json         scenes and entries that were deleted
 //
@@ -17,6 +18,7 @@ import {
   ID_RE,
   migrateCase,
   migrateEntry,
+  migrateEvent,
   migrateProject,
   migrateScene,
   migrateSeries,
@@ -32,7 +34,8 @@ import {
   type SeriesFile,
   type SeriesView,
   type Snapshot,
-  type SnapshotInfo
+  type SnapshotInfo,
+  type TimelineEvent
 } from '../core/model'
 import type { OpenedProject } from '../shared/api'
 
@@ -109,6 +112,11 @@ const caseFile = (root: string, id: string): string => {
   return path.join(root, 'research', 'cases', id + '.json')
 }
 
+const eventFile = (root: string, id: string): string => {
+  if (!ID_RE.test(id)) throw new Error('Bad timeline event id')
+  return path.join(root, 'research', 'timeline', id + '.json')
+}
+
 export async function isProjectFolder(dir: string): Promise<boolean> {
   try {
     await fs.access(path.join(dir, 'project.json'))
@@ -144,6 +152,7 @@ export async function createProjectFolder(dir: string, data: ProjectData): Promi
   for (const s of Object.values(data.scenes)) await writeScene(dir, s)
   for (const e of Object.values(data.entries || {})) await writeEntry(dir, e)
   for (const c of Object.values(data.cases || {})) await writeCase(dir, c)
+  for (const e of Object.values(data.events || {})) await writeEvent(dir, e)
   await writeProject(dir, data.project)
 }
 
@@ -187,6 +196,27 @@ async function readCasesIn(root: string, problems: string[], where: string): Pro
   return cases
 }
 
+/** Timeline events belong to the book alone, never to its series. */
+async function readEventsIn(root: string, problems: string[]): Promise<Record<string, TimelineEvent>> {
+  const events: Record<string, TimelineEvent> = {}
+  let names: string[] = []
+  try {
+    names = await fs.readdir(path.join(root, 'research', 'timeline'))
+  } catch {
+    /* no timeline yet */
+  }
+  for (const n of names) {
+    const id = n.replace(/\.json$/, '')
+    if (!ID_RE.test(id) || !n.endsWith('.json')) continue
+    try {
+      events[id] = migrateEvent(JSON.parse(await fs.readFile(eventFile(root, id), 'utf8')), id)
+    } catch (e) {
+      problems.push(`timeline event ${id} could not be read (${(e as Error).message})`)
+    }
+  }
+  return events
+}
+
 export async function readProjectFolder(dir: string): Promise<OpenedProject> {
   const { project, sdir, series, problem } = await readBookProject(dir)
   const scenes: Record<string, SceneFile> = {}
@@ -205,6 +235,7 @@ export async function readProjectFolder(dir: string): Promise<OpenedProject> {
   }
   const entries = await readEntriesIn(dir, problems, '')
   const cases = await readCasesIn(dir, problems, '')
+  const events = await readEventsIn(dir, problems)
   for (const c of Object.values(cases)) delete c.series
   if (series && sdir) {
     // Only entries of the series' own lists: anything else in its folder was
@@ -214,7 +245,7 @@ export async function readProjectFolder(dir: string): Promise<OpenedProject> {
     for (const c of Object.values(await readCasesIn(sdir, problems, 'Series: '))) cases[c.id] = { ...c, series: true }
   }
   if (problem) problems.push(problem)
-  return { path: dir, project, scenes, entries, cases, problems, unreadable, series: seriesView(sdir, series, problem) }
+  return { path: dir, project, scenes, entries, cases, events, problems, unreadable, series: seriesView(sdir, series, problem) }
 }
 
 /* ---------- series ---------- */
@@ -562,6 +593,29 @@ export async function trashCase(dir: string, id: string): Promise<void> {
   await trashCaseIn(dir, id)
   const b = await bookSeries(dir)
   if (b) await trashCaseIn(b.sdir, id)
+}
+
+export async function writeEvent(dir: string, e: TimelineEvent): Promise<void> {
+  const clean = migrateEvent(e, e.id)
+  await fs.mkdir(path.join(dir, 'research', 'timeline'), { recursive: true })
+  await writeBookFile(eventFile(dir, e.id), JSON.stringify(clean, null, 1))
+}
+
+/** A deleted event goes to the book's trash/ as event-<id>.json. */
+export async function trashEvent(dir: string, id: string): Promise<void> {
+  const from = eventFile(dir, id)
+  const trash = path.join(dir, 'trash')
+  try {
+    await fs.access(from)
+  } catch {
+    return
+  }
+  await fs.mkdir(trash, { recursive: true })
+  try {
+    await fs.rename(from, await freeName(path.join(trash, 'event-' + id)))
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+  }
 }
 
 export async function trashEntry(dir: string, id: string): Promise<void> {

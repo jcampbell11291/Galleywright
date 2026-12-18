@@ -118,6 +118,34 @@ export interface CaseFile {
   series?: boolean
 }
 
+/**
+ * One moment on the book's story timeline, stored as research/timeline/<id>.json.
+ * Events sit in story time (when it happened), which can differ from reading
+ * order (when the reader learns of it), and link to the scenes that show or
+ * tell them, the cases they belong to and the glossary entries involved.
+ */
+export interface TimelineEvent {
+  schema: number
+  id: string
+  title: string
+  /** Story date, YYYY-MM-DD, or '' when it isn't pinned to a date. */
+  date: string
+  /** 24-hour HH:MM, or '' for some time that day. */
+  time: string
+  /** Free words for when, e.g. "Three nights earlier" or "Before the war"; shown when there is no date. */
+  when: string
+  /** A strand of the story, e.g. Crime, Investigation, Backstory. */
+  track: string
+  scenes: string[]
+  cases: string[]
+  /** Glossary entries: characters, places, things. */
+  entries: string[]
+  notes: string
+  /** Breaks ties between events at the same moment, and orders undated ones. */
+  order: number
+  updated: string
+}
+
 /** Where a book's series is, from project.json. */
 export interface SeriesLink {
   /** The series folder, relative to the book's folder, e.g. "../Hawk.series". */
@@ -307,6 +335,8 @@ export interface ProjectData {
   scenes: Record<string, SceneFile>
   entries: Record<string, GlossaryEntry>
   cases: Record<string, CaseFile>
+  /** Story timeline events, by id. */
+  events: Record<string, TimelineEvent>
 }
 
 export const TRIMS: [string, string, number, number][] = [
@@ -408,7 +438,7 @@ export function newProject(title = 'Untitled book', author = ''): ProjectData {
     created: now(),
     updated: now()
   }
-  return { project, scenes: { [scene.id]: scene }, entries: {}, cases: {} }
+  return { project, scenes: { [scene.id]: scene }, entries: {}, cases: {}, events: {} }
 }
 
 /** IDs are ULIDs: 26 Crockford base-32 characters. The main process only accepts names of this shape. */
@@ -700,6 +730,102 @@ export function migrateCase(raw: unknown, id: string): CaseFile {
     updated: str(c.updated) || now(),
     ...(c.series === true ? { series: true } : {})
   }
+}
+
+/* ---------- story timeline ---------- */
+
+export const TRACKS = ['Crime', 'Investigation', 'Backstory', 'Supernatural', 'Personal']
+
+export function newEvent(title = '', order = Date.now()): TimelineEvent {
+  return { schema: SCHEMA, id: newId(), title, date: '', time: '', when: '', track: '', scenes: [], cases: [], entries: [], notes: '', order, updated: now() }
+}
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
+
+/** A date as YYYY-MM-DD if it is a real calendar date, else ''. */
+export function cleanDate(v: unknown): string {
+  if (typeof v !== 'string' || !DATE_RE.test(v.trim())) return ''
+  const [y, m, d] = v.trim().split('-').map(Number)
+  const t = new Date(Date.UTC(y, m - 1, d))
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? v.trim() : ''
+}
+/** A time as HH:MM (24-hour), also from "11:42 pm" or "9am", else ''. */
+export function cleanTime(v: unknown): string {
+  if (typeof v !== 'string') return ''
+  const t = v.trim().toLowerCase().replace(/\./g, '')
+  if (TIME_RE.test(t)) return t
+  const m = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(t)
+  if (!m) return ''
+  let h = +m[1]
+  const min = m[2] ? +m[2] : 0
+  if (min > 59) return ''
+  if (m[3]) {
+    if (h < 1 || h > 12) return ''
+    h = (h % 12) + (m[3] === 'pm' ? 12 : 0)
+  } else if (h > 23 || !m[2]) return ''
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`
+}
+
+/** Clean a timeline event read from disk: unknown fields dropped, missing ones filled. */
+export function migrateEvent(raw: unknown, id: string): TimelineEvent {
+  const e = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const str = (v: unknown, max = 20000): string => (typeof v === 'string' ? v.slice(0, max) : '')
+  const ids = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && ID_RE.test(x)))] : [])
+  return {
+    schema: SCHEMA,
+    id,
+    title: str(e.title, 500),
+    date: cleanDate(e.date),
+    time: cleanTime(e.time),
+    when: str(e.when, 200),
+    track: str(e.track, 60).trim(),
+    scenes: ids(e.scenes),
+    cases: ids(e.cases),
+    entries: ids(e.entries),
+    notes: str(e.notes),
+    order: typeof e.order === 'number' && Number.isFinite(e.order) ? e.order : 0,
+    updated: str(e.updated, 40) || now()
+  }
+}
+
+/**
+ * Events in story order: dated ones by date, then time (an event with no time
+ * comes first on its day), then `order`; undated ones after them, by `order`.
+ */
+export function storyOrder(events: TimelineEvent[]): TimelineEvent[] {
+  const key = (e: TimelineEvent): string => (e.date ? `0${e.date}${e.time ? 'T' + e.time : ' '}` : '1')
+  return [...events].sort((a, b) => {
+    const ka = key(a)
+    const kb = key(b)
+    return ka < kb ? -1 : ka > kb ? 1 : a.order - b.order || a.id.localeCompare(b.id)
+  })
+}
+
+/**
+ * Events in reading order: by the first linked scene the reader reaches, then
+ * story order. Events in no scene are left out. `flashback` marks an event that
+ * happens before one the reader has already been shown (told out of order).
+ */
+export function readingOrder(events: TimelineEvent[], binder: ChapterEntry[]): { event: TimelineEvent; scene: string; flashback: boolean }[] {
+  const pos = new Map<string, number>()
+  for (const c of binder) for (const s of c.scenes) pos.set(s.id, pos.size)
+  const story = storyOrder(events)
+  const rank = new Map(story.map((e, i) => [e.id, i]))
+  const rows: { event: TimelineEvent; scene: string; at: number }[] = []
+  for (const e of story) {
+    const at = e.scenes.map((s) => ({ s, p: pos.get(s) })).filter((x): x is { s: string; p: number } => x.p !== undefined).sort((a, b) => a.p - b.p)[0]
+    if (at) rows.push({ event: e, scene: at.s, at: at.p })
+  }
+  rows.sort((a, b) => a.at - b.at || rank.get(a.event.id)! - rank.get(b.event.id)!)
+  // Only a whole day back counts: cutting between strands within one day is normal.
+  let latest = ''
+  return rows.map((r) => {
+    const d = r.event.date
+    const flashback = !!d && !!latest && d < latest
+    if (d > latest) latest = d
+    return { event: r.event, scene: r.scene, flashback }
+  })
 }
 
 /** Every scene that mentions an entry by name or alias (whole words, case-sensitive). */
