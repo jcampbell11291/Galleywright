@@ -6,6 +6,7 @@
 //     manuscript/<id>.json    one file per scene
 //     research/<id>.json      glossary entries (characters, places, terms…)
 //     research/cases/<id>.json  case files
+//     research/timeline/<id>.json  story timeline events
 //     snapshots/<scene>/<id>.json  saved copies of a scene's text
 //     trash/<id>.json         scenes and entries that were deleted
 //
@@ -19,10 +20,12 @@ import {
   ID_RE,
   migrateCase,
   migrateEntry,
+  migrateEvent,
   migrateProject,
   migrateScene,
   migrateSeries,
   migrateSnapshot,
+  newId,
   newSeries,
   type CaseFile,
   type GlossaryEntry,
@@ -33,7 +36,8 @@ import {
   type SeriesFile,
   type SeriesView,
   type Snapshot,
-  type SnapshotInfo
+  type SnapshotInfo,
+  type TimelineEvent
 } from '../core/model'
 import type { OpenedProject } from '../shared/api'
 
@@ -110,6 +114,11 @@ const caseFile = (root: string, id: string): string => {
   return path.join(root, 'research', 'cases', id + '.json')
 }
 
+const eventFile = (root: string, id: string): string => {
+  if (!ID_RE.test(id)) throw new Error('Bad timeline event id')
+  return path.join(root, 'research', 'timeline', id + '.json')
+}
+
 export async function isProjectFolder(dir: string): Promise<boolean> {
   try {
     await fs.access(path.join(dir, 'project.json'))
@@ -145,6 +154,7 @@ export async function createProjectFolder(dir: string, data: ProjectData): Promi
   for (const s of Object.values(data.scenes)) await writeScene(dir, s)
   for (const e of Object.values(data.entries || {})) await writeEntry(dir, e)
   for (const c of Object.values(data.cases || {})) await writeCase(dir, c)
+  for (const e of Object.values(data.events || {})) await writeEvent(dir, e)
   await writeProject(dir, data.project)
 }
 
@@ -188,6 +198,27 @@ async function readCasesIn(root: string, problems: string[], where: string): Pro
   return cases
 }
 
+/** Timeline events belong to the book alone, never to its series. */
+async function readEventsIn(root: string, problems: string[]): Promise<Record<string, TimelineEvent>> {
+  const events: Record<string, TimelineEvent> = {}
+  let names: string[] = []
+  try {
+    names = await fs.readdir(path.join(root, 'research', 'timeline'))
+  } catch {
+    /* no timeline yet */
+  }
+  for (const n of names) {
+    const id = n.replace(/\.json$/, '')
+    if (!ID_RE.test(id) || !n.endsWith('.json')) continue
+    try {
+      events[id] = migrateEvent(JSON.parse(await fs.readFile(eventFile(root, id), 'utf8')), id)
+    } catch (e) {
+      problems.push(`timeline event ${id} could not be read (${(e as Error).message})`)
+    }
+  }
+  return events
+}
+
 export async function readProjectFolder(dir: string): Promise<OpenedProject> {
   const { project, sdir, series, problem } = await readBookProject(dir)
   const scenes: Record<string, SceneFile> = {}
@@ -206,6 +237,7 @@ export async function readProjectFolder(dir: string): Promise<OpenedProject> {
   }
   const entries = await readEntriesIn(dir, problems, '')
   const cases = await readCasesIn(dir, problems, '')
+  const events = await readEventsIn(dir, problems)
   for (const c of Object.values(cases)) delete c.series
   if (series && sdir) {
     // Only entries of the series' own lists: anything else in its folder was
@@ -215,7 +247,7 @@ export async function readProjectFolder(dir: string): Promise<OpenedProject> {
     for (const c of Object.values(await readCasesIn(sdir, problems, 'Series: '))) cases[c.id] = { ...c, series: true }
   }
   if (problem) problems.push(problem)
-  return { path: dir, project, scenes, entries, cases, problems, unreadable, series: seriesView(sdir, series, problem) }
+  return { path: dir, project, scenes, entries, cases, events, problems, unreadable, series: seriesView(sdir, series, problem) }
 }
 
 /* ---------- series ---------- */
@@ -408,6 +440,113 @@ export async function writeSeriesInfo(dir: string, info: Pick<SeriesFile, 'title
   return seriesView(b.sdir, next)!
 }
 
+/** What leaving a series copied into the book. */
+export interface LeaveResult {
+  lists: number
+  entries: number
+  cases: number
+  /** Set when the book left but something about the series folder couldn't be done. */
+  warning?: string
+}
+
+/**
+ * Take a book out of its series. The book keeps its own copy of everything it
+ * was using from the series: the shared lists and their entries, the shared
+ * cases, and the series plot and threads (as `leftSeries` in project.json).
+ * The series folder keeps its originals for the other books; only this book's
+ * row in series.json goes.
+ *
+ * Copies get new ids. With the old ones, joining the series again would make
+ * the book's copy and the series' original the same entry or case, and saving
+ * one would put the other in the trash.
+ */
+export async function leaveSeries(dir: string): Promise<LeaveResult> {
+  const project = migrateProject(JSON.parse(await fs.readFile(path.join(dir, 'project.json'), 'utf8')))
+  const sdir = seriesDirOf(dir, project)
+  if (!sdir) throw new Error('This book isn’t in a series')
+  let series: SeriesFile | null = null
+  try {
+    series = await readSeries(sdir)
+  } catch {
+    // The folder is gone or unreadable: there is nothing to copy, so only the link goes.
+  }
+  const own = project.glossaries.filter((g) => !g.series)
+  const result: LeaveResult = { lists: 0, entries: 0, cases: 0 }
+  const copies: GlossaryList[] = []
+  const written: string[] = []
+  let left = project.leftSeries
+  try {
+    if (series) {
+      const problems: string[] = []
+      const entries = await readEntriesIn(sdir, problems, '')
+      const cases = await readCasesIn(sdir, problems, '')
+      // Leaving must not lose anything: stop before changing a file if a shared one can't be read.
+      if (problems.length) throw new Error(`Some of the series’ files couldn’t be read, so the book hasn’t left yet: ${problems.join('; ')}`)
+      const ownIds = new Set(own.map((g) => g.id))
+      const listFor = new Map<string, string>()
+      for (const g of series.glossaries) {
+        if (ownIds.has(g.id)) {
+          listFor.set(g.id, g.id)
+          continue
+        }
+        const id = newId()
+        listFor.set(g.id, id)
+        copies.push({ id, name: g.name })
+      }
+      const entryFor = new Map<string, string>()
+      for (const e of Object.values(entries)) {
+        const list = listFor.get(e.list)
+        if (!list) continue // left by a list that is no longer shared
+        const id = newId()
+        entryFor.set(e.id, id)
+        const copy = migrateEntry({ ...e, id, list, aliases: [...e.aliases] }, id)
+        await fs.mkdir(path.join(dir, 'research'), { recursive: true })
+        const f = entryFile(dir, id)
+        await writeBookFile(f, JSON.stringify(copy, null, 1))
+        written.push(f)
+        result.entries++
+      }
+      for (const c of Object.values(cases)) {
+        const id = newId()
+        const copy = migrateCase({ ...JSON.parse(JSON.stringify(c)), id }, id)
+        delete copy.series
+        copy.suspects = copy.suspects.map((x) => ({ ...x, entry: entryFor.get(x.entry) ?? x.entry }))
+        await fs.mkdir(path.join(dir, 'research', 'cases'), { recursive: true })
+        const f = caseFile(dir, id)
+        await writeBookFile(f, JSON.stringify(copy, null, 1))
+        written.push(f)
+        result.cases++
+      }
+      result.lists = copies.length
+      left = {
+        title: series.title,
+        number: project.series!.number,
+        arc: series.arc,
+        threads: series.threads.map((t) => ({ ...t })),
+        books: series.books.map((b) => ({ id: b.id, title: b.title, number: b.number })),
+        left: new Date().toISOString()
+      }
+    }
+    const next: ProjectFile = { ...project, glossaries: [...copies, ...own], ...(left ? { leftSeries: left } : {}) }
+    delete next.series
+    await writeProject(dir, next)
+  } catch (e) {
+    // Undo the copies, so a book that didn't leave doesn't hold stray files.
+    for (const f of written) await fs.rm(f, { force: true }).catch(() => undefined)
+    throw e
+  }
+  knownSeriesLists.set(path.resolve(dir), new Set())
+  if (!series) return { ...result, warning: 'The series folder couldn’t be found, so nothing was copied from it.' }
+  try {
+    const now = await readSeries(sdir)
+    const books = now.books.filter((b) => b.id !== project.id && path.resolve(sdir, b.path) !== path.resolve(dir))
+    if (books.length !== now.books.length) await writeSeries(sdir, { ...now, books, updated: new Date().toISOString() })
+  } catch (e) {
+    result.warning = `The book left, but it is still listed in the series’ books (${(e as Error).message}).`
+  }
+  return result
+}
+
 export async function writeScene(dir: string, scene: SceneFile): Promise<void> {
   const clean = migrateScene(scene, scene.id)
   await fs.mkdir(path.join(dir, 'manuscript'), { recursive: true })
@@ -456,6 +595,29 @@ export async function trashCase(dir: string, id: string): Promise<void> {
   await trashCaseIn(dir, id)
   const b = await bookSeries(dir)
   if (b) await trashCaseIn(b.sdir, id)
+}
+
+export async function writeEvent(dir: string, e: TimelineEvent): Promise<void> {
+  const clean = migrateEvent(e, e.id)
+  await fs.mkdir(path.join(dir, 'research', 'timeline'), { recursive: true })
+  await writeBookFile(eventFile(dir, e.id), JSON.stringify(clean, null, 1))
+}
+
+/** A deleted event goes to the book's trash/ as event-<id>.json. */
+export async function trashEvent(dir: string, id: string): Promise<void> {
+  const from = eventFile(dir, id)
+  const trash = path.join(dir, 'trash')
+  try {
+    await fs.access(from)
+  } catch {
+    return
+  }
+  await fs.mkdir(trash, { recursive: true })
+  try {
+    await fs.rename(from, await freeName(path.join(trash, 'event-' + id)))
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+  }
 }
 
 export async function trashEntry(dir: string, id: string): Promise<void> {

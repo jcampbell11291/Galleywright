@@ -11,7 +11,7 @@
 // Inline: *italic*, **bold**, <u>underline</u>, ~~strike~~, <sc>small caps</sc>.
 // A single line break inside a block is a line break in the text.
 // A backslash makes the next character literal: \* \< \~ \\ \[ and a leading \# or \>.
-import { Fragment, Node as PMNode, type Mark } from 'prosemirror-model'
+import { Fragment, Node as PMNode } from 'prosemirror-model'
 import { EditorState } from 'prosemirror-state'
 import { IMAGE_RE, type DocJSON } from '../core/model'
 import { readDoc, schema } from './editor'
@@ -21,6 +21,44 @@ const ALIGN_TAG: Record<string, string> = { c: 'center', l: 'left', r: 'right' }
 const TAG_ALIGN: Record<string, string> = { center: 'c', left: 'l', right: 'r' }
 
 const escText = (t: string): string => t.replace(/[\\*~]/g, (c) => '\\' + c).replace(/<(?=\/?(u|sc)>)/g, '\\<')
+
+const MARK_NAMES: readonly MarkName[] = ['strong', 'em', 'underline', 'strike', 'smallcaps']
+
+type Seg = { text: string; marks: Set<MarkName> } | null // null = line break
+
+/**
+ * A block's inline content as runs of text, with spaces at the edge of a
+ * mark moved outside it: an italic "fire " before plain "at" becomes italic
+ * "fire" and a plain space. A space keeps a mark only when the text on both
+ * sides of it has that mark too, so "*fire *at" is written "*fire* at", which
+ * Markdown tools read the same way Galleywright does. Line breaks count as an
+ * edge. Spaces are never given a mark they did not have.
+ */
+function inlineSegments(block: PMNode): Seg[] {
+  const atoms: Seg[] = []
+  block.forEach((n) => {
+    if (n.isText) {
+      const marks = new Set(n.marks.map((m) => m.type.name).filter((x): x is MarkName => MARK_NAMES.includes(x as MarkName)))
+      for (const part of (n.text || '').match(/\s+|\S+/g) || []) atoms.push({ text: part, marks: new Set(marks) })
+    } else if (n.type === schema.nodes.hard_break) atoms.push(null)
+  })
+  const isSpace = (a: Seg): boolean => !!a && !/\S/.test(a.text)
+  const near = (i: number, step: 1 | -1): Set<MarkName> => {
+    for (let j = i + step; j >= 0 && j < atoms.length; j += step) {
+      const a = atoms[j]
+      if (!a) return new Set()
+      if (!isSpace(a)) return a.marks
+    }
+    return new Set()
+  }
+  atoms.forEach((a, i) => {
+    if (!a || !isSpace(a)) return
+    const before = near(i, -1)
+    const after = near(i, 1)
+    for (const m of [...a.marks]) if (!before.has(m) || !after.has(m)) a.marks.delete(m)
+  })
+  return atoms
+}
 
 function inlineToMarkup(block: PMNode): string {
   let out = ''
@@ -32,22 +70,21 @@ function inlineToMarkup(block: PMNode): string {
     underline: ['<u>', '</u>'],
     smallcaps: ['<sc>', '</sc>']
   }
-  const setMarks = (marks: readonly Mark[]): void => {
-    const want = new Set(marks.map((m) => m.type.name).filter((n): n is MarkName => n in TOK))
+  const setMarks = (want: Set<MarkName>): void => {
     for (const m of [...open].reverse()) if (!want.has(m)) out += TOK[m][1]
     for (const m of want) if (!open.has(m)) out += TOK[m][0]
     open = want
   }
-  block.forEach((n) => {
-    if (n.isText) {
-      setMarks(n.marks)
-      out += escText(n.text || '')
-    } else if (n.type === schema.nodes.hard_break) {
-      setMarks([])
+  for (const seg of inlineSegments(block)) {
+    if (seg) {
+      setMarks(seg.marks)
+      out += escText(seg.text)
+    } else {
+      setMarks(new Set())
       out += '\n'
     }
-  })
-  setMarks([])
+  }
+  setMarks(new Set())
   return out
 }
 

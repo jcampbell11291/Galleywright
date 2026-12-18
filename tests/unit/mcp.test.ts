@@ -113,6 +113,29 @@ describe('MCP book tools', () => {
     expect(c).toContain('planted 1.2')
   })
 
+  it('keeps the story timeline in story order, linked to scenes, cases and characters', async () => {
+    await B.createCase({ title: 'The stolen folio' })
+    await B.createEvent({ title: 'Folio reported missing', date: '2026-03-04', time: '9:15 am', scenes: ['1.2'], cases: ['folio'], entries: ['Hawk'] })
+    await B.createEvent({ title: 'Shots fired', date: '2026-03-03', time: '23:42', scenes: ['1.1'], track: 'Crime' })
+    await B.createEvent({ title: 'Tanner buys the ink', when: 'Years earlier' })
+    await expect(B.createEvent({ title: 'Bad', date: '2026-02-30' })).rejects.toThrow(/isn’t a date/)
+    await expect(B.createEvent({ title: 'Bad', time: '25:00' })).rejects.toThrow(/isn’t a time/)
+    const all = await B.listTimeline({})
+    const lines = all.split('\n').filter((l) => l.startsWith('- '))
+    expect(lines.map((l) => l.split(' · ')[1])).toEqual(['Shots fired [Crime]', 'Folio reported missing', 'Tanner buys the ink'])
+    expect(lines[0]).toContain('2026-03-03 (Tuesday) 23:42')
+    expect(lines[1]).toContain('09:15')
+    expect(lines[1]).toContain('scenes 1.2 · cases: The stolen folio · with: Hawk')
+    expect(await B.listTimeline({ case: 'folio' })).not.toContain('Shots fired')
+    expect(await B.listTimeline({ entry: 'Hawk' })).toContain('Folio reported missing')
+    const id = /id (\w{26})/.exec(lines[2])![1]
+    await B.updateEvent({ event: id, date: '2006-05-01', append_notes: 'Paid cash.' })
+    const o = await readProjectFolder(dir)
+    expect(o.events[id]).toMatchObject({ date: '2006-05-01', when: 'Years earlier', notes: 'Paid cash.' })
+    expect((await B.listTimeline({})).split('\n')[1]).toContain('Tanner buys the ink')
+    expect(await B.outline()).toContain('Story timeline: 3 events')
+  })
+
   it('refuses books that are not in the recent list or configured', async () => {
     await expect(B.resolveBook('Some other book')).rejects.toThrow(/No book called/)
   })
