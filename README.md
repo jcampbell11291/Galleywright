@@ -26,6 +26,15 @@ anyway**.
   raised cap).
 - **Styles**: body text, section heading, block quote, epigraph and source,
   bold, italic, underline, small caps, alignment, page breaks, smart quotes.
+- **Front and back matter** (sidebar → "+ Front or back matter…"): title
+  page, copyright page (with starter wording), dedication, epigraph,
+  contents, foreword, prologue, epilogue, afterword, acknowledgments, about
+  the author, and "also by". Each goes where books usually have it. The
+  title page and contents are made from the book; the contents page shows
+  page numbers in the preview and PDF, is a Word table of contents field in
+  .docx, and is the ebook's own contents in EPUB. Title, copyright,
+  dedication and epigraph pages carry no running head or page number. The
+  standard manuscript leaves all of it out.
 - **Export**: PDF at the trim size with fonts embedded, matching the preview
   page for page; Word (.docx) with one section per chapter, mirrored margins,
   running heads and page numbers; EPUB 3 ebook (one file per chapter, a

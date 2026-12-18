@@ -96,6 +96,7 @@ button.goal:hover{background:var(--paper);border-color:var(--mute)}
 .badd{display:flex;gap:6px;flex-wrap:wrap}
 .badd button{border:1px dashed var(--line);flex:1}
 .badd button.pri{border-style:solid}
+.badd select{flex:1;border:1px dashed var(--line)}
 .writer{background:var(--desk);padding:20px 16px 40vh}
 .writer.typewriter{padding-top:45vh}
 .sheet{box-sizing:border-box;width:calc((var(--w) - var(--mi) + var(--mo)) * 1in);max-width:100%;margin:0 auto;padding:.5in calc(var(--mo) * 1in) .6in;background:var(--paper);box-shadow:0 1px 2px rgba(0,0,0,.06),0 8px 30px rgba(0,0,0,.06);border-radius:3px;min-height:70vh}

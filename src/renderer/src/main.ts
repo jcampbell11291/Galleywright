@@ -80,6 +80,8 @@ import { compareParas, diffStats } from '../../core/diff'
 import type { ExternalChange, MenuAction, OpenedProject } from '../../shared/api'
 import { AI_APPS, configFor, type AiApp, type AiConnection, type AiOptions } from '../../shared/aiapps'
 import { loadFont } from './fonts'
+import { MATTER, matterIndex, matterInfo, type MatterKind } from '../../core/model'
+import { markupToDoc } from '../../editor/textops'
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string): T => document.querySelector(s) as T
 const $$ = <T extends HTMLElement = HTMLElement>(s: string): T[] => Array.from(document.querySelectorAll(s)) as T[]
@@ -586,7 +588,8 @@ function applyVars(): void {
 
 /* ---------- editor ---------- */
 
-const locked = (): boolean => !!(data && cur.scene && data.scenes[cur.scene]?.unreadable)
+// A contents page is made from the chapter list, so its scene takes no text.
+const locked = (): boolean => !!(data && cur.scene && (data.scenes[cur.scene]?.unreadable || chapterOfScene(cur.scene)?.matter === 'toc'))
 
 function mountEditor(): void {
   view = new EditorView($('#ed'), {
@@ -873,6 +876,13 @@ function syncSceneHead(): void {
   if (document.activeElement !== chh) chh.value = ch.head
   chh.placeholder = `Running head: ${ch.title.trim() ? 'the chapter title' : `“${P().title}” (the book title)`}. Type to change it for this chapter.`
   $<HTMLInputElement>('#cnum').checked = ch.kind === 'chapter'
+  const mi = matterInfo(ch.matter)
+  $('#cnumw').hidden = !!mi
+  $('#cslug').hidden = !!mi
+  ct.placeholder = mi ? (mi.plain ? `${mi.label} (no title is printed)` : mi.label) : 'Chapter title'
+  ct.hidden = mi?.kind === 'title'
+  $('#mnote').hidden = !mi
+  $('#mnote').textContent = mi ? MATTER_NOTE[mi.kind] : ''
   const si = ch.scenes.findIndex((s) => s.id === sc.id)
   $('#sname').textContent = `Scene ${si + 1} of ${ch.scenes.length}`
   let n = 0
@@ -884,6 +894,20 @@ function syncSceneHead(): void {
   wordsFoot()
   const st = $<HTMLInputElement>('#stitle')
   if (document.activeElement !== st) st.value = sc.title
+}
+const MATTER_NOTE: Record<MatterKind, string> = {
+  title: 'Title page: shows the book’s title and author from Book setup. Anything you type below appears under them, such as a subtitle or the publisher.',
+  copyright: 'Copyright page: set in smaller type, with no running head or page number. Check the wording suits your book; this is a common starting point, not legal advice.',
+  dedication: 'Dedication: centered on a page of its own, with no running head or page number.',
+  epigraph: 'Epigraph: on a page of its own. Use the Epigraph and Epigraph source styles.',
+  toc: 'Contents: made for you from the chapter list, with page numbers in the PDF and preview. Word fills in page numbers when it updates the table; ebooks use their own contents page. Nothing to type here.',
+  foreword: 'Foreword: an unnumbered section, listed in the contents.',
+  prologue: 'Prologue: an unnumbered section, listed in the contents.',
+  epilogue: 'Epilogue: an unnumbered section, listed in the contents.',
+  afterword: 'Afterword: an unnumbered section, listed in the contents.',
+  acknowledgments: 'Acknowledgments: an unnumbered section, listed in the contents.',
+  about: 'About the author: an unnumbered section, listed in the contents.',
+  alsoby: 'Also by: list your other books, one per paragraph.'
 }
 $('#ctitle').addEventListener('input', (e) => {
   const ch = chapterOf(cur.chapter)
@@ -986,7 +1010,8 @@ function renderTree(): void {
       const words = c.scenes.reduce((a, s) => a + sceneWords(data!.scenes[s.id]), 0)
       const isOpen = open[c.id] !== false
       const num = c.kind === 'chapter' ? `${++n}. ` : ''
-      const name = c.title.trim() || (c.kind === 'chapter' ? 'Untitled chapter' : 'Untitled section')
+      const mi = matterInfo(c.matter)
+      const name = (mi?.plain ? '' : c.title.trim()) || mi?.label || (c.kind === 'chapter' ? 'Untitled chapter' : 'Untitled section')
       return (
         `<li><div class="row ch" draggable="true" data-c="${esc(c.id)}" tabindex="0"><button class="tw" data-tw="${esc(c.id)}" aria-label="${isOpen ? 'Hide' : 'Show'} scenes">${isOpen ? '▾' : '▸'}</button><span class="nm">${esc(num + name)}</span><span class="wc">${words.toLocaleString()}</span><button class="del" data-del-c="${esc(c.id)}" title="Delete chapter" aria-label="Delete chapter">×</button></div>` +
         (isOpen
@@ -1329,6 +1354,41 @@ async function deleteChapterNow(cid: string): Promise<boolean> {
   afterBinderChange()
   return true
 }
+/** Add a title page, dedication, contents page and so on, where books usually have it. */
+function addMatter(kind: MatterKind): void {
+  if (!data) return
+  const existing = P().binder.find((c) => c.matter === kind)
+  if (existing && (kind === 'title' || kind === 'toc' || kind === 'copyright')) {
+    openScene(existing.scenes[0].id, 0)
+    return void toast(`This book already has a ${matterInfo(kind)!.label.toLowerCase()}.`)
+  }
+  void structural('add ' + kind, () => {
+    const mi = matterInfo(kind)!
+    const book = { title: P().title, author: P().author }
+    const ch = newChapter(mi.title(book), [])
+    ch.kind = 'unnumbered'
+    ch.matter = kind
+    const text = mi.text(book, new Date().getFullYear())
+    const sc = newScene('', text ? markupToDoc(text) : undefined)
+    data!.scenes[sc.id] = sc
+    dirtyScenes.add(sc.id)
+    ch.scenes.push({ id: sc.id })
+    P().binder.splice(matterIndex(P().binder, kind), 0, ch)
+    afterBinderChange()
+    openScene(sc.id, 0)
+  })
+}
+$('#addmatter').innerHTML =
+  '<option value="">+ Front or back matter…</option>' +
+  (['front', 'back'] as const)
+    .map((side) => `<optgroup label="${side === 'front' ? 'Front matter' : 'Back matter'}">${MATTER.filter((m) => m.side === side).map((m) => `<option value="${m.kind}">${esc(m.label)}</option>`).join('')}</optgroup>`)
+    .join('')
+$<HTMLSelectElement>('#addmatter').addEventListener('change', (e) => {
+  const sel = e.target as HTMLSelectElement
+  const k = sel.value as MatterKind
+  sel.value = ''
+  if (k) addMatter(k)
+})
 $('#addch').onclick = addChapter
 $('#addsc').onclick = addScene
 
@@ -2908,7 +2968,7 @@ async function exportManuscript(): Promise<void> {
   try {
     // The title page gives the whole book's word count, as agents expect with a partial manuscript.
     const sc = exportScope()
-    const bytes = await buildManuscript({ blocks: scopedBlocks(sc), title: P().title, author: P().author, words: bookWordCount(data), info: msInfo(), end: !sc.name })
+    const bytes = await buildManuscript({ blocks: bookBlocks(data!, document, { chapters: sc.chapters, scene: sc.scene, noMatter: true }).blocks, title: P().title, author: P().author, words: bookWordCount(data), info: msInfo(), end: !sc.name })
     const p = await api.saveExport(`${exportName(sc)} - manuscript`, 'docx', bytes)
     status(p ? 'Exported ' + p.split(/[\\/]/).pop() : 'Export cancelled')
   } catch (e) {
@@ -3633,7 +3693,7 @@ function chapterName(ch: ChapterEntry): string {
     if (c.kind === 'chapter') n++
     if (c.id === ch.id) break
   }
-  return ch.kind === 'chapter' ? `Chapter ${n}` : ch.title.trim() || 'Untitled section'
+  return ch.kind === 'chapter' ? `Chapter ${n}` : ch.title.trim() || matterInfo(ch.matter)?.label || 'Untitled section'
 }
 const chapterLong = (ch: ChapterEntry): string => (ch.kind === 'chapter' && ch.title.trim() ? `${chapterName(ch)}, “${ch.title.trim()}”` : chapterName(ch))
 function exportScope(): ExportScope {
@@ -4297,6 +4357,7 @@ if (api.testMode) (window as unknown as Record<string, unknown>).__galleyTest = 
   toggleRef,
   addChapter,
   addScene,
+  addMatter,
   openScene,
   undo: undoAny,
   redo: redoAny,

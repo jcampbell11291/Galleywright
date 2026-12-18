@@ -50,3 +50,19 @@
 .al-l{text-align:left!important;text-indent:0!important}
 .al-c{text-align:center!important;text-indent:0!important}
 .al-r{text-align:right!important;text-indent:0!important}
+
+/* Front and back matter */
+.page.m-title .flow{text-align:center}
+.page.m-title .titlepage{padding-top:calc((var(--h) - var(--mt) - var(--mb)) * 1in * .22);margin-bottom:calc(var(--lh) * 3)}
+.page.m-title .titlepage .tt{font-size:2.2em;line-height:1.15;margin-bottom:calc(var(--lh) * 1.5)}
+.page.m-title .titlepage .ta{font-variant:small-caps;letter-spacing:.14em;font-size:1.1em}
+.page.m-title .flow p{text-align:center;text-indent:0}
+.page.m-copyright .flow{font-size:.8em;line-height:1.45}
+.page.m-copyright .flow p{text-indent:0;text-align:left;margin-bottom:.9em}
+.page.m-dedication .flow,.page.m-epigraph .flow{padding-top:calc((var(--h) - var(--mt) - var(--mb)) * 1in * .25)}
+.page.m-dedication .flow p{text-align:center;text-indent:0;font-style:italic}
+.page.m-epigraph .flow p.epi{margin-left:2.2em}
+.flow p.toce{display:flex;align-items:baseline;gap:.4em;text-indent:0;text-align:left;margin:0 0 calc(var(--lh) * .25)}
+.flow p.toce .tt{flex:0 1 auto}
+.flow p.toce::after{content:"";order:1;flex:1 1 auto;border-bottom:1px dotted currentColor;opacity:.5;min-width:1em}
+.flow p.toce .tp{order:2;flex:none;font-variant-numeric:oldstyle-nums}

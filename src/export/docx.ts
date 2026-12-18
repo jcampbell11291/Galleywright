@@ -1,7 +1,7 @@
 // Word export: hand-built WordprocessingML, one section per chapter, ported
 // from the v1 page. Reads the same block list as the page preview.
 import JSZip from 'jszip'
-import { chapterLabel, headText, type BookSettings } from '../core/model'
+import { chapterLabel, headText, matterInfo, type BookSettings, type MatterKind } from '../core/model'
 
 type Fmt = { b?: 1; i?: 1; u?: 1; s?: 1; sc?: 1; caps?: 1; sz?: number; spacing?: number }
 type Run = [string, Fmt]
@@ -132,28 +132,63 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
     const jc = S.folio === 'bc' ? 'center' : odd ? 'right' : 'left'
     return `<w:p><w:pPr><w:pStyle w:val="HeaderBW"/><w:jc w:val="${jc}"/></w:pPr>${fld}</w:p>`
   }
-  function sectPr(chap: string, first: boolean): string {
-    const ho = part('header', hfXML('hdr', headerFor(true, chap)))
-    const he = part('header', hfXML('hdr', headerFor(false, chap)))
-    const hf = part('header', hfXML('hdr', S.openerHead ? headerFor(true, chap) : '<w:p/>'))
-    const fo = part('footer', hfXML('ftr', footerFor(true, false)))
-    const fe = part('footer', hfXML('ftr', footerFor(false, false)))
-    const ff = part('footer', hfXML('ftr', footerFor(true, true)))
-    return `<w:sectPr><w:headerReference w:type="default" r:id="${ho}"/><w:headerReference w:type="even" r:id="${he}"/><w:headerReference w:type="first" r:id="${hf}"/><w:footerReference w:type="default" r:id="${fo}"/><w:footerReference w:type="even" r:id="${fe}"/><w:footerReference w:type="first" r:id="${ff}"/><w:type w:val="${first || !S.recto ? 'nextPage' : 'oddPage'}"/><w:pgSz w:w="${tw(S.w)}" w:h="${tw(S.h)}"/><w:pgMar w:top="${tw(S.mt)}" w:right="${tw(S.mo)}" w:bottom="${tw(S.mb)}" w:left="${tw(S.mi)}" w:header="${tw(S.mt * 0.42)}" w:footer="${tw(S.mb * 0.42)}" w:gutter="0"/><w:titlePg/></w:sectPr>`
+  function sectPr(chap: string, first: boolean, plain = false, recto = false): string {
+    // Title, copyright, dedication and epigraph pages have no running head or page number.
+    const hdr = (xml: () => string): string => (plain ? '<w:p/>' : xml())
+    const ho = part('header', hfXML('hdr', hdr(() => headerFor(true, chap))))
+    const he = part('header', hfXML('hdr', hdr(() => headerFor(false, chap))))
+    const hf = part('header', hfXML('hdr', hdr(() => (S.openerHead ? headerFor(true, chap) : '<w:p/>'))))
+    const fo = part('footer', hfXML('ftr', hdr(() => footerFor(true, false))))
+    const fe = part('footer', hfXML('ftr', hdr(() => footerFor(false, false))))
+    const ff = part('footer', hfXML('ftr', hdr(() => footerFor(true, true))))
+    return `<w:sectPr><w:headerReference w:type="default" r:id="${ho}"/><w:headerReference w:type="even" r:id="${he}"/><w:headerReference w:type="first" r:id="${hf}"/><w:footerReference w:type="default" r:id="${fo}"/><w:footerReference w:type="even" r:id="${fe}"/><w:footerReference w:type="first" r:id="${ff}"/><w:type w:val="${first || !(S.recto || recto) ? 'nextPage' : 'oddPage'}"/><w:pgSz w:w="${tw(S.w)}" w:h="${tw(S.h)}"/><w:pgMar w:top="${tw(S.mt)}" w:right="${tw(S.mo)}" w:bottom="${tw(S.mb)}" w:left="${tw(S.mi)}" w:header="${tw(S.mt * 0.42)}" w:footer="${tw(S.mb * 0.42)}" w:gutter="0"/><w:titlePg/></w:sectPr>`
   }
 
-  const secs: { chap: string; paras: string[] }[] = []
-  let cur = { chap: '', paras: [] as string[] }
+  type Sec = { chap: string; paras: string[]; plain?: boolean; recto?: boolean }
+  const secs: Sec[] = []
+  let cur: Sec = { chap: '', paras: [] }
   secs.push(cur)
   let noind = true
   let drop = false
+  let matter: MatterKind | undefined
+  let hasToc = false
+  // Contents lines: a Word TOC field whose cached result lists the chapters
+  // (Word fills in page numbers when it updates the field).
+  let toc: string[] = []
+  const flushToc = (): void => {
+    if (!toc.length) return
+    const begin = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \\o "1-1" \\h \\z </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+    toc.forEach((t, i) => cur.paras.push(para('TOC1', (i === 0 ? begin : '') + run(t) + (i === toc.length - 1 ? '<w:r><w:fldChar w:fldCharType="end"/></w:r>' : ''))))
+    toc = []
+  }
   const sinkTw = Math.round((S.h - S.mt - S.mb) * 72 * (S.sink / 100) * 20)
   for (const b of blocks) {
     const t = b.tagName
+    if (b.classList.contains('toce')) {
+      toc.push((b.querySelector('.tt')?.textContent || '').trim())
+      continue
+    }
+    flushToc()
     if (t === 'H1') {
       if (cur.paras.length) {
         cur = { chap: '', paras: [] }
         secs.push(cur)
+      }
+      const m = matterInfo(b.dataset.matter as MatterKind)
+      matter = m?.kind
+      cur.plain = !!m?.plain
+      cur.recto = m?.kind === 'title'
+      if (m?.kind === 'toc') hasToc = true
+      if (m?.kind === 'title') {
+        cur.chap = ''
+        cur.paras.push(para('BookTitle', run((b.textContent || '').trim()), `<w:spacing w:before="${sinkTw * 2}"/>`))
+        if ((b.dataset.author || '').trim()) cur.paras.push(para('BookAuthor', run((b.dataset.author || '').trim(), { sc: 1 })))
+      }
+      if (m?.plain) {
+        cur.chap = ''
+        drop = false
+        noind = true
+        continue
       }
       const titleText = (b.textContent || '').trim()
       const num = b.dataset.num ? +b.dataset.num : 0
@@ -168,15 +203,15 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
             return v
           }
           if (num) {
-            cur.paras.push(para('ChapterNumber', run(String(num)), before()))
+            cur.paras.push(para('ChapterNumber', run(String(num)), before() + (titleText ? '' : '<w:outlineLvl w:val="0"/>')))
             cur.paras.push(para('ChapterRule', ''))
           }
-          if (titleText) cur.paras.push(para('ChapterTitleModern', run(titleText, { caps: 1, spacing: Math.round(S.size * 1.2 * 0.24 * 20) }), before()))
+          if (titleText) cur.paras.push(para('ChapterTitleModern', run(titleText, { caps: 1, spacing: Math.round(S.size * 1.2 * 0.24 * 20) }), before() + (matter === 'toc' ? '<w:outlineLvl w:val="9"/>' : '')))
           if (slug) cur.paras.push(para('ChapterSlug', run(slug, { sc: 1 }), before()))
         } else {
           const lab = num ? chapterLabel(num, S.chLabel) : ''
           cur.paras.push(para('ChapterLabel', lab ? run(lab, { sc: 1 }) : '', `<w:spacing w:before="${sinkTw}" w:after="${Math.round(line * 0.6)}"/>`))
-          if (titleText) cur.paras.push(para('ChapterTitle', run(titleText)))
+          if (titleText) cur.paras.push(para('ChapterTitle', run(titleText), matter === 'toc' ? '<w:outlineLvl w:val="9"/>' : ''))
           if (slug) cur.paras.push(para('ChapterSlug', run(slug, { sc: 1 }), '<w:jc w:val="center"/>'))
         }
         // Space between the opening and the text, as on screen.
@@ -212,6 +247,12 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
     if (b.classList.contains('attr')) {
       cur.paras.push(para('EpigraphSource', run('— ') + runsXML(runs(b)), jc))
       noind = true
+      continue
+    }
+    if (matter === 'title' || matter === 'copyright' || matter === 'dedication') {
+      const style = matter === 'title' ? 'MatterCenter' : matter === 'copyright' ? 'Copyright' : 'Dedication'
+      const first = matter === 'dedication' && !cur.paras.length ? `<w:spacing w:before="${sinkTw * 2}"/>` : ''
+      cur.paras.push(para(style, runsXML(runs(b)), first + jc))
       continue
     }
     let rs = runs(b)
@@ -259,10 +300,11 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
     noind = false
   }
 
+  flushToc()
   const body = secs
     .map((s, i) => {
       const last = i === secs.length - 1
-      const sp = sectPr(s.chap, i === 0)
+      const sp = sectPr(s.chap, i === 0, s.plain, s.recto)
       if (last) return s.paras.join('') + sp
       const ps = s.paras.length ? s.paras : ['<w:p/>']
       const lp = ps[ps.length - 1]
@@ -294,9 +336,15 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
     st('Epigraph', 'Epigraph', `<w:keepNext/><w:ind w:left="${S.opening === 'modern' ? 0 : Math.round(2.2 * em)}" w:right="${Math.round(2.2 * em)}"/><w:jc w:val="left"/>`, '<w:i/>', 'Normal', 'EpigraphSource') +
     st('EpigraphSource', 'Epigraph Source', `<w:ind w:left="${Math.round(2.2 * em)}" w:right="${Math.round(2.2 * em)}"/><w:jc w:val="right"/><w:spacing w:after="${line}"/>`, '<w:smallCaps/>', 'Normal', 'BodyFirst') +
     st('SceneBreak', 'Scene Break', `<w:jc w:val="center"/><w:spacing w:before="${Math.round(line / 2)}" w:after="${Math.round(line / 2)}"/>`, '', 'Normal', 'BodyFirst') +
+    st('BookTitle', 'Book Title', '<w:jc w:val="center"/><w:ind w:firstLine="0"/>' + exact(S.size * 2.2 * 1.2), `<w:sz w:val="${hp(S.size * 2.2)}"/><w:szCs w:val="${hp(S.size * 2.2)}"/>`, 'Normal', 'BookAuthor') +
+    st('BookAuthor', 'Book Author', `<w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:before="${line}" w:after="${line * 3}"/>`, `<w:spacing w:val="30"/><w:sz w:val="${hp(S.size * 1.1)}"/>`, 'Normal', 'MatterCenter') +
+    st('MatterCenter', 'Title Page Text', '<w:jc w:val="center"/><w:ind w:firstLine="0"/>', '', 'Normal', 'MatterCenter') +
+    st('Copyright', 'Copyright Page', `<w:jc w:val="left"/><w:ind w:firstLine="0"/><w:spacing w:after="${Math.round(S.size * 0.8 * 20)}" w:line="${Math.round(S.size * 0.8 * 1.45 * 20)}" w:lineRule="exact"/>`, `<w:sz w:val="${hp(S.size * 0.8)}"/><w:szCs w:val="${hp(S.size * 0.8)}"/>`, 'Normal', 'Copyright') +
+    st('Dedication', 'Dedication', '<w:jc w:val="center"/><w:ind w:firstLine="0"/>', '<w:i/>', 'Normal', 'Dedication') +
+    st('TOC1', 'toc 1', `<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${tw(S.w - S.mi - S.mo)}"/></w:tabs><w:ind w:firstLine="0"/><w:jc w:val="left"/><w:spacing w:after="${Math.round(line / 4)}"/>`, '', 'Normal', 'BodyText') +
     st('HeaderBW', 'Running Head', '<w:jc w:val="center"/>', `<w:sz w:val="${hp(S.size * 0.82)}"/>`) +
     `</w:styles>`
-  const settings = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:mirrorMargins/><w:defaultTabStop w:val="720"/>${S.hyph ? '<w:autoHyphenation/>' : ''}<w:evenAndOddHeaders/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`
+  const settings = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:mirrorMargins/><w:defaultTabStop w:val="720"/>${S.hyph ? '<w:autoHyphenation/>' : ''}<w:evenAndOddHeaders/>${hasToc ? '<w:updateFields w:val="true"/>' : ''}<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`
   const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdT" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>${Object.entries(hdrs)
     .map(([id, h]) => `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${h.kind}" Target="${h.name}"/>`)
     .join('')}</Relationships>`
@@ -329,12 +377,14 @@ export function buildText(blocks: HTMLElement[]): string {
       const t = (b.textContent || '').replace(/­/g, '')
       if (b.tagName === 'HR') return b.classList.contains('pb') ? '' : '* * *'
       if (b.tagName === 'H1') {
+        if (b.dataset.matter === 'title') return ['# ' + t, (b.dataset.author || '').trim()].filter(Boolean).join('\n\n')
         const head = [b.dataset.num ? `Chapter ${b.dataset.num}` : '', t].filter(Boolean).join(': ')
         if (!head) return b.dataset.slug || ''
         return '# ' + head + (b.dataset.slug ? '\n\n' + b.dataset.slug : '')
       }
       if (b.tagName === 'H2') return '## ' + t
       if (b.tagName === 'BLOCKQUOTE') return '> ' + t
+      if (b.classList.contains('toce')) return (b.querySelector('.tt')?.textContent || '').trim()
       return t
     })
     .filter((x, i, a) => x || (i > 0 && a[i - 1]))

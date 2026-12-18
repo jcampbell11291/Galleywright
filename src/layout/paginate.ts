@@ -2,7 +2,7 @@
 // "stage" element to decide where each page ends, so it must run in a browser
 // (the app window), and the same pages are sent to the PDF exporter as HTML.
 import { hyphenateSync } from 'hyphen/en-us'
-import { chapterLabel, headText, type BookSettings } from '../core/model'
+import { chapterLabel, headText, matterInfo, type BookSettings, type MatterKind } from '../core/model'
 
 export interface Page {
   el: HTMLElement
@@ -12,6 +12,8 @@ export interface Page {
   chap: string
   opener: boolean
   blank: boolean
+  /** Front or back matter this page belongs to, if any. */
+  matter?: MatterKind
 }
 
 export interface PaginateInput {
@@ -66,6 +68,13 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
   let chap = ''
   let noind = true
   let drop = false
+  let matter: MatterKind | undefined
+  /** The page each chapter starts on, for the table of contents. */
+  const starts: Record<string, number> = {}
+  const markMatter = (): void => {
+    pg.matter = matter
+    if (matter) pg.el.classList.add('matter', 'm-' + matter)
+  }
 
   function newPage(): void {
     const el = document.createElement('div')
@@ -78,6 +87,7 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
     const body = el.children[1] as HTMLElement
     pg = { el, body, flow: body.firstChild as HTMLElement, n, chap, opener: false, blank: false }
     pages.push(pg)
+    markMatter()
   }
   const H = (): number => pg.body.getBoundingClientRect().height + 0.5
   const fits = (): boolean => pg.flow.getBoundingClientRect().height <= H()
@@ -215,12 +225,37 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
     const tag = b.tagName
     if (tag === 'H1') {
       chap = b.dataset.head ?? (b.textContent || '').trim()
+      const m = matterInfo(b.dataset.matter as MatterKind)
+      matter = undefined
       if (pg.flow.childElementCount) newPage()
-      if (S.recto && pg.n % 2 === 0) {
+      // A title page is always a right-hand page.
+      if ((S.recto || m?.kind === 'title') && pg.n % 2 === 0) {
         pg.blank = true
         newPage()
       }
+      pg.el.classList.remove('matter', ...Array.from(pg.el.classList).filter((c) => c.startsWith('m-')))
+      matter = m?.kind
+      markMatter()
       pg.chap = chap
+      if (b.dataset.ch) starts[b.dataset.ch] = pg.n
+      if (m?.kind === 'title') {
+        const t = document.createElement('div')
+        t.className = 'titlepage'
+        t.dataset.i = String(i)
+        const tt = document.createElement('div')
+        tt.className = 'tt'
+        tt.textContent = (b.textContent || '').trim()
+        const ta = document.createElement('div')
+        ta.className = 'ta'
+        ta.textContent = (b.dataset.author || '').trim()
+        t.append(tt, ta)
+        pg.flow.append(t)
+      }
+      if (m?.plain) {
+        noind = true
+        drop = false
+        return
+      }
       const o = opener(b, i)
       if (o) {
         pg.opener = true
@@ -253,6 +288,13 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
       noind = true
       return
     }
+    if (b.classList.contains('toce')) {
+      const el = b.cloneNode(true) as HTMLElement
+      el.dataset.i = String(i)
+      place(el, false)
+      noind = true
+      return
+    }
     const el = b.cloneNode(true) as HTMLElement
     el.dataset.i = String(i)
     if (S.hyph) hyphenate(el)
@@ -282,6 +324,10 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
     place(el, true)
   })
   while (pages.length > 1 && !pages[pages.length - 1].flow.childElementCount) pages.pop()!.el.remove()
+  for (const p of pages) for (const t of Array.from(p.flow.querySelectorAll<HTMLElement>('p.toce'))) {
+    const n = starts[t.dataset.ch || '']
+    t.querySelector('.tp')!.textContent = n ? String(n) : ''
+  }
 
   // Running heads and page numbers.
   for (const p of pages) {
@@ -292,6 +338,8 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
       p.blank = true
       continue
     }
+    // Title, copyright, dedication and epigraph pages carry no running head or page number.
+    if (matterInfo(p.matter)?.plain) continue
     const k = recto ? S.headRecto : S.headVerso
     const txt = headText(k, p.chap, S, recto, title, author)
     const showHead = !p.opener || S.openerHead
