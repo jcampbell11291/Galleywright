@@ -110,7 +110,8 @@ function blocksOf(j: unknown): DocJSON[] {
   const type = typeof j.type === 'string' ? j.type : ''
   const t = schema.nodes[type]
   if (t && t.isBlock && type !== 'doc') {
-    if (t.isAtom) return [{ type }]
+    // Atoms keep valid attributes (a picture's file name, size and caption).
+    if (t.isAtom) return [{ type, attrs: cleanAttrs(type, j.attrs, 'node') || {} }]
     const attrs = cleanAttrs(type, j.attrs, 'node') || {}
     return [{ type, attrs, content: inlineOf(j) }]
   }

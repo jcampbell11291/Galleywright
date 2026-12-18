@@ -5,6 +5,7 @@ import path from 'node:path'
 import JSZip from 'jszip'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { IMAGE_RE, migrateProject, newProject, sniffImage } from '../../src/core/model'
+import { readDoc } from '../../src/editor/editor'
 import { docToMarkup, markupToDoc } from '../../src/editor/textops'
 import { buildDocx, buildText } from '../../src/export/docx'
 import { buildEpub } from '../../src/export/epub'
@@ -63,6 +64,9 @@ describe('pictures in the text', () => {
     expect(doc.content![1].attrs).toMatchObject({ src: NAME, size: 50, page: false, caption: 'The Mall at night' })
     expect(doc.content![2].attrs).toMatchObject({ page: true })
     expect(docToMarkup(doc)).toBe(md)
+    // A scene that needs repair (an unknown block) keeps its pictures' details.
+    const odd = { type: 'doc', content: [{ type: 'mystery', content: [{ type: 'text', text: 'x' }] }, { type: 'image', attrs: { src: NAME, size: 50, page: false, caption: 'c' } }] }
+    expect(readDoc(odd).doc.child(1).attrs).toMatchObject({ src: NAME, size: 50, caption: 'c' })
     // A name that isn't one of the book's pictures stays as text.
     expect(markupToDoc('[image ../../x.png 50%]').content![0].type).toBe('paragraph')
   })
