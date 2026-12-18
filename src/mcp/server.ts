@@ -164,6 +164,33 @@ export function makeServer(): McpServer {
   s.registerTool('create_case', { title: 'Open a case file', description: 'Start a new case file.', inputSchema: caseFields, annotations: WR }, run(B.createCase))
   s.registerTool('update_case', { title: 'Change a case file', description: 'Change a case file’s fields, add rows, or change rows.', inputSchema: { case: z.string(), ...caseFields }, annotations: WR }, run(B.updateCase))
 
+  const refs = (what: string): z.ZodOptional<z.ZodArray<z.ZodString>> => z.array(z.string()).optional().describe(what)
+  const eventFields = {
+    title: z.string().optional().describe('What happens, in a few words.'),
+    date: z.string().optional().describe('Story date, YYYY-MM-DD. Empty string clears it.'),
+    time: z.string().optional().describe('Time of day, HH:MM 24-hour (or e.g. "11:42 pm"). Empty string clears it.'),
+    when: z.string().optional().describe('Loose words for when, e.g. "Twenty years earlier", for events without a date (or to add to one).'),
+    track: z.string().optional().describe('Strand of the story, e.g. Crime, Investigation, Backstory, Supernatural, Personal.'),
+    scenes: refs('Scenes that show or tell it, as references like "2.1". Replaces the list.'),
+    cases: refs('Case titles or ids it belongs to. Replaces the list.'),
+    entries: refs('Glossary entries involved (characters, places…), by name, alias or id. Replaces the list.'),
+    notes: z.string().optional(),
+    append_notes: z.string().optional().describe('Adds a paragraph to the notes.'),
+    book
+  }
+  s.registerTool(
+    'list_timeline',
+    {
+      title: 'Story timeline',
+      description: 'Events in the order they happen in the story (not reading order), with their scenes, cases and glossary entries. Use it to check continuity: alibis, travel times, what a character could know when.',
+      inputSchema: { case: z.string().optional().describe('Only events of this case.'), entry: z.string().optional().describe('Only events involving this glossary entry.'), book },
+      annotations: RO
+    },
+    run(B.listTimeline)
+  )
+  s.registerTool('create_timeline_event', { title: 'Add a timeline event', description: 'Put an event on the story timeline.', inputSchema: eventFields, annotations: WR }, run(B.createEvent))
+  s.registerTool('update_timeline_event', { title: 'Change a timeline event', description: 'Change a timeline event. Fields left out stay as they are.', inputSchema: { event: z.string().describe('Event id from list_timeline.'), ...eventFields }, annotations: WR }, run(B.updateEvent))
+
   return s
 }
 
