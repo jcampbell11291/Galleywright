@@ -4,7 +4,14 @@
 import { Schema, type DOMOutputSpec, type Node as PMNode } from 'prosemirror-model'
 import { getImage, ratio } from '../layout/images'
 
-export type ParaStyle = 'p' | 'epi' | 'attr'
+/**
+ * Paragraph styles. Besides body text and epigraphs: verse (lines kept as
+ * typed), a letter or other document set in from both sides, bulleted and
+ * numbered list items (consecutive numbered items count up), and text
+ * messages received (left) and sent (right).
+ */
+export type ParaStyle = 'p' | 'epi' | 'attr' | 'verse' | 'letter' | 'ul' | 'ol' | 'msgin' | 'msgout'
+export const PARA_STYLES: ParaStyle[] = ['p', 'epi', 'attr', 'verse', 'letter', 'ul', 'ol', 'msgin', 'msgout']
 export type BlockAlign = '' | 'l' | 'c' | 'r'
 
 const alignAttr = { default: '' as BlockAlign }
@@ -28,7 +35,7 @@ export const schema = new Schema({
           tag: 'p',
           getAttrs: (el) => {
             const e = el as HTMLElement
-            return { style: e.classList.contains('epi') ? 'epi' : e.classList.contains('attr') ? 'attr' : 'p', align: readAlign(e) }
+            return { style: PARA_STYLES.find((st) => st !== 'p' && e.classList.contains(st)) ?? 'p', align: readAlign(e) }
           }
         },
         { tag: 'div', getAttrs: (el) => ({ align: readAlign(el as HTMLElement) }) }

@@ -5,6 +5,9 @@
 // Markup, one block per paragraph, blocks separated by a blank line:
 //   ## Heading            > Block quote          [page break]
 //   [epigraph] Text       [source] Attribution
+//   [verse] Lines kept     [letter] A letter or document set in
+//   [bullet] List item     [numbered] Numbered list item
+//   [text in] Message received          [text out] Message sent
 //   [center] / [left] / [right] before any of these sets the alignment.
 //   [image 01J….png 60%] Caption    a picture at 60% of the text width
 //   [image 01J….png page] Caption   a picture on a page of its own
@@ -18,6 +21,8 @@ import { readDoc, schema } from './editor'
 
 type MarkName = 'strong' | 'em' | 'underline' | 'strike' | 'smallcaps'
 const ALIGN_TAG: Record<string, string> = { c: 'center', l: 'left', r: 'right' }
+const STYLE_TAG: Record<string, string> = { verse: 'verse', letter: 'letter', ul: 'bullet', ol: 'numbered', msgin: 'text in', msgout: 'text out' }
+const TAG_STYLE: Record<string, string> = Object.fromEntries(Object.entries(STYLE_TAG).map(([k, v]) => [v, k]))
 const TAG_ALIGN: Record<string, string> = { center: 'c', left: 'l', right: 'r' }
 
 const escText = (t: string): string => t.replace(/[\\*~]/g, (c) => '\\' + c).replace(/<(?=\/?(u|sc)>)/g, '\\<')
@@ -103,6 +108,7 @@ export function docToMarkup(json: DocJSON): string {
     else if (b.type === schema.nodes.blockquote) pre += '> '
     else if (b.attrs.style === 'epi') pre += '[epigraph] '
     else if (b.attrs.style === 'attr') pre += '[source] '
+    else if (STYLE_TAG[b.attrs.style]) pre += `[${STYLE_TAG[b.attrs.style]}] `
     let body = inlineToMarkup(b)
     // Text that would read as markup at the start of a block.
     if (!pre && /^(##\s|>|\[)/.test(body)) body = '\\' + body
@@ -189,6 +195,7 @@ export function markupToDoc(text: string): DocJSON {
     else if ((m = /^>\s?/.exec(p))) blocks.push(schema.nodes.blockquote.create({ align }, parseInline(p.slice(m[0].length).replace(/\n>\s?/g, '\n'))))
     else if ((m = /^\[epigraph\]\s?/i.exec(p))) blocks.push(schema.nodes.paragraph.create({ style: 'epi', align }, parseInline(p.slice(m[0].length))))
     else if ((m = /^\[source\]\s?/i.exec(p))) blocks.push(schema.nodes.paragraph.create({ style: 'attr', align }, parseInline(p.slice(m[0].length))))
+    else if ((m = /^\[(verse|letter|bullet|numbered|text in|text out)\]\s?/i.exec(p))) blocks.push(schema.nodes.paragraph.create({ style: TAG_STYLE[m[1].toLowerCase()], align }, parseInline(p.slice(m[0].length))))
     else blocks.push(schema.nodes.paragraph.create({ align }, parseInline(p)))
   }
   if (!blocks.length) blocks.push(schema.nodes.paragraph.create())

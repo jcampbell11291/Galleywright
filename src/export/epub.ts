@@ -189,6 +189,13 @@ export function epubChapters(blocks: HTMLElement[], S: BookSettings, used: Set<s
       first = true
       continue
     }
+    const special = ['verse', 'letter', 'ul', 'ol', 'msgin', 'msgout'].find((k) => b.classList.contains(k))
+    if (special) {
+      const n = special === 'ol' ? `<span class="n">${xml(b.dataset.n || '1')}.</span> ` : special === 'ul' ? '<span class="n">•</span> ' : ''
+      c.body.push(`<p${cls(special, special.startsWith('msg') || special === 'ul' || special === 'ol' ? '' : al)}>${n}${inlineXhtml(b)}</p>`)
+      first = true
+      continue
+    }
     if (b.classList.contains('epi')) {
       c.body.push(`<p${cls('epi', al)}>${inlineXhtml(b)}</p>`)
       first = true
@@ -221,6 +228,12 @@ export function epubCss(S: BookSettings): string {
 body{font-family:"${font}",Georgia,serif;line-height:${S.lead.toFixed(2)};margin:0 1em}
 p{margin:0;text-indent:${S.indent}em;text-align:${S.align === 'justify' ? 'justify' : 'left'};orphans:2;widows:2}
 p.first,p.blank,p.slug,p.orn,p.epi,p.attr{text-indent:0}
+p.verse{text-indent:0;text-align:left;margin:0.65em 0 0.65em 2em}
+p.letter{text-align:left;margin:0 1.6em}
+p.ul,p.ol{text-indent:-1.3em;margin:0 0 0 1.8em;text-align:left}
+p.ul .n,p.ol .n{display:inline-block;width:1.1em;text-align:right;margin-right:0.2em}
+p.msgin,p.msgout{text-indent:0;text-align:left;font-family:sans-serif;font-size:0.85em;line-height:1.35;border:1px solid;border-radius:0.9em;padding:0.3em 0.75em;margin:0.4em 25% 0.4em 0}
+p.msgout{margin:0.4em 0 0.4em 25%;background:#ececec;border-color:#ececec}
 h1.ch{font-weight:normal;margin:3em 0 0.5em;page-break-before:always;break-before:page;line-height:1.2}
 h1.ch.classic{text-align:center}
 h1.ch.classic .cn{font-size:0.6em;font-variant:small-caps;letter-spacing:0.14em}

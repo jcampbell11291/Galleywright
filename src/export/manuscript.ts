@@ -136,6 +136,12 @@ export async function buildManuscript({ blocks, title, author, words, info, end 
     if (!(b.textContent || '').trim()) continue
     if (t === 'H2') body.push(p(runs(b), `<w:keepNext/>${center}`))
     else if (t === 'BLOCKQUOTE') body.push(p(runs(b), '<w:ind w:left="720" w:right="720" w:firstLine="0"/>'))
+    else if (b.classList.contains('ul')) body.push(p(run('•') + '<w:r><w:tab/></w:r>' + runs(b), '<w:tabs><w:tab w:val="left" w:pos="1080"/></w:tabs><w:ind w:left="1080" w:hanging="360"/>'))
+    else if (b.classList.contains('ol')) body.push(p(run(`${b.dataset.n || 1}.`) + '<w:r><w:tab/></w:r>' + runs(b), '<w:tabs><w:tab w:val="left" w:pos="1080"/></w:tabs><w:ind w:left="1080" w:hanging="360"/>'))
+    else if (b.classList.contains('verse')) body.push(p(runs(b), '<w:ind w:left="1440" w:firstLine="0"/>'))
+    else if (b.classList.contains('letter')) body.push(p(runs(b), '<w:ind w:left="720" w:right="720"/>'))
+    else if (b.classList.contains('msgin')) body.push(p(runs(b), '<w:ind w:left="720" w:right="2880" w:firstLine="0"/>'))
+    else if (b.classList.contains('msgout')) body.push(p(runs(b), '<w:ind w:left="2880" w:right="720" w:firstLine="0"/><w:jc w:val="right"/>'))
     else if (b.classList.contains('epi')) body.push(p(runs(b, { i: 1 }), '<w:ind w:left="1440" w:right="720" w:firstLine="0"/>'))
     else if (b.classList.contains('attr')) body.push(p(run('— ') + runs(b), '<w:ind w:left="1440" w:right="720" w:firstLine="0"/>'))
     else body.push(p(runs(b), b.classList.contains('al-c') ? center : ''))
