@@ -225,7 +225,15 @@ export async function outline(book?: string): Promise<string> {
 export async function readSeriesTool(book?: string): Promise<string> {
   const d = await load(book)
   const s = d.series
-  if (!s) return `“${d.project.title}” isn’t part of a series.`
+  if (!s) {
+    const l = d.project.leftSeries
+    if (!l) return `“${d.project.title}” isn’t part of a series.`
+    const from = (id: string): string => l.books.find((b) => b.id === id)?.title || ''
+    const L = [`“${d.project.title}” isn’t part of a series any more. It was book ${l.number} of “${l.title}” until ${l.left.slice(0, 10)}; this is the series plot it kept from then, which no longer changes with the series.`]
+    L.push('', '## Series plot', l.arc || '(none)')
+    L.push('', '## Plot threads', ...(l.threads.length ? l.threads.map((t) => `- [${t.status}] ${t.title}${from(t.book) ? ` (from ${from(t.book)})` : ''}${t.notes ? `: ${t.notes}` : ''}`) : ['(none)']))
+    return L.join('\n')
+  }
   if (s.problem) return s.problem
   const titleOf = (id: string): string => s.books.find((b) => b.id === id)?.title || ''
   const L = [`# ${s.title} (series)`, '', '## Books', ...s.books.map((b) => `${b.number}. ${b.title}${b.id === d.project.id ? ' (this book)' : ''}`)]

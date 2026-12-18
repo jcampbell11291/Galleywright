@@ -3161,11 +3161,15 @@ function renderSeries(): void {
       `<p class="note">Put this book in a series to share its glossary lists (characters, places, terms…), case files and the series plot with the other books. Shared things live in a series folder, usually next to the book’s folder. Every book in the series sees the same entries, so a change made in one book shows in all of them.</p>` +
       `<label class="f v"><span>Series name</span><input type="text" id="sname0" placeholder="e.g. The Hawk Files"></label>` +
       `<div class="badd"><button data-s="start" class="pri">Start a series with this book</button><button data-s="join">Join a series…</button></div>` +
-      copy
+      copy +
+      leftHtml()
     return
   }
   if (series.problem) {
-    box.innerHTML = `<p class="note">${esc(series.problem)}</p><div class="badd"><button data-s="relink" class="pri">Find the series folder…</button></div>` + copy
+    box.innerHTML =
+      `<p class="note">${esc(series.problem)}</p><div class="badd"><button data-s="relink" class="pri">Find the series folder…</button><button data-s="leave">Leave the series…</button></div>` +
+      copy +
+      leftHtml()
     return
   }
   const s = series
@@ -3209,7 +3213,30 @@ function renderSeries(): void {
     `<p class="note">Ticked lists and cases are kept in the series folder and every book sees them. Unticking one moves it back into this book only, and the other books stop seeing it.</p>` +
     `<h3>Series plot</h3><label class="f v"><span>Where the series starts, where it’s headed</span><textarea id="sarc" rows="6">${esc(s.arc)}</textarea></label>` +
     `<h3>Plot threads</h3><p class="note">Storylines that run across books: set up in one, paid off in a later one.</p>${threads}<div class="badd"><button data-s="thread">+ Add plot thread</button></div>` +
-    copy
+    copy +
+    `<h3>Leave the series</h3><p class="note">Take this book out of the series. It keeps its own copies of the shared lists, entries, cases and series plot, so nothing is lost; after that, changes no longer pass between this book and the series. The other books keep the series as it is.</p><div class="badd"><button data-s="leave">Leave the series…</button></div>` +
+    leftHtml()
+}
+
+/** The series plot as it was when this book left its series: a read-only copy. */
+function leftHtml(): string {
+  const l = P().leftSeries
+  if (!l) return ''
+  const from = (id: string): string => l.books.find((b) => b.id === id)?.title || ''
+  const threads = l.threads
+    .map(
+      (t) =>
+        `<div class="sthread${t.status === 'resolved' ? ' resolved' : ''}"><div class="srow"><b>${esc(t.title || 'Untitled')}</b><span class="st">${t.status}</span></div>${t.notes ? `<p class="note">${esc(t.notes)}</p>` : ''}${
+          from(t.book) ? `<div class="from">From ${esc(from(t.book))}</div>` : ''
+        }</div>`
+    )
+    .join('')
+  return (
+    `<div id="sleft"><h3>Kept from “${esc(l.title)}”</h3><p class="note">This book was book ${l.number} of “${esc(l.title)}” until ${esc(new Date(l.left).toLocaleDateString())}. This is the series plot as it was then; it doesn’t change with the series.</p>` +
+    `<h4>Series plot</h4><p class="note sarc0">${esc(l.arc) || '(none)'}</p>` +
+    (threads ? `<h4>Plot threads</h4>${threads}` : '') +
+    `</div>`
+  )
 }
 
 $('#serbody').addEventListener('click', (ev) => {
@@ -3227,6 +3254,8 @@ $('#serbody').addEventListener('click', (ev) => {
       return void joinSeries()
     case 'next':
       return void nextBook()
+    case 'leave':
+      return void leaveSeries()
     case 'copy':
       return void copyFromBook()
     case 'thread':
@@ -3397,6 +3426,35 @@ async function mergeSameNamedLists(): Promise<void> {
     `Merged ${pairs.length} list(s) with the series’ lists of the same name (${moved} entries).` +
       (dupes.length ? ` These names are now in a list twice; check them: ${[...new Set(dupes)].slice(0, 8).join(', ')}.` : ''),
     undoStruct
+  )
+}
+
+/** Take this book out of its series, keeping copies of everything it used from it. */
+async function leaveSeries(): Promise<void> {
+  if (!data || !series) return
+  const name = series.title
+  let msg: string
+  if (series.problem) {
+    msg = `Leave the series? Its folder can’t be found, so its shared lists, cases and plot can’t be copied into this book. Only the book’s own lists and cases stay.`
+  } else {
+    const lists = P().glossaries.filter((g) => g.series)
+    const entries = lists.reduce((n, g) => n + entriesIn(g.id).length, 0)
+    const cases = Object.values(data.cases).filter((c) => c.series).length
+    msg =
+      `Take this book out of “${name}”? It keeps its own copies of ${lists.length} shared ${lists.length === 1 ? 'list' : 'lists'} (${entries} ${entries === 1 ? 'entry' : 'entries'}), ` +
+      `${cases} shared ${cases === 1 ? 'case' : 'cases'} and the series plot. After that, a change in this book or in the series no longer shows in the other. ` +
+      `The series folder and its other books aren’t changed, except that this book leaves its list of books.`
+  }
+  if ((await ask(msg, 'Leave series')) === null) return
+  if (!series.problem) await saveSeriesInfo()
+  if (!(await saveNow())) return void toast(`Couldn’t save the book: ${saveError}`)
+  const r = await api.seriesLeave().catch(fail('Couldn’t leave the series'))
+  if (!r) return
+  load(r.book)
+  openSeries()
+  toast(
+    `This book has left “${name}”. It now has its own copies of ${r.lists} ${r.lists === 1 ? 'list' : 'lists'}, ${r.entries} ${r.entries === 1 ? 'entry' : 'entries'} and ${r.cases} ${r.cases === 1 ? 'case' : 'cases'}.` +
+      (r.warning ? ` ${r.warning}` : '')
   )
 }
 
@@ -3609,6 +3667,8 @@ if (api.testMode) (window as unknown as Record<string, unknown>).__galleyTest = 
   startSeries: (title: string) => startSeries(title),
   joinSeries,
   nextBook: (title: string) => nextBook(title),
+  leaveSeries,
+  openSeries,
   shareList: (id: string, on: boolean) => shareList(id, on),
   shareCase: (id: string, on: boolean) => shareCase(id, on),
   copyFromBook,

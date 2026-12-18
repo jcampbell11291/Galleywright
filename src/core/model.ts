@@ -167,6 +167,22 @@ export interface SeriesFile {
   updated: string
 }
 
+/**
+ * A copy of a series' plot, kept in project.json when the book leaves the
+ * series. It no longer changes when the series does.
+ */
+export interface LeftSeries {
+  title: string
+  /** This book's number in the series when it left. */
+  number: number
+  arc: string
+  threads: PlotThread[]
+  /** The series' books when this one left, so threads can still say which book they came from. */
+  books: { id: string; title: string; number: number }[]
+  /** When the book left. */
+  left: string
+}
+
 /** What the page is told about the open book's series. */
 export interface SeriesView {
   id: string
@@ -195,6 +211,8 @@ export interface ProjectFile {
   dictionary: string[]
   /** Set when the book is part of a series. */
   series?: SeriesLink
+  /** What the series' plot was when this book left it, kept so it isn't lost. */
+  leftSeries?: LeftSeries
   created: string
   updated: string
 }
@@ -498,6 +516,7 @@ export function migrateProject(raw: unknown): ProjectFile {
     glossaries: cleanLists(p.glossaries) ?? defaultGlossaries(),
     dictionary: Array.isArray(p.dictionary) ? p.dictionary.filter((w): w is string => typeof w === 'string' && !!w.trim()).slice(0, 20000) : [],
     ...(cleanLink(p.series) ? { series: cleanLink(p.series) } : {}),
+    ...(cleanLeft(p.leftSeries) ? { leftSeries: cleanLeft(p.leftSeries) } : {}),
     created: typeof p.created === 'string' ? p.created : now(),
     updated: typeof p.updated === 'string' ? p.updated : now()
   }
@@ -515,6 +534,33 @@ function cleanLink(raw: unknown): SeriesLink | undefined {
   if (typeof l.path !== 'string' || !l.path.trim()) return undefined
   const n = typeof l.number === 'number' && Number.isFinite(l.number) ? Math.round(l.number) : 1
   return { path: l.path, number: Math.min(999, Math.max(1, n)) }
+}
+
+const rowsOf = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((r) => r && typeof r === 'object') : [])
+const strOf = (v: unknown): string => (typeof v === 'string' ? v : '')
+const numberOf = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.min(999, Math.max(1, Math.round(v))) : 1)
+
+function cleanThreads(raw: unknown): PlotThread[] {
+  return rowsOf(raw).map((t) => ({
+    id: safeId(t.id),
+    title: strOf(t.title),
+    status: t.status === 'resolved' ? 'resolved' : 'open',
+    book: strOf(t.book),
+    notes: strOf(t.notes)
+  }))
+}
+
+function cleanLeft(raw: unknown): LeftSeries | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const l = raw as Record<string, unknown>
+  return {
+    title: strOf(l.title) || 'Untitled series',
+    number: numberOf(l.number),
+    arc: strOf(l.arc),
+    threads: cleanThreads(l.threads),
+    books: rowsOf(l.books).map((b) => ({ id: strOf(b.id), title: strOf(b.title), number: numberOf(b.number) })),
+    left: strOf(l.left) || now()
+  }
 }
 
 export function newSeries(title: string): SeriesFile {
@@ -548,13 +594,7 @@ export function migrateSeries(raw: unknown): SeriesFile {
         path: b.path as string
       })),
     arc: str(s.arc),
-    threads: rows(s.threads).map((t) => ({
-      id: safeId(t.id),
-      title: str(t.title),
-      status: t.status === 'resolved' ? 'resolved' : 'open',
-      book: str(t.book),
-      notes: str(t.notes)
-    })),
+    threads: cleanThreads(s.threads),
     created: str(s.created) || now(),
     updated: str(s.updated) || now()
   }
