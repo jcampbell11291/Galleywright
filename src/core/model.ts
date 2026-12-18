@@ -70,6 +70,73 @@ export interface ChapterEntry {
   /** Running head for this chapter's pages, in place of its title. Empty: the title, or the book title when the chapter has none. */
   head: string
   scenes: SceneRef[]
+  /** Set for front and back matter (always unnumbered): what kind of page it is. */
+  matter?: MatterKind
+}
+
+/**
+ * Front and back matter. The title page and contents are made from the book
+ * itself; the others are ordinary text the writer edits, laid out to suit.
+ */
+export type MatterKind = 'title' | 'copyright' | 'dedication' | 'epigraph' | 'toc' | 'foreword' | 'prologue' | 'epilogue' | 'afterword' | 'acknowledgments' | 'about' | 'alsoby'
+
+export interface MatterInfo {
+  kind: MatterKind
+  /** Shown in the sidebar and menu. */
+  label: string
+  side: 'front' | 'back'
+  /** Laid out as a page of its own with no chapter opening, running head or page number. */
+  plain: boolean
+  /** Listed in the table of contents. */
+  listed: boolean
+  /** Title to start with ('' for none). */
+  title: (book: { title: string; author: string }) => string
+  /** Text to start with, in the MCP markup (see editor/textops markupToDoc). */
+  text: (book: { title: string; author: string }, year: number) => string
+}
+
+const none = (): string => ''
+/** In the order they usually appear in a book. */
+export const MATTER: MatterInfo[] = [
+  { kind: 'title', label: 'Title page', side: 'front', plain: true, listed: false, title: none, text: none },
+  {
+    kind: 'copyright',
+    label: 'Copyright page',
+    side: 'front',
+    plain: true,
+    listed: false,
+    title: none,
+    text: (b, y) =>
+      `Copyright © ${y} ${b.author || 'Your Name'}\n\nAll rights reserved. No part of this book may be reproduced in any form or by any means without written permission from the author, except for brief quotations in a review.\n\nThis is a work of fiction. Names, characters, places and incidents are the products of the author’s imagination or are used fictitiously. Any resemblance to actual persons, living or dead, or to actual events is coincidental.\n\nISBN:\n\nFirst edition ${y}`
+  },
+  { kind: 'dedication', label: 'Dedication', side: 'front', plain: true, listed: false, title: none, text: () => 'For …' },
+  { kind: 'epigraph', label: 'Epigraph', side: 'front', plain: true, listed: false, title: none, text: () => '[epigraph] The quotation.\n\n[source] Who said it' },
+  { kind: 'toc', label: 'Contents', side: 'front', plain: false, listed: false, title: () => 'Contents', text: none },
+  { kind: 'foreword', label: 'Foreword', side: 'front', plain: false, listed: true, title: () => 'Foreword', text: none },
+  { kind: 'prologue', label: 'Prologue', side: 'front', plain: false, listed: true, title: () => 'Prologue', text: none },
+  { kind: 'epilogue', label: 'Epilogue', side: 'back', plain: false, listed: true, title: () => 'Epilogue', text: none },
+  { kind: 'afterword', label: 'Afterword', side: 'back', plain: false, listed: true, title: () => 'Afterword', text: none },
+  { kind: 'acknowledgments', label: 'Acknowledgments', side: 'back', plain: false, listed: true, title: () => 'Acknowledgments', text: () => 'Thank you to …' },
+  { kind: 'about', label: 'About the author', side: 'back', plain: false, listed: true, title: () => 'About the Author', text: (b) => `${b.author || 'The author'} lives in …` },
+  { kind: 'alsoby', label: 'Also by', side: 'back', plain: false, listed: true, title: (b) => (b.author ? `Also by ${b.author}` : 'Also by the Author'), text: () => 'First book title\n\nSecond book title' }
+]
+export const matterInfo = (k: MatterKind | undefined): MatterInfo | undefined => (k ? MATTER.find((m) => m.kind === k) : undefined)
+
+/**
+ * Where a new piece of front or back matter goes: front matter among the
+ * front matter at the start, in the usual order; back matter at the end.
+ */
+export function matterIndex(binder: ChapterEntry[], kind: MatterKind): number {
+  const rank = (k: MatterKind | undefined): number => MATTER.findIndex((m) => m.kind === k)
+  const info = matterInfo(kind)!
+  if (info.side === 'back') {
+    let i = binder.length
+    while (i > 0 && binder[i - 1].matter && matterInfo(binder[i - 1].matter)!.side === 'back' && rank(binder[i - 1].matter) > rank(kind)) i--
+    return i
+  }
+  let i = 0
+  while (i < binder.length && binder[i].matter && matterInfo(binder[i].matter)!.side === 'front' && rank(binder[i].matter) <= rank(kind)) i++
+  return i
 }
 
 /** A user-defined reference list, e.g. Characters, Places, Supernatural terms. */
@@ -493,6 +560,7 @@ export function migrateProject(raw: unknown): ProjectFile {
         title: typeof c.title === 'string' ? c.title : '',
         slug: typeof c.slug === 'string' ? c.slug : '',
         head: typeof c.head === 'string' ? c.head : '',
+        ...(matterInfo(c.matter) ? { kind: 'unnumbered' as const, matter: c.matter } : {}),
         scenes: Array.isArray(c.scenes) ? c.scenes.filter((s) => s && ID_RE.test(String(s.id))).map((s) => ({ id: s.id })) : []
       })),
     glossaries: cleanLists(p.glossaries) ?? defaultGlossaries(),

@@ -7,6 +7,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
+  matterInfo,
   ID_RE,
   agentLabel,
   agentName,
@@ -168,7 +169,7 @@ function chapterName(d: ProjectData, ch: ChapterEntry): string {
     if (c.kind === 'chapter') n++
     if (c === ch) break
   }
-  const label = ch.kind === 'chapter' ? chapterLabel(n, 'num') : 'Unnumbered section'
+  const label = ch.kind === 'chapter' ? chapterLabel(n, 'num') : matterInfo(ch.matter)?.label ?? 'Unnumbered section'
   return ch.title.trim() ? `${label}: ${ch.title.trim()}` : label
 }
 

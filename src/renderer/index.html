@@ -55,6 +55,7 @@
   <h3>Manuscript</h3>
   <ul id="tree"></ul>
   <div class="badd"><button id="addch">+ Chapter</button><button id="addsc">+ Scene</button></div>
+  <div class="badd"><select id="addmatter" aria-label="Add front or back matter"></select></div>
   <p class="note">Drag chapters and scenes to reorder them. Drop a scene on a chapter to move it to the end of that chapter.</p>
   <div class="ghead"><h3>Glossary</h3><button id="addlist" title="Add a list, such as Factions or Supernatural terms">+ List</button></div>
   <input id="gsearch" type="search" placeholder="Find a name" aria-label="Find in glossary">
@@ -70,11 +71,12 @@
     <div class="cno" id="cno"></div>
     <div class="crow">
      <input id="ctitle" type="text" aria-label="Chapter title" placeholder="Chapter title" spellcheck="true">
-     <label class="tick"><input type="checkbox" id="cnum"> Numbered</label>
+     <label class="tick" id="cnumw"><input type="checkbox" id="cnum"> Numbered</label>
     </div>
     <input id="cslug" type="text" aria-label="Time and place" placeholder="Time and place, e.g. Foggy Bottom station · Tuesday · 11:42 p.m.">
     <input id="chead" type="text" aria-label="Running head for this chapter" spellcheck="true">
     <div class="srow"><span id="sname">Scene 1</span><input id="stitle" type="text" aria-label="Scene title" placeholder="Scene title (for the sidebar only)"></div>
+    <div class="chnote" id="mnote" hidden></div>
     <div class="chnote" id="chnote" hidden>The whole chapter, read only. Double-click the text, or a scene’s name, to edit that scene.</div>
    </div>
    <div id="ed" lang="en"></div>

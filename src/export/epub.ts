@@ -6,7 +6,7 @@
 // book's trim, margins and running heads don't apply here. The chosen
 // typeface is named in the stylesheet but not embedded.
 import JSZip from 'jszip'
-import { chapterLabel, type BookSettings } from '../core/model'
+import { chapterLabel, matterInfo, type BookSettings, type MatterKind } from '../core/model'
 
 export interface EpubInput {
   blocks: HTMLElement[]
@@ -68,6 +68,26 @@ interface Chapter {
   /** Shown in the table of contents. */
   toc: string
   body: string[]
+  /** EPUB structural semantics for the section, e.g. "chapter" or "dedication". */
+  type: string
+  /** Front matter: before the story starts. */
+  front?: boolean
+  /** Left out of the table of contents. */
+  unlisted?: boolean
+  /** Front or back matter kind, for styling. */
+  matter?: MatterKind
+}
+
+const EPUB_TYPE: Partial<Record<MatterKind, string>> = {
+  title: 'titlepage',
+  copyright: 'copyright-page',
+  dedication: 'dedication',
+  epigraph: 'epigraph',
+  foreword: 'foreword',
+  prologue: 'prologue',
+  epilogue: 'epilogue',
+  afterword: 'afterword',
+  acknowledgments: 'acknowledgments'
 }
 
 const alignClass = (b: HTMLElement): string => (['al-l', 'al-c', 'al-r'].find((c) => b.classList.contains(c)) ?? '')
@@ -82,32 +102,54 @@ export function epubChapters(blocks: HTMLElement[], S: BookSettings): Chapter[] 
   let ch: Chapter | null = null
   let first = true
   let opening = false
+  let skip = false
   const need = (): Chapter => {
     if (!ch) {
-      ch = { toc: '', body: [] }
+      ch = { toc: '', body: [], type: 'chapter' }
       chapters.push(ch)
     }
     return ch
   }
   for (const b of blocks) {
     const t = b.tagName
+    if (b.classList.contains('toce')) continue
     if (t === 'H1') {
       const num = b.dataset.num ? +b.dataset.num : 0
       const title = (b.textContent || '').trim()
       const slug = (b.dataset.slug || '').trim()
       const label = num ? (S.opening === 'modern' ? String(num) : chapterLabel(num, S.chLabel) || String(num)) : ''
-      ch = { toc: [num ? `Chapter ${num}` : '', title].filter(Boolean).join(': ') || b.dataset.head || '', body: [] }
+      const m = matterInfo(b.dataset.matter as MatterKind)
+      // The ebook's own contents page (nav.xhtml) stands in for a contents page in the book.
+      skip = m?.kind === 'toc'
+      first = true
+      opening = !m?.plain
+      if (skip) {
+        ch = null
+        continue
+      }
+      ch = {
+        toc: m?.kind === 'title' ? 'Title page' : m?.plain ? m.label : [num ? `Chapter ${num}` : '', title].filter(Boolean).join(': ') || b.dataset.head || '',
+        body: [],
+        type: (m && EPUB_TYPE[m.kind]) || 'chapter',
+        front: m?.side === 'front',
+        unlisted: !!m && !m.listed,
+        matter: m?.kind
+      }
       chapters.push(ch)
+      if (m?.kind === 'title') {
+        ch.body.push(`<section class="titlepage"><h1>${xml(title)}</h1>${(b.dataset.author || '').trim() ? `<p class="author">${xml((b.dataset.author || '').trim())}</p>` : ''}</section>`)
+        continue
+      }
+      if (m?.plain) continue
       if (label || title) {
         ch.body.push(
           `<h1${cls('ch', S.opening)}>${label ? `<span class="cn">${xml(label)}</span>` : ''}${label && title ? '<br/>' : ''}${title ? `<span class="ct">${xml(title)}</span>` : ''}</h1>`
         )
         if (slug) ch.body.push(`<p class="slug">${xml(slug)}</p>`)
       }
-      first = true
-      opening = true
       continue
     }
+    if (skip) continue
     const c = need()
     if (t === 'HR') {
       if (b.classList.contains('pb')) c.body.push('<div class="pb"></div>')
@@ -183,6 +225,11 @@ p.lead::first-line{font-variant:small-caps;letter-spacing:0.05em}
 .al-c{text-align:center;text-indent:0}
 .al-r{text-align:right;text-indent:0}
 section.titlepage{text-align:center;margin-top:30%}
+section.titlepage p.author{text-indent:0;text-align:center;font-variant:small-caps;letter-spacing:0.1em}
+section.m-title p{text-indent:0;text-align:center}
+section.m-copyright p{text-indent:0;text-align:left;font-size:0.8em;margin-bottom:0.9em}
+section.m-dedication,section.m-epigraph{margin-top:25%}
+section.m-dedication p{text-indent:0;text-align:center;font-style:italic}
 section.titlepage h1{font-weight:normal;font-size:2em;margin:0 0 1em}
 section.titlepage p{text-indent:0;text-align:center;font-variant:small-caps;letter-spacing:0.1em}
 nav ol{list-style:none;padding-left:0}
@@ -196,6 +243,10 @@ export async function buildEpub({ blocks, settings: S, title, author, id, lang =
   const T = title.trim() || 'Untitled book'
   const chapters = epubChapters(blocks, S)
   const files = chapters.map((c, i) => ({ ...c, href: `text/ch${String(i + 1).padStart(3, '0')}.xhtml`, id: `ch${i + 1}` }))
+  // A title page in the book replaces the one made here.
+  const ownTitle = !files.some((f) => f.matter === 'title')
+  const listed = files.filter((f) => !f.unlisted)
+  const body = files.find((f) => !(f.front && f.unlisted) && f.matter !== 'foreword')
   const tocName = (c: { toc: string }, i: number): string => c.toc || (i === 0 ? 'Opening' : `Section ${i + 1}`)
   const stamp = modified.toISOString().replace(/\.\d+Z$/, 'Z')
   const uid = `urn:galleywright:${id}`
@@ -209,26 +260,31 @@ export async function buildEpub({ blocks, settings: S, title, author, id, lang =
     '<?xml version="1.0" encoding="UTF-8"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'
   )
   put('OEBPS/styles/book.css', epubCss(S))
-  put(
+  if (ownTitle) put(
     'OEBPS/text/title.xhtml',
     page(T, L, `<section class="titlepage" epub:type="titlepage"><h1>${xml(T)}</h1>${author.trim() ? `<p>${xml(author.trim())}</p>` : ''}</section>`)
   )
-  for (const f of files) put('OEBPS/' + f.href, page(tocName(f, 0), L, `<section epub:type="chapter">${f.body.join('')}</section>`))
+  for (const f of files) put('OEBPS/' + f.href, page(tocName(f, 0), L, `<section epub:type="${f.type}"${f.matter ? ` class="m-${f.matter}"` : ''}>${f.body.join('')}</section>`))
+  const titleHref = ownTitle ? 'text/title.xhtml' : files.find((f) => f.matter === 'title')!.href
   put(
     'OEBPS/nav.xhtml',
     page(
       'Contents',
       L,
-      `<nav epub:type="toc" id="toc"><h1>Contents</h1><ol>${files.map((f, i) => `<li><a href="${f.href}">${xml(tocName(f, i))}</a></li>`).join('')}</ol></nav>` +
-        `<nav epub:type="landmarks" hidden=""><ol><li><a epub:type="titlepage" href="text/title.xhtml">Title page</a></li>${files.length ? `<li><a epub:type="bodymatter" href="${files[0].href}">Start</a></li>` : ''}</ol></nav>`
+      `<nav epub:type="toc" id="toc"><h1>Contents</h1><ol>${listed.map((f, i) => `<li><a href="${f.href}">${xml(tocName(f, i))}</a></li>`).join('')}</ol></nav>` +
+        `<nav epub:type="landmarks" hidden=""><ol><li><a epub:type="titlepage" href="${titleHref}">Title page</a></li><li><a epub:type="toc" href="nav.xhtml#toc">Contents</a></li>${body ? `<li><a epub:type="bodymatter" href="${body.href}">Start</a></li>` : ''}</ol></nav>`
     ).replace('href="../styles/book.css"', 'href="styles/book.css"')
   )
   put(
     'OEBPS/toc.ncx',
-    `<?xml version="1.0" encoding="UTF-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="${xml(uid)}"/><meta name="dtb:depth" content="1"/><meta name="dtb:totalPageCount" content="0"/><meta name="dtb:maxPageNumber" content="0"/></head><docTitle><text>${xml(T)}</text></docTitle><navMap><navPoint id="np0" playOrder="1"><navLabel><text>Title page</text></navLabel><content src="text/title.xhtml"/></navPoint>${files
+    `<?xml version="1.0" encoding="UTF-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="${xml(uid)}"/><meta name="dtb:depth" content="1"/><meta name="dtb:totalPageCount" content="0"/><meta name="dtb:maxPageNumber" content="0"/></head><docTitle><text>${xml(T)}</text></docTitle><navMap><navPoint id="np0" playOrder="1"><navLabel><text>Title page</text></navLabel><content src="${titleHref}"/></navPoint>${listed
       .map((f, i) => `<navPoint id="np${i + 1}" playOrder="${i + 2}"><navLabel><text>${xml(tocName(f, i))}</text></navLabel><content src="${f.href}"/></navPoint>`)
       .join('')}</navMap></ncx>`
   )
+  // The contents page goes after the front matter, where a printed book has it.
+  const spine = files.map((f) => f.id)
+  const lastFront = files.reduce((k, f, i) => (f.front && f.unlisted ? i + 1 : k), 0)
+  spine.splice(lastFront, 0, 'nav')
   const opf = `<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="${L}">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -242,13 +298,10 @@ ${author.trim() ? `<dc:creator>${xml(author.trim())}</dc:creator>\n` : ''}<dc:la
 <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
 <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
 <item id="css" href="styles/book.css" media-type="text/css"/>
-<item id="title" href="text/title.xhtml" media-type="application/xhtml+xml"/>
-${files.map((f) => `<item id="${f.id}" href="${f.href}" media-type="application/xhtml+xml"/>`).join('\n')}
+${ownTitle ? '<item id="title" href="text/title.xhtml" media-type="application/xhtml+xml"/>\n' : ''}${files.map((f) => `<item id="${f.id}" href="${f.href}" media-type="application/xhtml+xml"/>`).join('\n')}
 </manifest>
 <spine toc="ncx">
-<itemref idref="title"/>
-<itemref idref="nav"/>
-${files.map((f) => `<itemref idref="${f.id}"/>`).join('\n')}
+${[...(ownTitle ? ['title'] : []), ...spine].map((r) => `<itemref idref="${r}"/>`).join('\n')}
 </spine>
 </package>`
   put('OEBPS/content.opf', opf)

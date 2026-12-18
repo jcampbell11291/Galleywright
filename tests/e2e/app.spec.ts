@@ -675,3 +675,25 @@ test('clicking a chapter in the sidebar shows the whole chapter read only; doubl
   await expect(page.locator('#chv')).toBeHidden()
   await expect(page.locator(`#tree .row.scn[data-s="${sid}"]`)).toHaveClass(/cur/)
 })
+
+test('adds a title page and a contents page with page numbers, and keeps heads off the title page', async () => {
+  await page.selectOption('#addmatter', 'toc')
+  await page.selectOption('#addmatter', 'title')
+  await expect(page.locator('#tree .row.ch').first()).toContainText('Title page')
+  await expect(page.locator('#mnote')).toContainText('Title page')
+  await T('render')
+  const title = page.locator('#pages .page.m-title').first()
+  await expect(title.locator('.titlepage .tt')).toHaveText('The Ledger of Harrow City')
+  await expect(title.locator('.rh, .fo')).toHaveCount(0)
+  expect(await title.getAttribute('data-n')).toBe('1')
+  const lines = page.locator('#pages .page.m-toc p.toce')
+  expect(await lines.count()).toBeGreaterThan(0)
+  const first = Number(await lines.first().locator('.tp').innerText())
+  // The first chapter starts on the page its contents line says.
+  const opener = page.locator(`#pages .page[data-n="${first}"] .opener`)
+  await expect(opener).toHaveCount(1)
+  // The contents page takes no typing.
+  await page.locator('#tree .row.scn').nth(1).click()
+  await expect(page.locator('#mnote')).toContainText('Contents')
+  expect(await page.locator('#ed .ProseMirror').getAttribute('contenteditable')).toBe('false')
+})
