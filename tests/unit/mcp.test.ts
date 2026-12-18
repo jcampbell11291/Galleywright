@@ -102,6 +102,67 @@ describe('MCP book tools', () => {
     expect(docToMarkup(o.scenes[o.project.binder[1].scenes[0].id].doc)).toBe('New scene text.')
   })
 
+  it('changes chapter headings, adds front and back matter where books have it, and moves chapters and scenes', async () => {
+    await B.updateChapter({ chapter: '1', title: 'Gunfire', slug: 'Capitol Hill · Monday · 11:42 p.m.', head: 'Gunfire' })
+    let o = await readProjectFolder(dir)
+    expect(o.project.binder[0]).toMatchObject({ title: 'Gunfire', slug: 'Capitol Hill · Monday · 11:42 p.m.', head: 'Gunfire' })
+    await expect(B.updateChapter({ chapter: '1' })).rejects.toThrow(/Give a title/)
+
+    await B.addMatter({ kind: 'acknowledgments', text: 'Thanks to the **DC** archivists.' })
+    await B.addMatter({ kind: 'dedication' })
+    await B.addMatter({ kind: 'title' })
+    await expect(B.addMatter({ kind: 'title' })).rejects.toThrow(/already has a title page/)
+    await expect(B.addMatter({ kind: 'toc', text: 'x' })).rejects.toThrow(/takes no text/)
+    await expect(B.addMatter({ kind: 'cover' })).rejects.toThrow(/Kind must be one of/)
+    o = await readProjectFolder(dir)
+    expect(o.project.binder.map((c) => c.matter ?? c.title)).toEqual(['title', 'dedication', 'Gunfire', '', 'acknowledgments'])
+    expect(o.project.binder[4].kind).toBe('unnumbered')
+    expect(docToMarkup(o.scenes[o.project.binder[4].scenes[0].id].doc)).toBe('Thanks to the **DC** archivists.')
+    expect(docToMarkup(o.scenes[o.project.binder[1].scenes[0].id].doc)).toBe('For …')
+    expect(await B.outline()).toMatch(/## 2\. Dedication/)
+
+    // Chapter 2 (position 4) goes first among the chapters; then a scene crosses chapters.
+    await B.moveChapter({ chapter: '4', after: 2 })
+    o = await readProjectFolder(dir)
+    expect(o.project.binder.map((c) => c.matter ?? c.title)).toEqual(['title', 'dedication', '', 'Gunfire', 'acknowledgments'])
+    const briefing = o.project.binder[3].scenes[1].id
+    expect(await B.moveScene({ scene: '4.2', chapter: '3', after: 0 })).toContain('3.1')
+    o = await readProjectFolder(dir)
+    expect(o.project.binder[2].scenes.map((s) => s.id)[0]).toBe(briefing)
+    expect(o.project.binder[3].scenes).toHaveLength(1)
+    // Within its own chapter, to the end.
+    await B.moveScene({ scene: '3.1' })
+    o = await readProjectFolder(dir)
+    expect(o.project.binder[2].scenes.map((s) => s.id)[1]).toBe(briefing)
+  })
+
+  it('adds planning labels that update_scene_info can use', async () => {
+    const before = (await readProjectFolder(dir)).project.labels?.length ?? 0
+    expect(await B.createLabel({ name: 'The Hollis case' })).toContain('Added the label')
+    expect(await B.createLabel({ name: 'the hollis case' })).toContain('already has')
+    await expect(B.createLabel({ name: 'Bad', color: 'red' })).rejects.toThrow(/#rrggbb/)
+    await B.updateSceneInfo({ scene: '1.1', label: 'The Hollis case', status: 'draft', pov: 'Hawk' })
+    const o = await readProjectFolder(dir)
+    expect(o.project.labels).toHaveLength(before + 1)
+    expect(await B.outline()).toMatch(/\[1\.1\].*POV Hawk · label The Hollis case/)
+  })
+
+  it('reports writing goals and recent days', async () => {
+    const { dayKey, addDays } = await import('../../src/core/goals')
+    const o = await readProjectFolder(dir)
+    const today = dayKey()
+    o.project.target = 90000
+    o.project.goals = { session: 500, daily: 1000, deadline: addDays(today, 9), log: { [addDays(today, -1)]: [0, 1200, 0], [today]: [1200, 1500, 100] } }
+    const { writeProject } = await import('../../src/main/store')
+    await writeProject(dir, o.project)
+    const g = await B.goalsTool({ days: 3 })
+    expect(g).toContain('Daily goal: 1,000 words. Session goal: 500 words.')
+    expect(g).toMatch(/in 10 days/)
+    expect(g).toContain(`- ${addDays(today, -1)}: 1,200 ✓`)
+    expect(g).toContain(`- ${today}: 200`)
+    expect(g).toContain('Streak: 1 day')
+  })
+
   it('keeps the glossary and case files', async () => {
     await B.updateEntry({ entry: 'hawk', aliases: ['Agent Hawk'], append_notes: 'FBI Art Crime.' })
     await B.createEntry({ list: 'Places', name: 'Library of Congress' })
@@ -211,7 +272,7 @@ describe('the stdio server', () => {
     expect(r0.result.serverInfo.name).toBe('galleywright')
     expect(r0.result.instructions).toContain('get_outline')
     const tools = await call('tools/list', {})
-    expect(tools.result.tools.map((t: { name: string }) => t.name)).toEqual(expect.arrayContaining(['get_outline', 'read_scene', 'replace_in_scene', 'add_comment', 'update_case']))
+    expect(tools.result.tools.map((t: { name: string }) => t.name)).toEqual(expect.arrayContaining(['get_outline', 'read_scene', 'replace_in_scene', 'add_comment', 'update_case', 'read_plan', 'write_plan', 'update_scene_info', 'update_chapter', 'add_front_back_matter', 'move_chapter', 'move_scene', 'create_label', 'get_goals', 'update_series', 'list_timeline']))
     const r = await call('tools/call', { name: 'read_scene', arguments: { scene: '1.1' } })
     expect(r.result.content[0].text).toContain('Hawk ran.')
     const bad = await call('tools/call', { name: 'read_scene', arguments: { scene: '9.9' } })

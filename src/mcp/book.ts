@@ -10,6 +10,12 @@ import { BOOK_PLAN, newPlan, planWords, type PlanDoc } from '../core/planning'
 import { readPlans, writeAtomic, writePlan } from '../main/store'
 import {
   matterInfo,
+  matterIndex,
+  MATTER,
+  LABEL_COLORS,
+  newThread,
+  type MatterKind,
+  type PlotThread,
   ID_RE,
   agentLabel,
   agentName,
@@ -42,8 +48,8 @@ import {
   type TimelineEvent
 } from '../core/model'
 import { commentQuotes, docToMarkup, markComment, markupToDoc, replaceText } from '../editor/textops'
-import { isProjectFolder, trustFolder, useTrustFile, listSnapshots, readProjectFolder, readScene, writeCase, writeEntry, writeEvent, writeProject, writeScene, writeSnapshot } from '../main/store'
-import { goalLine } from '../core/goals'
+import { writeSeriesInfo, isProjectFolder, trustFolder, useTrustFile, listSnapshots, readProjectFolder, readScene, writeCase, writeEntry, writeEvent, writeProject, writeScene, writeSnapshot } from '../main/store'
+import { dailyTarget, dayKey, goalLine, history, pace, streak } from '../core/goals'
 
 /* ---------- finding the book ---------- */
 
@@ -265,7 +271,7 @@ export async function readSeriesTool(book?: string): Promise<string> {
   const titleOf = (id: string): string => s.books.find((b) => b.id === id)?.title || ''
   const L = [`# ${s.title} (series)`, '', '## Books', ...s.books.map((b) => `${b.number}. ${b.title}${b.id === d.project.id ? ' (this book)' : ''}`)]
   L.push('', '## Series plot', s.arc || '(none yet)')
-  L.push('', '## Plot threads', ...(s.threads.length ? s.threads.map((t) => `- [${t.status}] ${t.title}${titleOf(t.book) ? ` (from ${titleOf(t.book)})` : ''}${t.notes ? `: ${t.notes}` : ''}`) : ['(none)']))
+  L.push('', '## Plot threads', ...(s.threads.length ? s.threads.map((t) => `- [${t.status}] ${t.title}${titleOf(t.book) ? ` (from ${titleOf(t.book)})` : ''}${t.notes ? `: ${t.notes}` : ''} · id ${t.id}`) : ['(none)']))
   const shared = d.project.glossaries.filter((g) => g.series).map((g) => g.name)
   L.push('', `Shared lists: ${shared.join(', ') || 'none'}. Shared cases: ${Object.values(d.cases).filter((c) => c.series).map((c) => c.title).join(', ') || 'none'}.`)
   L.push('Entries in shared lists and shared cases are the same in every book of the series: a change here shows in all of them.')
@@ -757,4 +763,182 @@ export async function writePlanTool(a: { chapter: string; summary?: string; text
   p.updated = now()
   await writePlan(d.dir, p)
   return `Saved the ${done.join(' and ')} for ${t.name}.`
+}
+
+/* ---------- chapters, front and back matter, order ---------- */
+
+/** Change a chapter's title, time-and-place line or running head. Fields left out stay. */
+export async function updateChapter(a: { chapter: string; title?: string; slug?: string; head?: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const ch = findChapter(d, a.chapter)
+  const done: string[] = []
+  if (typeof a.title === 'string') {
+    ch.title = a.title.trim()
+    done.push('title')
+  }
+  if (typeof a.slug === 'string') {
+    ch.slug = a.slug.trim()
+    done.push('time and place line')
+  }
+  if (typeof a.head === 'string') {
+    ch.head = a.head.trim()
+    done.push('running head')
+  }
+  if (!done.length) throw new Error('Give a title, slug or head to change.')
+  d.project.updated = now()
+  await writeProject(d.dir, d.project)
+  return `Changed the ${done.join(', ')} of ${chapterName(d, ch)}.`
+}
+
+export const MATTER_KINDS = MATTER.map((m) => m.kind) as [MatterKind, ...MatterKind[]]
+
+/**
+ * Add a title page, dedication, acknowledgments and so on where books
+ * usually have them, as the app's "Front or back matter" menu does. The book
+ * gets only one title page, contents page and copyright page.
+ */
+export async function addMatter(a: { kind: string; text?: string; title?: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const mi = matterInfo(a.kind as MatterKind)
+  if (!mi) throw new Error(`Kind must be one of: ${MATTER_KINDS.join(', ')}.`)
+  const has = d.project.binder.findIndex((c) => c.matter === mi.kind)
+  if (has >= 0 && (mi.kind === 'title' || mi.kind === 'toc' || mi.kind === 'copyright')) throw new Error(`The book already has a ${mi.label.toLowerCase()} (section ${has + 1}).`)
+  if ((mi.kind === 'title' || mi.kind === 'toc') && a.text?.trim()) throw new Error(`The ${mi.label.toLowerCase()} is made from the book itself, so it takes no text.`)
+  const info = { title: d.project.title, author: d.project.author }
+  const text = a.text?.trim() ? a.text : mi.text(info, new Date().getFullYear())
+  const s = newScene('', text ? markupToDoc(text) : undefined)
+  await writeScene(d.dir, s)
+  const ch = newChapter(typeof a.title === 'string' ? a.title.trim() : mi.title(info), [s])
+  ch.kind = 'unnumbered'
+  ch.matter = mi.kind
+  const at = matterIndex(d.project.binder, mi.kind)
+  d.project.binder.splice(at, 0, ch)
+  d.project.updated = now()
+  await writeProject(d.dir, d.project)
+  return `Added the ${mi.label.toLowerCase()} as section ${at + 1} (scene ${at + 1}.1, id ${s.id})${a.text?.trim() || !text ? '' : ', with starter text to replace'}. Chapter references after it have moved up by one.`
+}
+
+/** Move a chapter (or front or back matter) to another place in the book. */
+export async function moveChapter(a: { chapter: string; after: number; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const ch = findChapter(d, a.chapter)
+  const b = d.project.binder
+  b.splice(b.indexOf(ch), 1)
+  const at = Math.max(0, Math.min(b.length, Math.trunc(a.after)))
+  b.splice(at, 0, ch)
+  d.project.updated = now()
+  await writeProject(d.dir, d.project)
+  return `Moved ${chapterName(d, ch)} to position ${at + 1}. Run get_outline again: chapter numbers and scene references may have changed.`
+}
+
+/** Move a scene within its chapter or into another chapter. A chapter left with no scenes stays, empty. */
+export async function moveScene(a: { scene: string; chapter?: string; after?: number; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const { ch, scene, index } = findScene(d, a.scene)
+  const to = a.chapter ? findChapter(d, a.chapter) : ch
+  ch.scenes.splice(index, 1)
+  const at = typeof a.after === 'number' ? Math.max(0, Math.min(to.scenes.length, Math.trunc(a.after))) : to.scenes.length
+  to.scenes.splice(at, 0, { id: scene.id })
+  d.project.updated = now()
+  await writeProject(d.dir, d.project)
+  const left = ch !== to && !ch.scenes.length ? ` ${chapterName(d, ch)} now has no scenes; the writer can remove it in the app.` : ''
+  return `Moved the scene to ${refOf(d.project.binder, scene.id)}.${left} Other scene references may have changed; run get_outline again.`
+}
+
+/* ---------- planning labels ---------- */
+
+export async function createLabel(a: { name: string; color?: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const name = a.name.trim()
+  if (!name) throw new Error('The label needs a name.')
+  const labels = (d.project.labels ??= [])
+  const dup = labels.find((l) => l.name.toLowerCase() === name.toLowerCase())
+  if (dup) return `The book already has the label “${dup.name}”.`
+  if (a.color && !/^#[0-9a-f]{6}$/i.test(a.color)) throw new Error('Colour must be #rrggbb, e.g. #3b6fb6.')
+  const color = a.color?.toLowerCase() || LABEL_COLORS[labels.length % LABEL_COLORS.length]
+  labels.push({ id: newId(), name, color })
+  d.project.updated = now()
+  await writeProject(d.dir, d.project)
+  return `Added the label “${name}” (${color}). Use update_scene_info to put it on scenes.`
+}
+
+/* ---------- writing goals ---------- */
+
+export async function goalsTool(a: { days?: number; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const p = d.project
+  const g = p.goals
+  const total = Object.values(d.scenes).reduce((n, s) => n + sceneWords(s), 0)
+  const n = (v: number): string => v.toLocaleString('en-US')
+  const today = dayKey()
+  const L = [`Writing goals for “${p.title}” (today is ${today})`, '']
+  L.push(`Manuscript: ${n(total)} words${p.target ? ` of ${n(p.target)} (${Math.min(100, Math.round((total / p.target) * 100))}%)` : ', no word goal set'}.`)
+  L.push(`Daily goal: ${g.daily ? n(g.daily) + ' words' : 'none'}. Session goal: ${g.session ? n(g.session) + ' words' : 'none'}. Deadline: ${g.deadline || 'none'}.`)
+  const pc = pace(g, p.target, total, today)
+  if (pc) L.push(pc.daysLeft > 0 ? `Pace: ${n(pc.remaining)} words to go in ${pc.daysLeft} day${pc.daysLeft === 1 ? '' : 's'}, ${n(pc.perDay)} a day.` : `The deadline has passed with ${n(pc.remaining)} words to go.`)
+  const goal = dailyTarget(g, p.target, total, today)
+  const st = streak(g, today, goal)
+  L.push(`Streak: ${st} day${st === 1 ? '' : 's'} ${goal ? `meeting the ${n(goal)}-word daily goal` : 'writing'}.`)
+  const days = Math.max(1, Math.min(60, Math.trunc(a.days ?? 14)))
+  L.push('', `The writer's own words a day (not counting text added by assistants or imports), last ${days} days:`)
+  for (const h of history(g, today, days)) L.push(`- ${h.day}: ${n(h.words)}${goal && h.words >= goal ? ' ✓' : ''}`)
+  L.push('', 'The writer sets goals in the app (Goals panel). The app saves today’s count about once a minute, so the latest typing may not show yet.')
+  return L.join('\n')
+}
+
+/* ---------- series plot ---------- */
+
+export async function updateSeriesTool(a: {
+  arc?: string
+  append_arc?: string
+  add_threads?: {
+    title: string
+    status?: 'open' | 'resolved'
+    notes?: string
+  }[]
+  update_threads?: {
+    thread: string
+    title?: string
+    status?: 'open' | 'resolved'
+    notes?: string
+    append_notes?: string
+  }[]
+  book?: string
+}): Promise<string> {
+  const d = await load(a.book)
+  const s = d.series
+  if (!s) throw new Error(d.project.leftSeries ? `“${d.project.title}” has left its series; the plot it kept is read-only.` : `“${d.project.title}” isn’t part of a series.`)
+  if (s.problem) throw new Error(s.problem)
+  let arc = s.arc
+  const threads: PlotThread[] = s.threads.map((t) => ({ ...t }))
+  const done: string[] = []
+  if (typeof a.arc === 'string') {
+    arc = a.arc.trim()
+    done.push('series plot')
+  }
+  if (a.append_arc?.trim()) {
+    arc = arc.trim() ? `${arc.trim()}\n\n${a.append_arc.trim()}` : a.append_arc.trim()
+    done.push('addition to the series plot')
+  }
+  for (const u of a.update_threads ?? []) {
+    const q = u.thread.trim().toLowerCase()
+    const t = threads.find((x) => x.id === u.thread.trim()) || threads.find((x) => x.title.toLowerCase() === q)
+    if (!t) throw new Error(`No plot thread “${u.thread}”. Use an id or title from read_series.`)
+    if (typeof u.title === 'string' && u.title.trim()) t.title = u.title.trim()
+    if (u.status) t.status = u.status
+    if (typeof u.notes === 'string') t.notes = u.notes.trim()
+    if (u.append_notes?.trim()) t.notes = t.notes.trim() ? `${t.notes.trim()}\n\n${u.append_notes.trim()}` : u.append_notes.trim()
+    done.push(`thread “${t.title}”`)
+  }
+  for (const n of a.add_threads ?? []) {
+    if (!n.title?.trim()) throw new Error('A new plot thread needs a title.')
+    const t = newThread(n.title.trim(), d.project.id)
+    if (n.status) t.status = n.status
+    t.notes = n.notes?.trim() || ''
+    threads.push(t)
+    done.push(`new thread “${t.title}” (id ${t.id})`)
+  }
+  if (!done.length) throw new Error('Nothing to change: give arc, append_arc, add_threads or update_threads.')
+  await writeSeriesInfo(d.dir, { title: s.title, arc, threads })
+  return `Saved in the series “${s.title}”, shared with all its books: ${done.join(', ')}.`
 }

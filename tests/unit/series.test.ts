@@ -143,6 +143,23 @@ describe('series', () => {
     expect(readdirSync(path.join(sdir, 'research')).filter((n) => n.endsWith('.json'))).toHaveLength(2)
   })
 
+  it('lets an AI assistant change the series plot and threads, for every book', async () => {
+    const { book, sdir, chars } = await setup()
+    await join(book, sdir, [chars])
+    process.env.GALLEY_BOOK = book
+    process.env.GALLEY_USERDATA = path.join(sdir, 'none')
+    const B = await import('../../src/mcp/book')
+    await B.updateSeriesTool({ arc: 'Hawk hunts the Collector.', add_threads: [{ title: 'Who is the Collector?' }], book })
+    await B.updateSeriesTool({ append_arc: 'Book 3 ends it.', update_threads: [{ thread: 'who is the collector?', status: 'resolved', append_notes: 'Revealed in book 3.' }], book })
+    const s = migrateSeries(json(path.join(sdir, 'series.json')))
+    expect(s.arc).toBe('Hawk hunts the Collector.\n\nBook 3 ends it.')
+    expect(s.threads).toMatchObject([{ title: 'Who is the Collector?', status: 'resolved', notes: 'Revealed in book 3.' }])
+    expect(s.threads[0].book).toBe(s.books[0].id)
+    expect(await B.readSeriesTool(book)).toContain(`id ${s.threads[0].id}`)
+    await expect(B.updateSeriesTool({ update_threads: [{ thread: 'nope' }], book })).rejects.toThrow(/No plot thread/)
+    await expect(B.updateSeriesTool({ book })).rejects.toThrow(/Nothing to change/)
+  })
+
   it('opens a book whose series folder is missing, with only its own lists, and saves it safely', async () => {
     const { root, book, sdir, chars } = await setup()
     await join(book, sdir, [chars])
