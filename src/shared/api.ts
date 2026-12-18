@@ -3,6 +3,7 @@
 // native dialogs or the recent-books list kept by the main process.
 import type { CaseFile, GlossaryEntry, GlossaryList, ProjectData, ProjectFile, SceneFile, SeriesView, Snapshot, SnapshotInfo, PlotThread, SeriesLink } from '../core/model'
 import type { AiConnection, AiOptions } from './aiapps'
+import type { PlanDoc } from '../core/planning'
 
 export interface OpenedProject extends ProjectData {
   path: string
@@ -50,6 +51,8 @@ export type ExternalChange =
   | { kind: 'entry'; id: string; value: GlossaryEntry }
   | { kind: 'case'; id: string; value: CaseFile }
   | { kind: 'snapshot'; id: string; value?: undefined }
+  /** A chapter's plan, or the book's (planning/<id>.json). */
+  | { kind: 'plan'; id: string; value: PlanDoc }
   /** series.json changed: its plot, books or shared lists (`lists`: the shared lists now). */
   | { kind: 'series'; id: ''; value: SeriesView; lists: GlossaryList[] }
 
@@ -73,6 +76,7 @@ export type MenuAction =
   | 'view-both'
   | 'view-pages'
   | 'view-plan'
+  | 'chapter-plan'
   | 'add-note'
   | 'backup'
   | 'restore'
@@ -110,6 +114,9 @@ export interface GalleyApi {
   trashEntry(id: string): Promise<void>
   writeCase(c: CaseFile): Promise<void>
   trashCase(id: string): Promise<void>
+  /** The open book's chapter plans and book plan, by id. */
+  readPlans(): Promise<Record<string, PlanDoc>>
+  writePlan(p: PlanDoc): Promise<void>
   showProjectFolder(): Promise<void>
   /** A draft to import: text files as text, Word files as bytes. */
   /** Ask for a picture, copy it into the book's images folder, and return its new name and bytes. */

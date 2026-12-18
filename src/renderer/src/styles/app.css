@@ -109,6 +109,51 @@ body.quiet .app .binder.peeking{opacity:1}
 .row.scn.todo .nm{font-style:italic}
 .sinfo select,.sinfo input[type=text]{font-size:12px!important;min-height:26px;max-width:180px}
 .app.chview .sinfo{display:none}
+/* Structure: chapters and scenes planned as an outline, before they're written */
+.struct{max-width:860px;margin:0 auto;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px 18px 18px}
+.struct .shint{font-size:12px;color:var(--mute);margin:0 0 10px}
+.sline{display:flex;align-items:flex-start;gap:8px;padding:3px 0}
+.sline .snum{flex:none;width:92px;font-size:12px;color:var(--mute);padding-top:7px;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sline.sch{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+.sline.sch:first-of-type{border-top:0;margin-top:0}
+.sline.sch .snum{color:var(--ink);font-weight:600}
+.sline.ssc{padding-left:40px}
+.sline.ssc .snum{width:52px}
+.sline textarea{flex:1;min-width:0;box-sizing:border-box;resize:none;overflow:hidden;font:15px/1.45 var(--ui);border:1px solid transparent;background:none;border-radius:6px;padding:5px 7px;color:var(--ink)}
+.sline.sch textarea{font-weight:600}
+.sline textarea:focus{border-color:var(--line);background:var(--soft);outline:none}
+.sline textarea::placeholder{color:var(--mute);font-weight:400;font-style:italic}
+.sline input.stitle{flex:0 1 170px;min-width:60px;font-size:13px;min-height:30px;border:1px solid transparent;background:none;border-radius:6px;padding:0 6px;color:var(--ink)}
+.sline input.stitle:focus{border-color:var(--line);background:var(--soft);outline:none}
+.sline .sside{flex:none;display:flex;align-items:center;gap:6px;padding-top:3px}
+.sline .sside button{font-size:12px;min-height:26px;padding:0 8px}
+.sline .sdoc.has{border-color:var(--acc);color:var(--acc)}
+.sline .wc{font-size:12px;color:var(--mute);min-width:46px;text-align:right;font-variant-numeric:tabular-nums}
+.sline .sst{font-size:11px;color:var(--mute);border:1px dashed var(--line);border-radius:10px;padding:1px 7px;white-space:nowrap}
+.sline .sst.w{border-style:solid}
+.struct .sadd{margin-top:12px;display:flex;gap:6px}
+/* The chapter plan, beside the text */
+.setup.cplan{z-index:15;top:var(--barh,46px);box-shadow:none;transition:none;width:min(420px,100%)}
+body.cplanon .app,body.cplanon .foot,body.cplanon .plan{margin-right:min(420px,100%)}
+.cplwhich{font-weight:600;margin:6px 0 0;font-size:14px}
+.cplan textarea#cplsum{width:100%;box-sizing:border-box;resize:none;font:14px/1.4 var(--ui)}
+.cpltools{display:flex;gap:4px;align-items:center;margin:10px 0 6px;flex-wrap:wrap}
+.cpltools select{font-size:13px;min-height:28px}
+.cpltools button{min-width:30px;min-height:28px;padding:0 6px}
+.cpled .ProseMirror{min-height:45vh;background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font:15px/1.5 var(--ui);color:var(--ink);outline:none;white-space:pre-wrap;word-wrap:break-word}
+.cpled .ProseMirror:focus{border-color:var(--acc)}
+.cpled .ProseMirror p{margin:0 0 .45em}
+.cpled .ProseMirror h2{font-size:1.08em;margin:.8em 0 .35em}
+.cpled .ProseMirror blockquote{margin:.4em 1em;color:var(--mute)}
+.cpled .ProseMirror p:is(.ul,.ol){padding-left:1.6em;position:relative;margin:0 0 .2em}
+.cpled .ProseMirror p.ul::before{content:"•";position:absolute;left:.5em}
+.cpled .ProseMirror > :not(.ol){counter-reset:ol}
+.cpled .ProseMirror p.ol{counter-increment:ol}
+.cpled .ProseMirror p.ol::before{content:counter(ol) ".";position:absolute;left:0;width:1.2em;text-align:right}
+/* A scene that has a plan but no words yet shows its plan, greyed, where the text will go */
+#ed .ProseMirror p.ghost::before{content:attr(data-ghost);color:var(--mute);font-style:italic;pointer-events:none;position:absolute;left:0;right:0;top:0;text-indent:0;text-align:left;white-space:pre-wrap}
+#ed .ProseMirror p.ghost{position:relative}
+@media(max-width:900px){body.cplanon .app,body.cplanon .foot,body.cplanon .plan{margin-right:0}.setup.cplan{box-shadow:-8px 0 30px rgba(0,0,0,.14)}}
 /* ---------- end of Plan view ---------- */
 .row .tw{width:20px;min-width:20px;min-height:20px;padding:0;border-radius:4px;color:var(--mute)}
 .row .del{min-width:26px;min-height:26px;padding:0;color:var(--mute);display:none}

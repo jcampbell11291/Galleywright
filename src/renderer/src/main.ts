@@ -77,6 +77,9 @@ import { parseImportFile } from '../../core/import'
 import { MATTER, matterIndex, matterInfo, type MatterKind } from '../../core/model'
 import { markupToDoc } from '../../editor/textops'
 import { initPlan } from './plan'
+import { initChapterPlan } from './chplan'
+import { loadPlans, onPlans, planFromOutside, savePlans, summaryOf } from './plans'
+import { blankDoc, ghostKey, ghostPlugin } from '../../editor/ghost'
 import type { NotePlace } from '../../layout/blocks'
 import { STATUSES, type SceneStatus } from '../../core/model'
 
@@ -107,6 +110,17 @@ const gPlugin = glossaryPlugin(
 )
 const pPlugin = proofPlugin()
 const fPlugin = findPlugin()
+/** What an empty scene shows, greyed, until it is written: its plan, or for a chapter's first scene the chapter's. */
+const ghPlugin = ghostPlugin(() => {
+  const sc = data && cur.scene ? data.scenes[cur.scene] : undefined
+  if (!sc || sc.unreadable || chapterView) return ''
+  if (sc.synopsis?.trim()) return sc.synopsis.trim()
+  const ch = chapterOf(cur.chapter)
+  return ch && ch.scenes[0]?.id === sc.id ? summaryOf(ch.id) : ''
+})
+const refreshGhost = (): void => {
+  if (view && cur.scene) view.dispatch(view.state.tr.setMeta(ghostKey, 1).setMeta('addToHistory', false))
+}
 const proofer = new Proofer(new ProofWorker() as never, () => (cur.scene ? view : null))
 proofer.onError = (m) => console.warn('Spell check:', m)
 proofer.enabled = localStorage.getItem('galley:proof') !== 'off'
@@ -408,7 +422,7 @@ function redoAny(): void {
 }
 const inField = (el: EventTarget | null): boolean => {
   const e = el as HTMLElement | null
-  return !!e && (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA' || e.tagName === 'SELECT' || !!e.closest?.('dialog'))
+  return !!e && (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA' || e.tagName === 'SELECT' || !!e.closest?.('dialog,[data-ownundo]'))
 }
 // Undo keys: text fields keep their own undo; everywhere else (the scene text,
 // the sidebar, the pages) gets the combined undo.
@@ -595,6 +609,13 @@ function mountEditor(): void {
       if (tr.docChanged) {
         const sc = data.scenes[cur.scene]
         sc.doc = next.doc.toJSON() as DocJSON
+        // A planned scene's first words make it a first draft.
+        if (sc.status === 'outline' && blankDoc(prev) && !blankDoc(next) && !tr.getMeta('external') && !historyOp) {
+          sc.status = 'draft'
+          syncSceneInfo(sc)
+          renderTree()
+          if (plan.isOpen()) plan.render()
+        }
         // A change Claude made is already on disk; anything else needs saving.
         if (!tr.getMeta('external')) {
           sc.updated = new Date().toISOString()
@@ -832,12 +853,13 @@ function openScene(sceneId: string, block?: number): void {
   if (chapterView) setChapterView('')
   let st = states.get(sceneId)
   if (!st) {
-    st = makeState(data.scenes[sceneId].doc, [gPlugin, pPlugin, fPlugin])
+    st = makeState(data.scenes[sceneId].doc, [gPlugin, pPlugin, fPlugin, ghPlugin])
     states.set(sceneId, st)
   }
   view.updateState(st)
   if (glossaryKey.getState(view.state)?.matcher !== matcher) view.dispatch(view.state.tr.setMeta(glossaryKey, matcher))
   syncSceneHead()
+  if (chapterPlan.isOpen()) chapterPlan.render()
   proofer.schedule(50)
   activeComment = ''
   renderRail()
@@ -953,7 +975,7 @@ const plan = initPlan({
     dirtyScenes.add(id)
     scheduleSave()
     renderTree()
-    if (id === cur.scene && data?.scenes[id]) syncSceneInfo(data.scenes[id])
+    if (id === cur.scene && data?.scenes[id]) (syncSceneInfo(data.scenes[id]), refreshGhost())
   },
   projectChanged: () => {
     projectChanged()
@@ -968,8 +990,49 @@ const plan = initPlan({
   chapterName: (ch) => chapterName(ch),
   povNames: characterNames,
   esc,
+  toast: (t) => toast(t),
+  newScene: (status) => {
+    const ref = addSceneFile()
+    data!.scenes[ref.id].status = status
+    return ref
+  },
+  dropScene: (id) => {
+    dirtyScenes.delete(id)
+    states.delete(id)
+    delete data!.scenes[id]
+    void api.trashScene(id).catch(fail('Couldn’t move a scene to trash'))
+  },
+  chapterChanged: () => {
+    projectChanged()
+    renderTree()
+    syncSceneHead()
+    schedule()
+  },
+  openChapterPlan: (id) => chapterPlan.open(id),
+  undoStructure: (redoIt) => (redoIt ? redoStruct() : undoStruct())
+})
+/** Chapters that get a plan: the story's, with prologue and epilogue, not the title page and the like. */
+const planChapters = (): ChapterEntry[] => (data ? P().binder.filter((ch) => !ch.matter || ch.matter === 'prologue' || ch.matter === 'epilogue') : [])
+const chapterPlan = initChapterPlan({
+  data: () => data,
+  currentChapter: () => cur.chapter,
+  chapterName: (ch) => chapterName(ch),
+  planChapters,
+  layout: () => schedule(50),
+  // A pinned Reference panel steps aside (and stays pinned for next time).
+  closeOthers: () => panel('refp', false),
+  esc,
   toast: (t) => toast(t)
 })
+onPlans((id, outside) => {
+  refreshGhost()
+  if (outside && plan.isOpen()) plan.render()
+})
+$('#chplanb').onclick = (): void => {
+  if (chapterPlan.isOpen() && !chapterView) return chapterPlan.close()
+  chapterPlan.open(chapterView || cur.chapter)
+  chapterPlan.focusText()
+}
 function syncSceneInfo(sc: SceneFile): void {
   const opt = (v: string, t: string, cur: string): string => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`
   $('#sstatus').innerHTML = STATUSES.map((s) => opt(s.id, s.label, sc.status)).join('')
@@ -1006,7 +1069,7 @@ function togglePlan(): void {
 }
 $('#bplan').onclick = (): void => togglePlan()
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && plan.isOpen() && !document.querySelector('dialog[open]') && !$('.setup.open')) plan.close()
+  if (e.key === 'Escape' && plan.isOpen() && !document.querySelector('dialog[open]') && !$('.setup.open:not(#cplp)')) plan.close()
 })
 
 for (const id of ['#ctitle', '#cslug', '#chead', '#stitle', '#spov']) {
@@ -1744,10 +1807,12 @@ function setRefPin(on: boolean): void {
   $('#rpin').setAttribute('aria-pressed', String(on))
   $('#rpin').textContent = on ? 'Unpin' : 'Pin'
   localStorage.setItem('galley:refpin', on ? '1' : '')
+  if (on && chapterPlan.isOpen()) chapterPlan.close()
   if (on) panel('refp', true)
   schedule(50)
 }
 function showRef(): void {
+  if (chapterPlan.isOpen()) chapterPlan.close()
   if (!refOpen()) {
     closePanels()
     panel('refp', true)
@@ -2777,6 +2842,10 @@ async function onExternal(c: ExternalChange): Promise<void> {
   if (!data) return
   const d = data
   // An earlier structural undo could otherwise remove what the assistant added.
+  if (c.kind === 'plan') {
+    if (!planFromOutside(c.value)) toast('An assistant changed a chapter plan while you were typing in it. Your version stays and is saved over it.')
+    return
+  }
   if (c.kind !== 'scene' && c.kind !== 'snapshot') {
     structUndo.length = 0
     structRedo.length = 0
@@ -2937,7 +3006,10 @@ async function saveNow(): Promise<boolean> {
   return !unsaved()
 }
 // Before the window closes: null means all saved; otherwise the main process asks before closing.
-api.onFlush(async () => ((await saveNow()) ? null : saveError || 'Some changes haven’t been saved yet.'))
+api.onFlush(async () => {
+  const plansLeft = await savePlans()
+  return (await saveNow()) ? plansLeft || null : saveError || 'Some changes haven’t been saved yet.'
+})
 
 /* ---------- opening books ---------- */
 
@@ -2974,6 +3046,7 @@ function load(o: OpenedProject): void {
   const bad = Object.keys(unreadable).length
   if (bad) toast(`${bad} scene file(s) couldn’t be read. They are shown locked, in their places, and won’t be saved over.`)
   backups = keepOriginals().catch((e) => fail('Couldn’t check the scenes')(e))
+  void loadPlans()
   $('#welcome').hidden = true
   $('#fwhere').textContent = `Saved automatically to ${o.path}`
   syncForm()
@@ -3955,6 +4028,8 @@ api.onMenu((a: MenuAction) => {
       return (setMode('pages'), projectChanged())
     case 'view-plan':
       return togglePlan()
+    case 'chapter-plan':
+      return $('#chplanb').click()
     case 'toggle-binder':
       return (setBinder(!P().view.binder), projectChanged())
     case 'add-chapter':

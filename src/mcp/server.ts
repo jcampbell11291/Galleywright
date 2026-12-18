@@ -97,8 +97,8 @@ export function makeServer(): McpServer {
     'create_chapter',
     {
       title: 'Add a chapter',
-      description: 'Add a new chapter with one scene.',
-      inputSchema: { title: z.string().optional(), slug: z.string().optional().describe('Time and place line, e.g. "Foggy Bottom · Tuesday · 11:42 p.m."'), text: z.string().optional(), after: z.number().int().optional().describe('Put it after this many chapters. Default: at the end.'), book },
+      description: 'Add a new chapter with one scene. Without text, the scene is planned (status outline), as in the app’s Structure view.',
+      inputSchema: { title: z.string().optional(), slug: z.string().optional().describe('Time and place line, e.g. "Foggy Bottom · Tuesday · 11:42 p.m."'), text: z.string().optional(), summary: z.string().optional().describe('What happens in the chapter: its line in the structure outline (see write_plan).'), after: z.number().int().optional().describe('Put it after this many chapters. Default: at the end.'), book },
       annotations: WR
     },
     run(B.createChapter)
@@ -124,6 +124,17 @@ export function makeServer(): McpServer {
       annotations: WR
     },
     run(B.updateSceneInfo)
+  )
+  s.registerTool('read_plan', { title: 'Read a chapter plan', description: 'A chapter’s plan (or the whole book’s): its summary and its planning document, which the writer keeps apart from the manuscript (beats, research, questions). Never printed.', inputSchema: { chapter: z.string().describe('Chapter position from get_outline (1, 2, 3…), chapter id, or "book" for the whole book’s plan.'), book }, annotations: RO }, run(B.readPlanTool))
+  s.registerTool(
+    'write_plan',
+    {
+      title: 'Plan a chapter',
+      description: 'Set a chapter’s plan (or the whole book’s): summary is its line in the structure outline; text replaces the planning document (the old one is kept in the book’s trash folder); append adds to the end of it. Uses the same markup as scenes. Does not touch the manuscript. To plan scenes, use update_scene_info; to add planned chapters or scenes, create_chapter and create_scene.',
+      inputSchema: { chapter: z.string().describe('Chapter position from get_outline, chapter id, or "book".'), summary: z.string().optional(), text: z.string().optional(), append: z.string().optional(), book },
+      annotations: WR
+    },
+    run(B.writePlanTool)
   )
   s.registerTool('take_snapshot', { title: 'Snapshot a scene', description: 'Save a copy of a scene’s current text.', inputSchema: { scene: sceneRef, name: z.string().optional(), book }, annotations: WR }, run(B.snapshot))
   s.registerTool('list_snapshots', { title: 'List snapshots', description: 'Saved copies of a scene.', inputSchema: { scene: sceneRef, book }, annotations: RO }, run(B.snapshots))

@@ -7,6 +7,7 @@
 //     research/<id>.json      glossary entries (characters, places, terms…)
 //     research/cases/<id>.json  case files
 //     snapshots/<scene>/<id>.json  saved copies of a scene's text
+//     planning/<chapter>.json  a chapter's plan (and _book.json, the book's); never printed
 //     trash/<id>.json         scenes and entries that were deleted
 //
 // A book in a series also reads and writes its series folder (see SeriesFile in
@@ -36,6 +37,7 @@ import {
   type SnapshotInfo
 } from '../core/model'
 import type { OpenedProject } from '../shared/api'
+import { isPlanId, migratePlan, type PlanDoc } from '../core/planning'
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
@@ -580,4 +582,39 @@ export async function listImages(dir: string): Promise<{ name: string; data: Uin
     }
   }
   return out
+}
+
+/* ---------- planning ---------- */
+
+const planFile = (root: string, id: string): string => {
+  if (!isPlanId(id)) throw new Error('Bad plan id')
+  return path.join(root, 'planning', id + '.json')
+}
+
+/** Every chapter plan and the book plan (planning/<id>.json). One that can't be read is left out and left alone. */
+export async function readPlans(dir: string, problems: string[] = []): Promise<Record<string, PlanDoc>> {
+  const out: Record<string, PlanDoc> = {}
+  let names: string[] = []
+  try {
+    names = await fs.readdir(path.join(dir, 'planning'))
+  } catch {
+    return out // no plans yet
+  }
+  for (const n of names) {
+    const id = n.replace(/\.json$/, '')
+    if (!n.endsWith('.json') || !isPlanId(id)) continue
+    try {
+      out[id] = migratePlan(JSON.parse(await fs.readFile(planFile(dir, id), 'utf8')), id)
+    } catch (e) {
+      problems.push(`plan ${id} could not be read (${(e as Error).message})`)
+    }
+  }
+  return out
+}
+
+export async function writePlan(dir: string, p: PlanDoc): Promise<void> {
+  await assertBook(dir)
+  const clean = migratePlan(p, p.id)
+  await fs.mkdir(path.join(dir, 'planning'), { recursive: true })
+  await writeBookFile(planFile(dir, clean.id), JSON.stringify(clean, null, 1))
 }
