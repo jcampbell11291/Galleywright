@@ -273,12 +273,12 @@ export interface ProjectFile {
   title: string
   author: string
   target: number
-  /** The ebook's cover: a file name in the book's images folder. */
-  cover?: string
   settings: BookSettings
   view: ViewState
   binder: ChapterEntry[]
   glossaries: GlossaryList[]
+  /** The ebook's cover: a file name in the book's images folder. */
+  cover?: string
   /** Words this book's spell check accepts (added with "Add to dictionary"). */
   dictionary: string[]
   /** Set when the book is part of a series. */
@@ -571,7 +571,6 @@ export function migrateProject(raw: unknown): ProjectFile {
     title: typeof p.title === 'string' ? p.title : 'Untitled book',
     author: typeof p.author === 'string' ? p.author : '',
     target: typeof p.target === 'number' ? p.target : 0,
-    ...(typeof p.cover === 'string' && IMAGE_RE.test(p.cover) ? { cover: p.cover } : {}),
     settings: cleanSettings(p.settings),
     view: cleanView(p.view),
     binder: binder
@@ -587,6 +586,7 @@ export function migrateProject(raw: unknown): ProjectFile {
         scenes: Array.isArray(c.scenes) ? c.scenes.filter((s) => s && ID_RE.test(String(s.id))).map((s) => ({ id: s.id })) : []
       })),
     glossaries: cleanLists(p.glossaries) ?? defaultGlossaries(),
+    ...(typeof p.cover === 'string' && IMAGE_RE.test(p.cover) ? { cover: p.cover } : {}),
     dictionary: Array.isArray(p.dictionary) ? p.dictionary.filter((w): w is string => typeof w === 'string' && !!w.trim()).slice(0, 20000) : [],
     ...(cleanLink(p.series) ? { series: cleanLink(p.series) } : {}),
     created: typeof p.created === 'string' ? p.created : now(),
