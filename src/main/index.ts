@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Readable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import type { ExportKind } from '../shared/api'
 import {
   APP_NAME,
   ID_RE,
@@ -26,7 +27,6 @@ import {
 } from '../core/model'
 import { lmStudioLink, mergeGeminiSettings, type AiConnection, type AiOptions } from '../shared/aiapps'
 import type { BookLibrary, ExternalChange, MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
-import type { ExportKind } from '../shared/api'
 import {
   assertBook,
   backupScene,
