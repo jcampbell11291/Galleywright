@@ -25,7 +25,8 @@ import {
   type Snapshot
 } from '../core/model'
 import { lmStudioLink, mergeGeminiSettings, type AiConnection, type AiOptions } from '../shared/aiapps'
-import type { BookLibrary, ExportKind, ExternalChange, MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
+import type { BookLibrary, ExternalChange, MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
+import type { ExportKind } from '../shared/api'
 import {
   assertBook,
   backupScene,
