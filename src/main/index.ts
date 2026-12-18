@@ -25,7 +25,7 @@ import {
   type Snapshot
 } from '../core/model'
 import { lmStudioLink, mergeGeminiSettings, type AiConnection, type AiOptions } from '../shared/aiapps'
-import type { BookLibrary, ExternalChange, MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
+import type { BookLibrary, ExportKind, ExternalChange, MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
 import {
   assertBook,
   backupScene,
@@ -352,6 +352,7 @@ function buildMenu(): void {
         { type: 'separator' },
         { label: 'Export PDF…', accelerator: 'CmdOrCtrl+P', click: send('export-pdf') },
         { label: 'Export Word (.docx)…', click: send('export-docx') },
+        { label: 'Export ebook (.epub)…', click: send('export-epub') },
         { label: 'Export plain text…', click: send('export-text') },
         { label: 'Export standard manuscript (.docx)…', click: send('export-manuscript') },
         { type: 'separator' },
@@ -431,13 +432,14 @@ function buildMenu(): void {
 
 /* ---------- dialogs ---------- */
 
-const FILTERS: Record<'docx' | 'txt' | 'pdf', Electron.FileFilter[]> = {
+const FILTERS: Record<ExportKind, Electron.FileFilter[]> = {
   docx: [{ name: 'Word document', extensions: ['docx'] }],
   txt: [{ name: 'Plain text', extensions: ['txt'] }],
-  pdf: [{ name: 'PDF', extensions: ['pdf'] }]
+  pdf: [{ name: 'PDF', extensions: ['pdf'] }],
+  epub: [{ name: 'EPUB ebook', extensions: ['epub'] }]
 }
 
-async function askSavePath(defaultName: string, kind: 'docx' | 'txt' | 'pdf'): Promise<string | null> {
+async function askSavePath(defaultName: string, kind: ExportKind): Promise<string | null> {
   if (testDir) return path.join(testDir, defaultName)
   const base = projectDir ? path.dirname(projectDir) : app.getPath('documents')
   const r = await dialog.showSaveDialog(win!, { defaultPath: path.join(base, defaultName), filters: FILTERS[kind] })
@@ -771,7 +773,7 @@ function handlers(): void {
     return { name: path.basename(p), text: await fs.readFile(p, 'utf8') }
   })
 
-  ipcMain.handle('file:save-export', async (_e, name: string, kind: 'docx' | 'txt' | 'pdf', data: Uint8Array | string) => {
+  ipcMain.handle('file:save-export', async (_e, name: string, kind: ExportKind, data: Uint8Array | string) => {
     if (!(kind in FILTERS)) throw new Error('Unknown export type')
     const p = await askSavePath(safeName(name.replace(/\.[a-z]+$/i, '')) + '.' + kind, kind)
     if (!p) return null

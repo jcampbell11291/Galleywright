@@ -66,6 +66,7 @@ import { glossaryKey, glossaryPlugin, makeMatcher, type GlossaryMatcher } from '
 import { bookBlocks, type BlockRef } from '../../layout/blocks'
 import { bookVars, paginate, type Page } from '../../layout/paginate'
 import { buildDocx, buildText } from '../../export/docx'
+import { buildEpub } from '../../export/epub'
 import { buildManuscript, DEFAULT_MS, type ManuscriptInfo } from '../../export/manuscript'
 import { compareParas, diffStats } from '../../core/diff'
 import type { ExternalChange, MenuAction, OpenedProject } from '../../shared/api'
@@ -3114,6 +3115,18 @@ async function exportText(sc = exportScope()): Promise<void> {
     fail('Text export failed')(e)
   }
 }
+async function exportEpub(sc = exportScope()): Promise<void> {
+  if (!data) return
+  status('Making ebook…')
+  try {
+    const bytes = await buildEpub({ blocks: scopedBlocks(sc), settings: S(), title: exportName(sc), author: P().author, id: P().id + (sc.name ? '-' + sc.name.replace(/[^A-Za-z0-9]+/g, '-') : '') })
+    const p = await api.saveExport(exportName(sc), 'epub', bytes)
+    status(p ? 'Exported ' + p.split(/[\\/]/).pop() : 'Export cancelled')
+  } catch (e) {
+    fail('Ebook export failed')(e)
+  }
+}
+$('#xepub').onclick = (): void => void exportEpub()
 $('#xpdf').onclick = (): void => void exportPdf()
 $('#xdocx').onclick = (): void => void exportDocx()
 $('#xtxt').onclick = (): void => void exportText()
@@ -3531,6 +3544,8 @@ api.onMenu((a: MenuAction) => {
       return void exportDocx(WHOLE_BOOK)
     case 'export-text':
       return void exportText(WHOLE_BOOK)
+    case 'export-epub':
+      return void exportEpub(WHOLE_BOOK)
     case 'find':
       return openFind(false)
     case 'replace':
@@ -3586,6 +3601,7 @@ if (api.testMode) (window as unknown as Record<string, unknown>).__galleyTest = 
   saveNow,
   exportPdf,
   exportDocx,
+  exportEpub,
   importDraft,
   newBook,
   splitScene,

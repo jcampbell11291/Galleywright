@@ -28,7 +28,10 @@ anyway**.
   bold, italic, underline, small caps, alignment, page breaks, smart quotes.
 - **Export**: PDF at the trim size with fonts embedded, matching the preview
   page for page; Word (.docx) with one section per chapter, mirrored margins,
-  running heads and page numbers; plain text. From the File panel you can
+  running heads and page numbers; EPUB 3 ebook (one file per chapter, a
+  title page and a table of contents; it reflows, so trim, margins and
+  running heads don't apply, and the typeface is named but not embedded);
+  plain text. From the File panel you can
   export the whole book, the chapter or scene you are in, or a run of
   chapters (numbered as in the whole book).
 - **Find and replace** across the whole book: Ctrl+F opens a small find bar
@@ -153,7 +156,7 @@ src/core/       project model, migrations, importers, text compare (no Electron)
 src/mcp/        the MCP server (stdio): Claude Desktop extension, Galleywright --mcp
 src/editor/     ProseMirror schema and commands; scene text as plain markup
 src/layout/     book blocks and pagination
-src/export/     Word, standard manuscript and plain-text export
+src/export/     Word, EPUB, standard manuscript and plain-text export
 src/renderer/   the app window and the hidden PDF window
 tests/          unit tests (Vitest) and end-to-end tests (Playwright + Electron)
 ```
@@ -166,7 +169,6 @@ paths come from native dialogs or the recent-books list.
 
 - Writing goals per day and session
 - Code signing and automatic updates
-- EPUB export
 
 ## Licence
 

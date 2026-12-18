@@ -51,6 +51,9 @@ export type ExternalChange =
   /** series.json changed: its plot, books or shared lists (`lists`: the shared lists now). */
   | { kind: 'series'; id: ''; value: SeriesView; lists: GlossaryList[] }
 
+/** File types the page can ask the main process to save. */
+export type ExportKind = 'docx' | 'txt' | 'pdf' | 'epub'
+
 export type MenuAction =
   | 'new'
   | 'open'
@@ -59,6 +62,7 @@ export type MenuAction =
   | 'export-pdf'
   | 'export-docx'
   | 'export-text'
+  | 'export-epub'
   | 'find'
   | 'replace'
   | 'show-folder'
@@ -102,7 +106,7 @@ export interface GalleyApi {
   trashCase(id: string): Promise<void>
   showProjectFolder(): Promise<void>
   importFile(): Promise<{ name: string; text: string } | null>
-  saveExport(defaultName: string, kind: 'docx' | 'txt' | 'pdf', data: Uint8Array | string): Promise<string | null>
+  saveExport(defaultName: string, kind: ExportKind, data: Uint8Array | string): Promise<string | null>
   exportPdf(req: PdfRequest): Promise<string | null>
   readScene(id: string): Promise<SceneFile | null>
   listSnapshots(scene: string): Promise<SnapshotInfo[]>
