@@ -11,7 +11,8 @@
 //   [center] / [left] / [right] before any of these sets the alignment.
 //   [image 01J….png 60%] Caption    a picture at 60% of the text width
 //   [image 01J….png page] Caption   a picture on a page of its own
-// Inline: *italic*, **bold**, <u>underline</u>, ~~strike~~, <sc>small caps</sc>.
+// Inline: *italic*, **bold**, <u>underline</u>, ~~strike~~, <sc>small caps</sc>,
+// and [^The note's words] for a footnote or endnote (plain text; \] for a bracket).
 // A single line break inside a block is a line break in the text.
 // A backslash makes the next character literal: \* \< \~ \\ \[ and a leading \# or \>.
 import { Fragment, Node as PMNode, type Mark } from 'prosemirror-model'
@@ -25,7 +26,12 @@ const STYLE_TAG: Record<string, string> = { verse: 'verse', letter: 'letter', ul
 const TAG_STYLE: Record<string, string> = Object.fromEntries(Object.entries(STYLE_TAG).map(([k, v]) => [v, k]))
 const TAG_ALIGN: Record<string, string> = { center: 'c', left: 'l', right: 'r' }
 
-const escText = (t: string): string => t.replace(/[\\*~]/g, (c) => '\\' + c).replace(/<(?=\/?(u|sc)>)/g, '\\<')
+const escText = (t: string): string =>
+  t
+    .replace(/[\\*~]/g, (c) => '\\' + c)
+    .replace(/<(?=\/?(u|sc)>)/g, '\\<')
+    .replace(/\[(?=\^)/g, '\\[')
+const escNote = (t: string): string => t.replace(/\s*\n\s*/g, ' ').replace(/[\\\]]/g, (c) => '\\' + c)
 
 function inlineToMarkup(block: PMNode): string {
   let out = ''
@@ -50,7 +56,7 @@ function inlineToMarkup(block: PMNode): string {
     } else if (n.type === schema.nodes.hard_break) {
       setMarks([])
       out += '\n'
-    }
+    } else if (n.type === schema.nodes.note) out += `[^${escNote(n.attrs.text)}]`
   })
   setMarks([])
   return out
@@ -103,6 +109,21 @@ export function parseInline(src: string): PMNode[] {
       i += 2
       continue
     }
+    if (src.startsWith('[^', i)) {
+      // A note: its words run to the next unescaped ].
+      let j = i + 2
+      let t = ''
+      for (; j < src.length && src[j] !== ']'; j++) {
+        if (src[j] === '\\' && j + 1 < src.length) j++
+        t += src[j]
+      }
+      if (j < src.length) {
+        flush()
+        out.push(schema.nodes.note.create({ text: t.replace(/\s*\n\s*/g, ' ').trim() }))
+        i = j + 1
+        continue
+      }
+    }
     if (src.startsWith('**', i)) (toggle('strong'), (i += 2))
     else if (c === '*') (toggle('em'), (i += 1))
     else if (src.startsWith('~~', i)) (toggle('strike'), (i += 2))
@@ -123,7 +144,7 @@ export function parseInline(src: string): PMNode[] {
   return out
 }
 /** True if the text uses any inline markup or escapes. */
-const hasMarkup = (s: string): boolean => /[*\\~\n]|<\/?(u|sc)>/.test(s)
+const hasMarkup = (s: string): boolean => /[*\\~\n]|<\/?(u|sc)>|\[\^/.test(s)
 
 /** Strip inline markup, leaving the words as they appear on the page. */
 export const plainOf = (s: string): string => parseInline(s).map((n) => (n.isText ? n.text : '\n')).join('')

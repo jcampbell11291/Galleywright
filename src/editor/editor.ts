@@ -121,6 +121,7 @@ function inlineOf(j: unknown): DocJSON[] {
   if (!isObj(j)) return []
   if (j.type === 'text') return typeof j.text === 'string' && j.text ? [{ type: 'text', text: j.text, marks: cleanMarks(j.marks) }] : []
   if (j.type === 'hard_break') return [{ type: 'hard_break' }]
+  if (j.type === 'note') return [{ type: 'note', attrs: cleanAttrs('note', j.attrs, 'node') || { text: '' } }]
   if (typeof j.text === 'string' && j.text) return [{ type: 'text', text: j.text }]
   return Array.isArray(j.content) ? j.content.flatMap(inlineOf) : []
 }

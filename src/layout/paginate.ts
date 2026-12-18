@@ -9,6 +9,8 @@ export interface Page {
   el: HTMLElement
   body: HTMLElement
   flow: HTMLElement
+  /** Footnotes at the bottom of the page. */
+  fns: HTMLElement
   n: number
   chap: string
   opener: boolean
@@ -80,18 +82,37 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
   function newPage(): void {
     const el = document.createElement('div')
     el.className = 'page'
-    el.innerHTML = '<div class="hd"></div><div class="body"><div class="flow"></div></div><div class="ft"></div>'
+    el.innerHTML = '<div class="hd"></div><div class="body"><div class="flow"></div><div class="fns"></div></div><div class="ft"></div>'
     const n = pages.length + 1
     el.classList.add(n % 2 ? 'recto' : 'verso')
     el.dataset.n = String(n)
     stage.append(el)
     const body = el.children[1] as HTMLElement
-    pg = { el, body, flow: body.firstChild as HTMLElement, n, chap, opener: false, blank: false }
+    pg = { el, body, flow: body.firstChild as HTMLElement, fns: body.lastChild as HTMLElement, n, chap, opener: false, blank: false }
     pages.push(pg)
     markMatter()
   }
   const H = (): number => pg.body.getBoundingClientRect().height + 0.5
-  const fits = (): boolean => pg.flow.getBoundingClientRect().height <= H()
+  const fits = (): boolean => pg.flow.getBoundingClientRect().height + (pg.fns.firstChild ? pg.fns.getBoundingClientRect().height : 0) <= H()
+  const foot = S.notes === 'foot'
+  /** Put the notes that `el` refers to at the foot of the page; returns them so they can be taken back. */
+  const addNotes = (el: Element): HTMLElement[] => {
+    if (!foot) return []
+    const out: HTMLElement[] = []
+    for (const fn of Array.from(el.querySelectorAll<HTMLElement>('sup.fn[data-k]'))) {
+      const p = document.createElement('p')
+      p.className = 'fn'
+      p.dataset.k = fn.dataset.k
+      const num = document.createElement('span')
+      num.className = 'fnn'
+      num.textContent = fn.dataset.n || ''
+      p.append(num, document.createTextNode(' ' + (fn.dataset.t || '')))
+      pg.fns.append(p)
+      out.push(p)
+    }
+    return out
+  }
+  const dropNotes = (ns: HTMLElement[]): void => ns.forEach((n) => n.remove())
   const lines = (el: HTMLElement): number => {
     pg.flow.append(el)
     const v = Math.round(el.getBoundingClientRect().height / LH)
@@ -131,8 +152,10 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
     const ok = (n: number): boolean => {
       const h = head(n)
       pg.flow.append(h)
+      const ns = addNotes(h)
       const f = fits()
       h.remove()
+      dropNotes(ns)
       return f
     }
     const best = (test: (n: number) => boolean): number => {
@@ -163,12 +186,15 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
 
   function place(el: HTMLElement, split: boolean): void {
     pg.flow.append(el)
+    const ns = addNotes(el)
     if (fits()) return
     el.remove()
+    dropNotes(ns)
     if (split && (el.textContent || '').trim()) {
       const r = splitFit(el)
       if (r) {
         pg.flow.append(r[0])
+        addNotes(r[0])
         newPage()
         place(r[1], true)
         return
@@ -176,6 +202,7 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
     }
     if (!pg.flow.childElementCount) {
       pg.flow.append(el)
+      addNotes(el)
       return
     }
     // Keep headings, ornaments and epigraphs with the text that follows them.
@@ -185,8 +212,12 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
       k.remove()
       carry.unshift(k)
     }
+    // Their notes move with them.
+    const keys = new Set(carry.flatMap((c) => Array.from(c.querySelectorAll<HTMLElement>('sup.fn[data-k]')).map((f) => f.dataset.k)))
+    const moved = Array.from(pg.fns.children).filter((n) => keys.has((n as HTMLElement).dataset.k))
     newPage()
     carry.forEach((c) => pg.flow.append(c))
+    moved.forEach((n) => pg.fns.append(n))
     place(el, split)
   }
 
@@ -333,6 +364,13 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
       return
     }
     if (S.hyph) hyphenate(el)
+    if (el.classList.contains('fnote')) {
+      // An endnote: set small, with a hanging number.
+      place(el, true)
+      noind = true
+      drop = false
+      return
+    }
     if (tag === 'BLOCKQUOTE') {
       place(el, true)
       noind = true

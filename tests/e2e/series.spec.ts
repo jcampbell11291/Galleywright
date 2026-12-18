@@ -67,7 +67,8 @@ test('a book becomes the first of a series and shares its lists', async () => {
   await page.locator(`[data-slist="${terms}"]`).uncheck()
   await page.click('#dlgok')
   await expect.poll(() => J('The Hawk Files.series', 'series.json').glossaries.length).toBe(2)
-  expect(J('Chain of Custody.galley', 'project.json').glossaries.map((g: { name: string }) => g.name)).toEqual(['Terms'])
+  // project.json is saved just after series.json, so wait for it too.
+  await expect.poll(() => J('Chain of Custody.galley', 'project.json').glossaries.map((g: { name: string }) => g.name)).toEqual(['Terms'])
 })
 
 test('series plot and threads are saved in the series', async () => {

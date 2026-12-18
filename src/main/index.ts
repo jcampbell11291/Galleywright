@@ -391,6 +391,7 @@ function buildMenu(): void {
         { label: 'Add to glossary', accelerator: 'CmdOrCtrl+Shift+G', click: send('add-entry') },
         { label: 'Reference', accelerator: 'CmdOrCtrl+Shift+R', click: send('reference') },
         { label: 'Comment', accelerator: 'CmdOrCtrl+Alt+M', click: send('add-comment') },
+        { label: 'Note (footnote or endnote)', accelerator: 'CmdOrCtrl+Alt+F', click: send('add-note') },
         { type: 'separator' },
         { label: 'Take snapshot of this scene', accelerator: 'CmdOrCtrl+5', click: send('snapshot') },
         { label: 'Snapshots…', accelerator: 'CmdOrCtrl+Shift+5', click: send('snapshots') },

@@ -157,6 +157,17 @@ body.quiet .app .binder.peeking{opacity:1}
 :is(#ed,#chv) .ProseMirror > :not(.ol){counter-reset:ol}
 :is(#ed,#chv) .ProseMirror p.ol{counter-increment:ol}
 :is(#ed,#chv) .ProseMirror p.ol::before{content:counter(ol) ".";position:absolute;left:0;width:1.3em;text-align:right}
+/* A note in the editor: numbered through the scene; click it to edit the words in the note bar. */
+#ed .ProseMirror{counter-reset:fn}
+#ed .ProseMirror sup.fn{counter-increment:fn;cursor:pointer;color:var(--acc);font-family:var(--ui);font-weight:600;padding:0 .15em;border-radius:3px}
+#ed .ProseMirror sup.fn::after{content:counter(fn)}
+#ed .ProseMirror sup.fn.empty{background:var(--pink)}
+#ed .ProseMirror sup.fn.ProseMirror-selectednode{outline:2px solid var(--acc);outline-offset:1px}
+.notebar{position:sticky;bottom:8px;z-index:4;display:flex;gap:8px;align-items:flex-start;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.14);padding:8px;margin:8px 0;font-size:13px}
+.notebar[hidden]{display:none}
+.notebar textarea{flex:1;font:14px/1.4 var(--ui);min-height:3.2em;resize:vertical;border:1px solid var(--line);border-radius:6px;padding:4px 6px;background:var(--paper);color:var(--ink)}
+.notebar .nside{display:flex;flex-direction:column;gap:4px;align-items:stretch}
+.notebar .nlab{color:var(--mute);font-size:12px}
 :is(#ed,#chv) .ProseMirror p:is(.msgin,.msgout){text-indent:0;text-align:left;font-family:"Instrument Sans",system-ui,sans-serif;font-size:.85em;line-height:1.35;border:1px solid currentColor;border-radius:.9em;padding:.3em .75em;width:fit-content;min-width:3em;max-width:72%;margin:.4em 0}
 :is(#ed,#chv) .ProseMirror p.msgout{margin-left:auto;background:var(--line);border-color:var(--line)}
 :is(#ed,#chv) .ProseMirror figure.img{margin:1em auto;text-align:center;text-indent:0}

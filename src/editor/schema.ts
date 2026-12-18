@@ -122,6 +122,17 @@ export const schema = new Schema({
       toDOM: (): DOMOutputSpec => ['hr', { class: 'pb' }]
     },
     text: { group: 'inline' },
+    // A footnote or endnote: a numbered mark in the text, with the note's
+    // words (plain text) kept on it. Book setup says where notes print.
+    note: {
+      inline: true,
+      group: 'inline',
+      atom: true,
+      selectable: true,
+      attrs: { text: { default: '' } },
+      parseDOM: [{ tag: 'sup.fn', getAttrs: (el) => ({ text: (el as HTMLElement).dataset.t ?? '' }) }],
+      toDOM: (n): DOMOutputSpec => ['sup', { class: 'fn' + (n.attrs.text.trim() ? '' : ' empty'), 'data-t': n.attrs.text, title: n.attrs.text || 'Empty note' }]
+    },
     hard_break: {
       inline: true,
       group: 'inline',
