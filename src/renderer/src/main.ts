@@ -38,7 +38,7 @@ import {
   type SeriesView,
   type SnapshotInfo
 } from '../../core/model'
-import { parseImport, parseImportFile } from '../../core/import'
+import { parseImport } from '../../core/import'
 import {
   readDoc,
   blockKind,
@@ -72,6 +72,7 @@ import { compareParas, diffStats } from '../../core/diff'
 import type { ExternalChange, MenuAction, OpenedProject } from '../../shared/api'
 import { AI_APPS, configFor, type AiApp, type AiConnection, type AiOptions } from '../../shared/aiapps'
 import { loadFont } from './fonts'
+import { parseImportFile } from '../../core/import'
 import { MATTER, matterIndex, matterInfo, type MatterKind } from '../../core/model'
 import { markupToDoc } from '../../editor/textops'
 
