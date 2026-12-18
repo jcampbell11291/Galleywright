@@ -179,7 +179,7 @@ export async function restoreBackup(bytes: Uint8Array, parent: string): Promise<
   let sdir: string | null = null
   let restoredSeries = false
   if (series) {
-    const want = m.seriesPath ? path.resolve(dir, m.seriesPath) : path.join(parent, series)
+    const want = typeof m.seriesPath === 'string' && m.seriesPath ? path.resolve(dir, m.seriesPath) : path.join(parent, series)
     if (await isSeriesFolder(want)) sdir = want
     else {
       sdir = await freeFolder(parent, series, SERIES_EXT)
