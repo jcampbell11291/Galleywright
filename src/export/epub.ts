@@ -1,0 +1,256 @@
+// EPUB 3 export: one XHTML file per chapter, a title page, a table of contents
+// (nav.xhtml, plus toc.ncx for older readers), and a small stylesheet. Reads
+// the same block list as the page preview and the Word export.
+//
+// Ebook readers reflow text and let the reader pick a font and size, so the
+// book's trim, margins and running heads don't apply here. The chosen
+// typeface is named in the stylesheet but not embedded.
+import JSZip from 'jszip'
+import { chapterLabel, type BookSettings } from '../core/model'
+
+export interface EpubInput {
+  blocks: HTMLElement[]
+  settings: BookSettings
+  title: string
+  author: string
+  /** A stable id for the book (the project id), so readers see a new export as the same book. */
+  id: string
+  /** BCP 47 language tag. */
+  lang?: string
+  /** When the export was made; defaults to now. */
+  modified?: Date
+}
+
+// Characters that XML 1.0 forbids would make a reader refuse the file; soft
+// hyphens are left to the reader's own hyphenation.
+const clean = (s: string): string => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF\u00AD]/g, '')
+export const xml = (s: string): string => clean(String(s)).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+
+/** The inline content of a block as XHTML: only the marks the editor makes, so nothing unexpected reaches the file. */
+export function inlineXhtml(node: Node): string {
+  let out = ''
+  for (const n of Array.from(node.childNodes)) {
+    if (n.nodeType === 3) {
+      out += xml((n as Text).data)
+      continue
+    }
+    if (n.nodeType !== 1) continue
+    const el = n as HTMLElement
+    const inner = (): string => inlineXhtml(el)
+    switch (el.nodeName) {
+      case 'BR':
+        out += '<br/>'
+        break
+      case 'B':
+      case 'STRONG':
+        out += `<b>${inner()}</b>`
+        break
+      case 'I':
+      case 'EM':
+        out += `<i>${inner()}</i>`
+        break
+      case 'U':
+        out += `<span class="u">${inner()}</span>`
+        break
+      case 'S':
+      case 'DEL':
+      case 'STRIKE':
+        out += `<s>${inner()}</s>`
+        break
+      default:
+        out += el.classList.contains('sc') ? `<span class="sc">${inner()}</span>` : inner()
+    }
+  }
+  return out
+}
+
+interface Chapter {
+  /** Shown in the table of contents. */
+  toc: string
+  body: string[]
+}
+
+const alignClass = (b: HTMLElement): string => (['al-l', 'al-c', 'al-r'].find((c) => b.classList.contains(c)) ?? '')
+const cls = (...c: string[]): string => {
+  const v = c.filter(Boolean).join(' ')
+  return v ? ` class="${v}"` : ''
+}
+
+/** Split the book's blocks into chapters of XHTML. */
+export function epubChapters(blocks: HTMLElement[], S: BookSettings): Chapter[] {
+  const chapters: Chapter[] = []
+  let ch: Chapter | null = null
+  let first = true
+  let opening = false
+  const need = (): Chapter => {
+    if (!ch) {
+      ch = { toc: '', body: [] }
+      chapters.push(ch)
+    }
+    return ch
+  }
+  for (const b of blocks) {
+    const t = b.tagName
+    if (t === 'H1') {
+      const num = b.dataset.num ? +b.dataset.num : 0
+      const title = (b.textContent || '').trim()
+      const slug = (b.dataset.slug || '').trim()
+      const label = num ? (S.opening === 'modern' ? String(num) : chapterLabel(num, S.chLabel) || String(num)) : ''
+      ch = { toc: [num ? `Chapter ${num}` : '', title].filter(Boolean).join(': ') || b.dataset.head || '', body: [] }
+      chapters.push(ch)
+      if (label || title) {
+        ch.body.push(
+          `<h1${cls('ch', S.opening)}>${label ? `<span class="cn">${xml(label)}</span>` : ''}${label && title ? '<br/>' : ''}${title ? `<span class="ct">${xml(title)}</span>` : ''}</h1>`
+        )
+        if (slug) ch.body.push(`<p class="slug">${xml(slug)}</p>`)
+      }
+      first = true
+      opening = true
+      continue
+    }
+    const c = need()
+    if (t === 'HR') {
+      if (b.classList.contains('pb')) c.body.push('<div class="pb"></div>')
+      else c.body.push(`<p class="orn" role="separator">${xml(S.orn || '*')}</p>`)
+      first = true
+      continue
+    }
+    const al = alignClass(b)
+    if (t === 'H2') {
+      c.body.push(`<h2${cls(al)}>${inlineXhtml(b)}</h2>`)
+      first = true
+      continue
+    }
+    if (t === 'BLOCKQUOTE') {
+      c.body.push(`<blockquote><p${cls(al)}>${inlineXhtml(b)}</p></blockquote>`)
+      first = true
+      continue
+    }
+    if (b.classList.contains('epi')) {
+      c.body.push(`<p${cls('epi', al)}>${inlineXhtml(b)}</p>`)
+      first = true
+      continue
+    }
+    if (b.classList.contains('attr')) {
+      c.body.push(`<p${cls('attr', al)}>— ${inlineXhtml(b)}</p>`)
+      first = true
+      continue
+    }
+    if (!(b.textContent || '').trim()) {
+      c.body.push('<p class="blank">\u00A0</p>')
+      first = true
+      continue
+    }
+    const extra = opening ? [S.opening === 'classic' && S.dropcap !== 'none' ? 'dc' : '', S.leadin ? 'lead' : ''] : []
+    c.body.push(`<p${cls(first ? 'first' : '', ...extra, al)}>${inlineXhtml(b)}</p>`)
+    first = false
+    opening = false
+  }
+  return chapters.filter((x) => x.toc || x.body.length)
+}
+
+const page = (title: string, lang: string, body: string, type = ''): string =>
+  `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${lang}" lang="${lang}"><head><meta charset="UTF-8"/><title>${xml(title)}</title><link rel="stylesheet" type="text/css" href="../styles/book.css"/></head><body${type ? ` epub:type="${type}"` : ''}>${body}</body></html>`
+
+export function epubCss(S: BookSettings): string {
+  const font = S.font.replace(/["\\]/g, '')
+  return `@charset "UTF-8";
+body{font-family:"${font}",Georgia,serif;line-height:${S.lead.toFixed(2)};margin:0 1em}
+p{margin:0;text-indent:${S.indent}em;text-align:${S.align === 'justify' ? 'justify' : 'left'};orphans:2;widows:2}
+p.first,p.blank,p.slug,p.orn,p.epi,p.attr{text-indent:0}
+h1.ch{font-weight:normal;margin:3em 0 0.5em;page-break-before:always;break-before:page;line-height:1.2}
+h1.ch.classic{text-align:center}
+h1.ch.classic .cn{font-size:0.6em;font-variant:small-caps;letter-spacing:0.14em}
+h1.ch.classic .ct{font-size:1em}
+h1.ch.modern{text-align:left}
+h1.ch.modern .cn{font-size:2.2em;line-height:1}
+h1.ch.modern .ct{font-size:0.6em;letter-spacing:0.2em;text-transform:uppercase}
+p.slug{font-variant:small-caps;letter-spacing:0.1em;font-size:0.87em;margin-bottom:2em}
+h1.ch.classic + p.slug{text-align:center}
+h1.ch + p,h1.ch + p.slug + p{margin-top:2em}
+h2{font-size:1.1em;font-weight:normal;font-style:italic;text-align:center;margin:1.3em 0 0.65em}
+blockquote{margin:0.65em 1.6em}
+blockquote p{text-indent:0}
+p.epi{font-style:italic;margin:0 2em}
+p.attr{text-align:right;font-variant:small-caps;margin:0 2em 1.3em}
+p.orn{text-align:center;margin:0.65em 0}
+div.pb{page-break-after:always;break-after:page}
+p.dc::first-letter{float:left;font-size:3.2em;line-height:0.85;margin:0.05em 0.08em 0 0}
+p.lead::first-line{font-variant:small-caps;letter-spacing:0.05em}
+.sc{font-variant:small-caps;letter-spacing:0.03em}
+.u{text-decoration:underline}
+.al-l{text-align:left;text-indent:0}
+.al-c{text-align:center;text-indent:0}
+.al-r{text-align:right;text-indent:0}
+section.titlepage{text-align:center;margin-top:30%}
+section.titlepage h1{font-weight:normal;font-size:2em;margin:0 0 1em}
+section.titlepage p{text-indent:0;text-align:center;font-variant:small-caps;letter-spacing:0.1em}
+nav ol{list-style:none;padding-left:0}
+nav li{margin:0.4em 0}
+nav a{text-decoration:none}
+`
+}
+
+export async function buildEpub({ blocks, settings: S, title, author, id, lang = 'en', modified = new Date() }: EpubInput): Promise<Uint8Array> {
+  const L = xml(lang)
+  const T = title.trim() || 'Untitled book'
+  const chapters = epubChapters(blocks, S)
+  const files = chapters.map((c, i) => ({ ...c, href: `text/ch${String(i + 1).padStart(3, '0')}.xhtml`, id: `ch${i + 1}` }))
+  const tocName = (c: { toc: string }, i: number): string => c.toc || (i === 0 ? 'Opening' : `Section ${i + 1}`)
+  const stamp = modified.toISOString().replace(/\.\d+Z$/, 'Z')
+  const uid = `urn:galleywright:${id}`
+
+  const z = new JSZip()
+  const put = (name: string, text: string): void => void z.file(name, text, { createFolders: false })
+  // The mimetype file must come first and be stored uncompressed (EPUB OCF 3.3, section 4.2.2).
+  z.file('mimetype', 'application/epub+zip', { compression: 'STORE', createFolders: false })
+  put(
+    'META-INF/container.xml',
+    '<?xml version="1.0" encoding="UTF-8"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'
+  )
+  put('OEBPS/styles/book.css', epubCss(S))
+  put(
+    'OEBPS/text/title.xhtml',
+    page(T, L, `<section class="titlepage" epub:type="titlepage"><h1>${xml(T)}</h1>${author.trim() ? `<p>${xml(author.trim())}</p>` : ''}</section>`)
+  )
+  for (const f of files) put('OEBPS/' + f.href, page(tocName(f, 0), L, `<section epub:type="chapter">${f.body.join('')}</section>`))
+  put(
+    'OEBPS/nav.xhtml',
+    page(
+      'Contents',
+      L,
+      `<nav epub:type="toc" id="toc"><h1>Contents</h1><ol>${files.map((f, i) => `<li><a href="${f.href}">${xml(tocName(f, i))}</a></li>`).join('')}</ol></nav>` +
+        `<nav epub:type="landmarks" hidden=""><ol><li><a epub:type="titlepage" href="text/title.xhtml">Title page</a></li>${files.length ? `<li><a epub:type="bodymatter" href="${files[0].href}">Start</a></li>` : ''}</ol></nav>`
+    ).replace('href="../styles/book.css"', 'href="styles/book.css"')
+  )
+  put(
+    'OEBPS/toc.ncx',
+    `<?xml version="1.0" encoding="UTF-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="${xml(uid)}"/><meta name="dtb:depth" content="1"/><meta name="dtb:totalPageCount" content="0"/><meta name="dtb:maxPageNumber" content="0"/></head><docTitle><text>${xml(T)}</text></docTitle><navMap><navPoint id="np0" playOrder="1"><navLabel><text>Title page</text></navLabel><content src="text/title.xhtml"/></navPoint>${files
+      .map((f, i) => `<navPoint id="np${i + 1}" playOrder="${i + 2}"><navLabel><text>${xml(tocName(f, i))}</text></navLabel><content src="${f.href}"/></navPoint>`)
+      .join('')}</navMap></ncx>`
+  )
+  const opf = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="${L}">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:identifier id="uid">${xml(uid)}</dc:identifier>
+<dc:title>${xml(T)}</dc:title>
+${author.trim() ? `<dc:creator>${xml(author.trim())}</dc:creator>\n` : ''}<dc:language>${L}</dc:language>
+<meta property="dcterms:modified">${stamp}</meta>
+<meta name="generator" content="Galleywright"/>
+</metadata>
+<manifest>
+<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+<item id="css" href="styles/book.css" media-type="text/css"/>
+<item id="title" href="text/title.xhtml" media-type="application/xhtml+xml"/>
+${files.map((f) => `<item id="${f.id}" href="${f.href}" media-type="application/xhtml+xml"/>`).join('\n')}
+</manifest>
+<spine toc="ncx">
+<itemref idref="title"/>
+<itemref idref="nav"/>
+${files.map((f) => `<itemref idref="${f.id}"/>`).join('\n')}
+</spine>
+</package>`
+  put('OEBPS/content.opf', opf)
+  return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE', mimeType: 'application/epub+zip' })
+}

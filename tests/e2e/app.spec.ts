@@ -694,7 +694,7 @@ test('exports one chapter or one scene from the File panel', async () => {
   await page.click('#xfile')
 })
 
-test('exports PDF at the trim size and a Word file', async () => {
+test('exports PDF at the trim size, a Word file and an ebook', async () => {
   await T('exportPdf')
   await T('exportDocx')
   const pdf = readFileSync(path.join(dir, 'The Ledger of Harrow City.pdf'))
@@ -706,6 +706,9 @@ test('exports PDF at the trim size and a Word file', async () => {
   expect(text).toMatch(/\/MediaBox\s*\[\s*0 0 396 612\s*\]/)
   const docx = readFileSync(path.join(dir, 'The Ledger of Harrow City.docx'))
   expect(docx.subarray(0, 2).toString()).toBe('PK')
+  await T('exportEpub')
+  const epub = readFileSync(path.join(dir, 'The Ledger of Harrow City.epub'))
+  expect(epub.subarray(30, 58).toString('latin1')).toBe('mimetypeapplication/epub+zip')
   console.log('output folder:', dir)
 })
 
