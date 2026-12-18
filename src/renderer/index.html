@@ -51,7 +51,7 @@
 </header>
 <main class="app" id="app">
  <aside class="binder" aria-label="Chapters and scenes">
-  <div class="goal"><b id="gwords">0</b><small id="gsub">words</small><div class="bar"><i id="gbar"></i></div></div>
+  <button class="goal" id="bgoal" title="Writing goals"><b id="gwords">0</b><small id="gsub">words</small><span class="bar"><i id="gbar"></i></span><small id="gpace" hidden></small></button>
   <h3>Manuscript</h3>
   <ul id="tree"></ul>
   <div class="badd"><button id="addch">+ Chapter</button><button id="addsc">+ Scene</button></div>
@@ -94,7 +94,7 @@
   <div id="sizer"><div id="pages"></div></div>
  </section>
 </main>
-<footer class="foot" id="foot"><span id="wscene"></span><span id="status" role="status"></span><span id="wbook"></span></footer>
+<footer class="foot" id="foot"><span id="wscene"></span><span id="status" role="status"></span><button id="wgoal" class="fgoal" title="Writing goals"></button><span id="wbook"></span></footer>
 <div id="edge" aria-hidden="true"></div>
 <div id="stage" aria-hidden="true"></div>
 
@@ -220,6 +220,24 @@
  <div class="badd"><button id="aicopy" class="pri">Copy</button><button id="aiadd" hidden></button></div>
  <p class="note" id="aidone" role="status"></p>
  <p class="note tiny">If you move Galleywright to another folder, set this up again. ChatGPT can’t use it yet: ChatGPT only connects to servers on the internet.</p>
+</aside>
+
+<aside class="setup" id="goalp" aria-label="Writing goals">
+ <div class="hd2"><h2>Writing goals</h2><button id="xgoal">Close</button></div>
+ <h3>The manuscript</h3>
+ <label class="f"><span>Word goal for the book</span><input type="number" id="g-target" min="0" step="1000"></label>
+ <label class="f"><span>Finish by</span><input type="date" id="g-deadline"></label>
+ <p class="note" id="gp-pace"></p>
+ <h3>Each day</h3>
+ <label class="f"><span>Words a day (0: what the deadline needs)</span><input type="number" id="g-daily" min="0" step="50"></label>
+ <div class="gprog"><div class="gnum"><b id="gp-today">0</b><small id="gp-todaysub"></small></div><div class="bar"><i id="gp-todaybar"></i></div></div>
+ <div class="ghist" id="gp-hist" role="img"></div>
+ <p class="note" id="gp-streak"></p>
+ <h3>This sitting</h3>
+ <label class="f"><span>Words a sitting (0: none)</span><input type="number" id="g-session" min="0" step="50"></label>
+ <div class="gprog"><div class="gnum"><b id="gp-sess">0</b><small id="gp-sesssub"></small></div><div class="bar"><i id="gp-sessbar"></i></div></div>
+ <div class="badd"><button id="g-reset">Start a new sitting</button></div>
+ <p class="note tiny">Words are counted net: the book’s count now, less what it was when the day or sitting began, so cutting text counts against it. Words an AI assistant adds, or an import brings in, don’t count as yours. A sitting starts when you open the book.</p>
 </aside>
 
 <aside class="setup" id="serp" aria-label="Series">

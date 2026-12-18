@@ -39,6 +39,7 @@ import {
 } from '../core/model'
 import { commentQuotes, docToMarkup, markComment, markupToDoc, replaceText } from '../editor/textops'
 import { isProjectFolder, listSnapshots, readProjectFolder, readScene, writeCase, writeEntry, writeEvent, writeProject, writeScene, writeSnapshot } from '../main/store'
+import { goalLine } from '../core/goals'
 
 /* ---------- finding the book ---------- */
 
@@ -220,6 +221,8 @@ export async function outline(book?: string): Promise<string> {
     })
   })
   lines.push('', `Total: ${total.toLocaleString('en-US')} words${p.target ? ` of a ${p.target.toLocaleString('en-US')}-word goal` : ''}.`)
+  const goal = goalLine(p.goals, p.target, total)
+  if (goal) lines.push(goal)
   const lists = p.glossaries.map((g) => `${g.name} (${Object.values(d.entries).filter((e) => e.list === g.id).length}${g.series ? ', shared with the series' : ''})`)
   lines.push(`Glossary lists: ${lists.join(', ') || 'none'}.`)
   const cases = Object.values(d.cases)

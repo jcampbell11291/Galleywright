@@ -88,6 +88,7 @@ export type MenuAction =
   | 'redo'
   | 'snapshot'
   | 'snapshots'
+  | 'goals'
   | 'export-manuscript'
   | 'connect-claude'
   | 'connect-ai'

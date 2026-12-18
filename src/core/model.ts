@@ -1,6 +1,7 @@
 // Galleywright project model. No DOM and no Electron imports here, so this file
 // can be used by the main process, the page and the unit tests alike.
 import { ulid } from 'ulid'
+import { cleanGoals, defaultGoals, type Goals } from './goals'
 
 export const APP_ID = 'galleywright'
 export const APP_NAME = 'Galleywright'
@@ -230,7 +231,10 @@ export interface ProjectFile {
   id: string
   title: string
   author: string
+  /** Manuscript word goal; 0 for none. */
   target: number
+  /** Session and daily goals, the deadline, and the daily word log. */
+  goals: Goals
   settings: BookSettings
   view: ViewState
   binder: ChapterEntry[]
@@ -430,6 +434,7 @@ export function newProject(title = 'Untitled book', author = ''): ProjectData {
     title,
     author,
     target: 90000,
+    goals: defaultGoals(),
     settings: { ...DEFAULT_SETTINGS },
     view: { ...DEFAULT_VIEW },
     binder: [newChapter('Chapter title', [scene])],
@@ -531,6 +536,7 @@ export function migrateProject(raw: unknown): ProjectFile {
     title: typeof p.title === 'string' ? p.title : 'Untitled book',
     author: typeof p.author === 'string' ? p.author : '',
     target: typeof p.target === 'number' ? p.target : 0,
+    goals: cleanGoals(p.goals),
     settings: cleanSettings(p.settings),
     view: cleanView(p.view),
     binder: binder

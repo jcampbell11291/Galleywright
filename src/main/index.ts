@@ -401,6 +401,7 @@ function buildMenu(): void {
         { type: 'separator' },
         { label: 'Take snapshot of this scene', accelerator: 'CmdOrCtrl+5', click: send('snapshot') },
         { label: 'Snapshots…', accelerator: 'CmdOrCtrl+Shift+5', click: send('snapshots') },
+        { label: 'Writing goals…', click: send('goals') },
         { type: 'separator' },
         { label: 'Series…', click: send('series') },
         { type: 'separator' },
