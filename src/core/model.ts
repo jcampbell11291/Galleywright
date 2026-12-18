@@ -273,6 +273,8 @@ export interface ProjectFile {
   title: string
   author: string
   target: number
+  /** The ebook's cover: a file name in the book's images folder. */
+  cover?: string
   settings: BookSettings
   view: ViewState
   binder: ChapterEntry[]
@@ -281,8 +283,6 @@ export interface ProjectFile {
   dictionary: string[]
   /** Set when the book is part of a series. */
   series?: SeriesLink
-  /** The ebook's cover: a file name in the book's images folder. */
-  cover?: string
   created: string
   updated: string
 }
@@ -571,6 +571,7 @@ export function migrateProject(raw: unknown): ProjectFile {
     title: typeof p.title === 'string' ? p.title : 'Untitled book',
     author: typeof p.author === 'string' ? p.author : '',
     target: typeof p.target === 'number' ? p.target : 0,
+    ...(typeof p.cover === 'string' && IMAGE_RE.test(p.cover) ? { cover: p.cover } : {}),
     settings: cleanSettings(p.settings),
     view: cleanView(p.view),
     binder: binder
@@ -588,7 +589,6 @@ export function migrateProject(raw: unknown): ProjectFile {
     glossaries: cleanLists(p.glossaries) ?? defaultGlossaries(),
     dictionary: Array.isArray(p.dictionary) ? p.dictionary.filter((w): w is string => typeof w === 'string' && !!w.trim()).slice(0, 20000) : [],
     ...(cleanLink(p.series) ? { series: cleanLink(p.series) } : {}),
-    ...(typeof p.cover === 'string' && IMAGE_RE.test(p.cover) ? { cover: p.cover } : {}),
     created: typeof p.created === 'string' ? p.created : now(),
     updated: typeof p.updated === 'string' ? p.updated : now()
   }

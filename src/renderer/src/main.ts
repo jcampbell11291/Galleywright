@@ -2781,8 +2781,6 @@ api.onFlush(async () => ((await saveNow()) ? null : saveError || 'Some changes h
 /* ---------- opening books ---------- */
 
 function load(o: OpenedProject): void {
-  clearImages()
-  for (const im of o.images || []) setImage(im.name, im.data)
   data = { project: o.project, scenes: o.scenes, entries: o.entries || {}, cases: o.cases || {} }
   series = o.series ?? null
   if (series?.problem) toast(series.problem)
@@ -2792,6 +2790,8 @@ function load(o: OpenedProject): void {
   for (const c of o.project.binder) for (const r of c.scenes) if (!data.scenes[r.id]) data.scenes[r.id] = unreadableScene(r.id, unreadable[r.id] || 'missing file')
   bookPath = o.path
   states.clear()
+  clearImages()
+  for (const im of o.images || []) setImage(im.name, im.data)
   structUndo.length = 0
   structRedo.length = 0
   textUndoAt.clear()
