@@ -113,6 +113,14 @@ anyway**.
 - **Import**: Book Writer v1 files (`.book.json`) open as new books; `.txt`,
   `.md` and `.html` drafts are added as chapters.
 - Works offline. Ten typefaces are bundled.
+- **Word import**: Word (`.docx`) drafts are added as chapters too, before
+  any back matter. From Word: Heading 1 (or a "Chapter 12" line when there
+  are no headings) starts a chapter, a line like `* * *` or `#` starts a
+  scene, Heading 2 becomes a section heading, Quote styles a block quote;
+  bold, italic, underline, strikethrough, small caps, line breaks, page
+  breaks and alignment are kept; tracked deletions are dropped. The title,
+  tables, images and comments are left out. A Galleywright Word export
+  reads back with its chapter titles, epigraphs and scenes.
 
 ## Where books are saved
 

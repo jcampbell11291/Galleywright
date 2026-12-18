@@ -80,6 +80,7 @@ import { compareParas, diffStats } from '../../core/diff'
 import type { ExternalChange, MenuAction, OpenedProject } from '../../shared/api'
 import { AI_APPS, configFor, type AiApp, type AiConnection, type AiOptions } from '../../shared/aiapps'
 import { loadFont } from './fonts'
+import { parseImportFile } from '../../core/import'
 import { MATTER, matterIndex, matterInfo, type MatterKind } from '../../core/model'
 import { markupToDoc } from '../../editor/textops'
 
@@ -3363,7 +3364,7 @@ async function importDraft(): Promise<void> {
   if (!f) return
   let r: ReturnType<typeof parseImport>
   try {
-    r = parseImport(f.name, f.text)
+    r = await parseImportFile(f)
   } catch (e) {
     return fail('Couldn’t import ' + f.name)(e)
   }
@@ -3391,7 +3392,10 @@ async function importDraft(): Promise<void> {
       d.scenes[s.id] = s
       dirtyScenes.add(s.id)
     }
-    P().binder.push(...chapters)
+    // Before any back matter (acknowledgments, about the author…) at the end.
+    let at = P().binder.length
+    while (at > 0 && matterInfo(P().binder[at - 1].matter)?.side === 'back') at--
+    P().binder.splice(at, 0, ...chapters)
     afterBinderChange()
     openScene(chapters[0].scenes[0].id, 0)
   })
