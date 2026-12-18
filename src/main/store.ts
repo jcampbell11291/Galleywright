@@ -14,7 +14,7 @@
 // A book in a series also reads and writes its series folder (see SeriesFile in
 // core/model.ts): shared glossary lists' entries and shared case files live
 // there, so every book in the series sees the same ones.
-import { promises as fs } from 'node:fs'
+import { promises as fs, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { IMAGE_RE, sniffImage } from '../core/model'
 import {
@@ -266,8 +266,72 @@ export const seriesDirOf = (dir: string, p: Pick<ProjectFile, 'series'>): string
 /** The series folder's path as a book stores it: relative, with forward slashes, so it survives moving both folders together and works on any system. */
 export const relPath = (from: string, to: string): string => path.relative(from, to).split(path.sep).join('/') || '.'
 
+/* ---------- network folders ---------- */
+
+// A book's series link (project.json, or a backup's description) is only text,
+// so a book or backup made by someone else could point it at their own server,
+// e.g. \\server\share\X.series. Reaching such a path makes Windows connect to
+// that server and sign in to it as the writer. So a series on a network share is
+// followed only on a share the writer chose on this computer: one they picked a
+// series or a book in, or opened a book from. The shares are kept in
+// trusted-network-folders.json in the app's data folder, which the AI apps'
+// server reads too.
+
+/** The \\server\share part of a network path ('\\server\share' style, either slash), lower case; null for a local path. */
+export function networkShare(p: string): string | null {
+  const s = String(p).replace(/\//g, '\\')
+  if (!s.startsWith('\\\\')) return null
+  // \\?\UNC\server\share and \\.\UNC\server\share are the long forms of \\server\share.
+  const rest = s.replace(/^\\\\[?.]\\UNC\\/i, '\\\\').slice(2).split('\\').filter(Boolean)
+  // \\?\C:\… is a long local path, not a network one.
+  if (/^\\\\[?.]\\[a-z]:(\\|$)/i.test(s)) return null
+  // Any other \\?\ or \\.\ path is a device path: treated as its own "share", never trusted by default.
+  return '\\\\' + rest.slice(0, 2).join('\\').toLowerCase()
+}
+
+const trustedShares = new Set<string>()
+let trustFile: string | null = null
+
+/** Where the trusted shares are kept; reads the list. Call once at start. */
+export function useTrustFile(file: string): void {
+  trustFile = file
+  readTrusted()
+}
+function readTrusted(): void {
+  if (!trustFile) return
+  try {
+    const list = JSON.parse(readFileSync(trustFile, 'utf8'))
+    if (Array.isArray(list)) for (const v of list) if (typeof v === 'string' && networkShare(v) === v) trustedShares.add(v)
+  } catch {
+    /* none yet */
+  }
+}
+
+/** The writer chose this folder (or a book in it): its network share, if it is on one, may be followed from now on. */
+export async function trustFolder(p: string): Promise<void> {
+  const share = networkShare(p)
+  if (!share || trustedShares.has(share)) return
+  trustedShares.add(share)
+  if (trustFile) {
+    await fs.mkdir(path.dirname(trustFile), { recursive: true }).catch(() => undefined)
+    await writeAtomic(trustFile, JSON.stringify([...trustedShares].sort(), null, 1)).catch(() => undefined)
+  }
+}
+
+/** Throws for a series folder on a network share the writer hasn't chosen on this computer. */
+export function assertSeriesAllowed(sdir: string): void {
+  const share = networkShare(sdir)
+  // The app may have trusted it since this process read the list (the AI apps' server runs apart from the app).
+  if (share && !trustedShares.has(share)) readTrusted()
+  if (share && !trustedShares.has(share))
+    throw new Error(
+      `This book’s series is on a network folder (${share}) that you haven’t chosen on this computer, so it wasn’t opened. If it is your series, choose it again from Series. Until then this book shows only its own lists and cases.`
+    )
+}
+
 export async function readSeries(sdir: string): Promise<SeriesFile> {
   let text: string
+  assertSeriesAllowed(sdir)
   try {
     text = await fs.readFile(path.join(sdir, 'series.json'), 'utf8')
   } catch {
@@ -277,12 +341,14 @@ export async function readSeries(sdir: string): Promise<SeriesFile> {
 }
 
 export async function writeSeries(sdir: string, s: SeriesFile): Promise<void> {
+  assertSeriesAllowed(sdir)
   const clean = migrateSeries(s)
   await writeBookFile(path.join(sdir, 'series.json'), JSON.stringify(clean, null, 2))
 }
 
 export async function isSeriesFolder(dir: string): Promise<boolean> {
   try {
+    assertSeriesAllowed(dir)
     await fs.access(path.join(dir, 'series.json'))
     return true
   } catch {

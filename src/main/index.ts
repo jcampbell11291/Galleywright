@@ -37,6 +37,8 @@ import {
   backupScene,
   createProjectFolder,
   createSeriesFolder,
+  trustFolder,
+  useTrustFile,
   isProjectFolder,
   isSeriesFolder,
   leaveSeries,
@@ -239,6 +241,8 @@ function watchBook(dir: string, sdir?: string): void {
 }
 
 async function openAt(dir: string): Promise<OpenedProject> {
+  // The writer chose this book, so a series beside it on the same network share may be followed.
+  await trustFolder(dir)
   const data: OpenedProject = { ...(await readProjectFolder(dir)), images: await listImages(dir) }
   projectDir = dir
   watchBook(dir, data.series && !data.series.problem ? data.series.folder : undefined)
@@ -706,6 +710,7 @@ function handlers(): void {
     }
     if (!sdir) return null
     if (!sdir.endsWith(SERIES_EXT)) sdir += SERIES_EXT
+    await trustFolder(sdir)
     await createSeriesFolder(sdir, String(title).trim() || 'Untitled series')
     return { path: relPath(dir, sdir), number: 1 }
   })
@@ -724,6 +729,7 @@ function handlers(): void {
       if (r.canceled || !r.filePaths[0]) return null
       sdir = r.filePaths[0]
     }
+    await trustFolder(sdir)
     if (!(await isSeriesFolder(sdir)) && (await isSeriesFolder(path.dirname(sdir)))) sdir = path.dirname(sdir)
     if (!(await isSeriesFolder(sdir))) throw new Error(`That folder isn’t a ${APP_NAME} series. Choose a folder ending in ${SERIES_EXT}.`)
     const s = await readSeries(sdir)
@@ -877,6 +883,7 @@ function handlers(): void {
       into = d.canceled ? null : d.filePaths[0] || null
     }
     if (!zip || !into) return null
+    await trustFolder(into)
     const st = await fs.stat(zip)
     if (st.size > 4 * 1024 * 1024 * 1024) throw new Error('That backup is too big to restore.')
     const r = await restoreBackup(await fs.readFile(zip), into)
@@ -916,6 +923,7 @@ else {
   app.whenReady().then(() => {
     app.setAppUserModelId('io.github.jcampbell11291.galleywright')
     serveRenderer()
+    useTrustFile(path.join(app.getPath('userData'), 'trusted-network-folders.json'))
     // The app needs no camera, microphone, location or notifications: refuse every request.
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false))
     session.defaultSession.setPermissionCheckHandler(() => false)

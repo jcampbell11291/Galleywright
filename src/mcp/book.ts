@@ -42,7 +42,7 @@ import {
   type TimelineEvent
 } from '../core/model'
 import { commentQuotes, docToMarkup, markComment, markupToDoc, replaceText } from '../editor/textops'
-import { isProjectFolder, listSnapshots, readProjectFolder, readScene, writeCase, writeEntry, writeEvent, writeProject, writeScene, writeSnapshot } from '../main/store'
+import { isProjectFolder, trustFolder, useTrustFile, listSnapshots, readProjectFolder, readScene, writeCase, writeEntry, writeEvent, writeProject, writeScene, writeSnapshot } from '../main/store'
 import { goalLine } from '../core/goals'
 
 /* ---------- finding the book ---------- */
@@ -108,8 +108,11 @@ export interface BookRef {
 /** Books the assistant may open: the configured folder, and the app's recent books that still exist. */
 export async function listBooks(): Promise<BookRef[]> {
   const out: BookRef[] = []
+  // Series on network shares are followed only where the writer chose a folder (see trustFolder in store.ts).
+  useTrustFile(path.join(appDataDir(), 'trusted-network-folders.json'))
   const conf = configured()
   if (conf) {
+    await trustFolder(conf)
     // A folder that holds books (not a book itself) offers each book in it.
     if (await isProjectFolder(conf)) out.push({ path: conf, title: await titleOf(conf), opened: '' })
     else
