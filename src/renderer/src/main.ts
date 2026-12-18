@@ -341,6 +341,7 @@ function applyShape(sh: Shape): void {
     }
   afterBinderChange()
   refreshMatcher()
+  plan.render()
   renderGlossary()
   renderCases()
   syncEntryLists()
@@ -352,7 +353,6 @@ function applyShape(sh: Shape): void {
     panel('casep', false)
   }
   if (serOpen()) renderSeries()
-  plan.render()
   scheduleSave()
 }
 

@@ -396,4 +396,3 @@ body.refpin #refp{box-shadow:none;transition:none;z-index:14;top:var(--barh,46px
 .sthread .from{font-size:12px;color:var(--mute);margin-top:4px}
 .sthread.resolved{opacity:.7}
 .gl-list .stag,.row.case .stag{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);border:1px solid var(--line);border-radius:3px;padding:0 4px;margin-left:4px}
-
