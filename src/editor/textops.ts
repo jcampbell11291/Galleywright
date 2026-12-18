@@ -11,7 +11,8 @@
 //   [center] / [left] / [right] before any of these sets the alignment.
 //   [image 01J….png 60%] Caption    a picture at 60% of the text width
 //   [image 01J….png page] Caption   a picture on a page of its own
-// Inline: *italic*, **bold**, <u>underline</u>, ~~strike~~, <sc>small caps</sc>.
+// Inline: *italic*, **bold**, <u>underline</u>, ~~strike~~, <sc>small caps</sc>,
+// and [^The note's words] for a footnote or endnote (plain text; \] for a bracket).
 // A single line break inside a block is a line break in the text.
 // A backslash makes the next character literal: \* \< \~ \\ \[ and a leading \# or \>.
 import { Fragment, Node as PMNode } from 'prosemirror-model'
@@ -25,11 +26,17 @@ const STYLE_TAG: Record<string, string> = { verse: 'verse', letter: 'letter', ul
 const TAG_STYLE: Record<string, string> = Object.fromEntries(Object.entries(STYLE_TAG).map(([k, v]) => [v, k]))
 const TAG_ALIGN: Record<string, string> = { center: 'c', left: 'l', right: 'r' }
 
-const escText = (t: string): string => t.replace(/[\\*~]/g, (c) => '\\' + c).replace(/<(?=\/?(u|sc)>)/g, '\\<')
+const escText = (t: string): string =>
+  t
+    .replace(/[\\*~]/g, (c) => '\\' + c)
+    .replace(/<(?=\/?(u|sc)>)/g, '\\<')
+    .replace(/\[(?=\^)/g, '\\[')
+const escNote = (t: string): string => t.replace(/\s*\n\s*/g, ' ').replace(/[\\\]]/g, (c) => '\\' + c)
 
 const MARK_NAMES: readonly MarkName[] = ['strong', 'em', 'underline', 'strike', 'smallcaps']
 
-type Seg = { text: string; marks: Set<MarkName> } | null // null = line break
+// null = line break; a note is a footnote or endnote, written as [^…]
+type Seg = { text: string; marks: Set<MarkName>; note?: true } | null
 
 /**
  * A block's inline content as runs of text, with spaces at the edge of a
@@ -46,13 +53,18 @@ function inlineSegments(block: PMNode): Seg[] {
       const marks = new Set(n.marks.map((m) => m.type.name).filter((x): x is MarkName => MARK_NAMES.includes(x as MarkName)))
       for (const part of (n.text || '').match(/\s+|\S+/g) || []) atoms.push({ text: part, marks: new Set(marks) })
     } else if (n.type === schema.nodes.hard_break) atoms.push(null)
+    else if (n.type === schema.nodes.note) {
+      // Notes are skipped when deciding a space's marks, so an italic phrase
+      // with a note in it stays one italic phrase.
+      atoms.push({ text: String(n.attrs.text ?? ''), marks: new Set(), note: true })
+    }
   })
-  const isSpace = (a: Seg): boolean => !!a && !/\S/.test(a.text)
+  const isSpace = (a: Seg): boolean => !!a && !a.note && !/\S/.test(a.text)
   const near = (i: number, step: 1 | -1): Set<MarkName> => {
     for (let j = i + step; j >= 0 && j < atoms.length; j += step) {
       const a = atoms[j]
       if (!a) return new Set()
-      if (!isSpace(a)) return a.marks
+      if (!isSpace(a) && !a.note) return a.marks
     }
     return new Set()
   }
@@ -81,7 +93,11 @@ function inlineToMarkup(block: PMNode): string {
     open = want
   }
   for (const seg of inlineSegments(block)) {
-    if (seg) {
+    if (seg?.note) {
+      // Notes keep whatever marks are open, as they did before, so a note
+      // inside an italic phrase doesn't split it in two.
+      out += `[^${escNote(seg.text)}]`
+    } else if (seg) {
       setMarks(seg.marks)
       out += escText(seg.text)
     } else {
@@ -140,6 +156,21 @@ export function parseInline(src: string): PMNode[] {
       i += 2
       continue
     }
+    if (src.startsWith('[^', i)) {
+      // A note: its words run to the next unescaped ].
+      let j = i + 2
+      let t = ''
+      for (; j < src.length && src[j] !== ']'; j++) {
+        if (src[j] === '\\' && j + 1 < src.length) j++
+        t += src[j]
+      }
+      if (j < src.length) {
+        flush()
+        out.push(schema.nodes.note.create({ text: t.replace(/\s*\n\s*/g, ' ').trim() }))
+        i = j + 1
+        continue
+      }
+    }
     if (src.startsWith('**', i)) (toggle('strong'), (i += 2))
     else if (c === '*') (toggle('em'), (i += 1))
     else if (src.startsWith('~~', i)) (toggle('strike'), (i += 2))
@@ -160,7 +191,7 @@ export function parseInline(src: string): PMNode[] {
   return out
 }
 /** True if the text uses any inline markup or escapes. */
-const hasMarkup = (s: string): boolean => /[*\\~\n]|<\/?(u|sc)>/.test(s)
+const hasMarkup = (s: string): boolean => /[*\\~\n]|<\/?(u|sc)>|\[\^/.test(s)
 
 /** Strip inline markup, leaving the words as they appear on the page. */
 export const plainOf = (s: string): string => parseInline(s).map((n) => (n.isText ? n.text : '\n')).join('')

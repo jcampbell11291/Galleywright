@@ -50,7 +50,7 @@ const X = (s: string): string =>
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '')
     .replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 
-type Fmt = { b?: 1; i?: 1; u?: 1; s?: 1 }
+type Fmt = { b?: 1; i?: 1; u?: 1; s?: 1; sup?: 1 }
 
 export interface ManuscriptInput {
   blocks: HTMLElement[]
@@ -71,7 +71,7 @@ export async function buildManuscript({ blocks, title, author, words, info, end 
     if (!t) return ''
     const i = f.i && !info.underline
     const u = f.u || (f.i && info.underline)
-    return `<w:r><w:rPr>${f.b ? '<w:b/>' : ''}${i ? '<w:i/>' : ''}${f.s ? '<w:strike/>' : ''}${u ? '<w:u w:val="single"/>' : ''}</w:rPr><w:t xml:space="preserve">${X(t)}</w:t></w:r>`
+    return `<w:r><w:rPr>${f.b ? '<w:b/>' : ''}${i ? '<w:i/>' : ''}${f.s ? '<w:strike/>' : ''}${u ? '<w:u w:val="single"/>' : ''}${f.sup ? '<w:vertAlign w:val="superscript"/>' : ''}</w:rPr><w:t xml:space="preserve">${X(t)}</w:t></w:r>`
   }
   const runs = (node: Node, f: Fmt = {}): string =>
     Array.from(node.childNodes)
@@ -84,6 +84,8 @@ export async function buildManuscript({ blocks, title, author, words, info, end 
         if (t === 'I' || t === 'EM') g.i = 1
         if (t === 'U') g.u = 1
         if (t === 'S') g.s = 1
+        if (t === 'SUP') g.sup = 1
+        if ((n as Element).classList?.contains('fnn')) return run((n.textContent || '') + '.', f)
         return runs(n, g)
       })
       .join('')
@@ -144,6 +146,7 @@ export async function buildManuscript({ blocks, title, author, words, info, end 
     else if (b.classList.contains('msgout')) body.push(p(runs(b), '<w:ind w:left="2880" w:right="720" w:firstLine="0"/><w:jc w:val="right"/>'))
     else if (b.classList.contains('epi')) body.push(p(runs(b, { i: 1 }), '<w:ind w:left="1440" w:right="720" w:firstLine="0"/>'))
     else if (b.classList.contains('attr')) body.push(p(run('— ') + runs(b), '<w:ind w:left="1440" w:right="720" w:firstLine="0"/>'))
+    else if (b.classList.contains('fnote')) body.push(p(runs(b), '<w:ind w:left="720" w:hanging="360"/>'))
     else body.push(p(runs(b), b.classList.contains('al-c') ? center : ''))
   }
   if (end) body.push(p(run('END'), `<w:spacing w:before="${LINE}"/>${center}`))

@@ -60,6 +60,10 @@ export function inlineXhtml(node: Node): string {
       case 'STRIKE':
         out += `<s>${inner()}</s>`
         break
+      case 'SUP':
+        // A note mark links to the note at the end of the chapter; readers show it as a pop-up.
+        if (el.classList.contains('fn') && el.dataset.k) out += `<sup><a epub:type="noteref" href="#fn${xml(el.dataset.k)}" id="fr${xml(el.dataset.k)}">${xml(el.dataset.n || '')}</a></sup>`
+        break
       default:
         out += el.classList.contains('sc') ? `<span class="sc">${inner()}</span>` : inner()
     }
@@ -79,6 +83,8 @@ interface Chapter {
   unlisted?: boolean
   /** Front or back matter kind, for styling. */
   matter?: MatterKind
+  /** The chapter's notes, as XHTML asides. */
+  notes?: string[]
 }
 
 const EPUB_TYPE: Partial<Record<MatterKind, string>> = {
@@ -118,6 +124,13 @@ export function epubChapters(blocks: HTMLElement[], S: BookSettings, used: Set<s
   for (const b of blocks) {
     const t = b.tagName
     if (b.classList.contains('toce')) continue
+    // Notes always go with their chapter in an ebook (see below), never in a section of their own.
+    if (b.classList.contains('fnote') || b.classList.contains('notesh')) continue
+    if (t === 'H1' && b.dataset.notes) {
+      skip = true
+      ch = null
+      continue
+    }
     if (t === 'H1') {
       const num = b.dataset.num ? +b.dataset.num : 0
       const title = (b.textContent || '').trim()
@@ -161,6 +174,10 @@ export function epubChapters(blocks: HTMLElement[], S: BookSettings, used: Set<s
     }
     if (skip) continue
     const c = need()
+    for (const fn of Array.from(b.querySelectorAll<HTMLElement>('sup.fn[data-k]'))) {
+      const k = xml(fn.dataset.k || '')
+      ;(c.notes ??= []).push(`<aside epub:type="footnote" id="fn${k}"><p><a href="#fr${k}">${xml(fn.dataset.n || '')}.</a> ${xml(fn.dataset.t || '')}</p></aside>`)
+    }
     if (t === 'HR') {
       if (b.classList.contains('pb')) c.body.push('<div class="pb"></div>')
       else c.body.push(`<p class="orn" role="separator">${xml(S.orn || '*')}</p>`)
@@ -275,6 +292,11 @@ div.chimg img{max-width:100%;max-height:30vh}
 div.chimg + h1.ch{margin-top:1em;page-break-before:avoid;break-before:avoid}
 section.cover{text-align:center;margin:0;padding:0}
 section.cover img{max-width:100%;max-height:100vh}
+sup{font-size:0.7em;line-height:0;vertical-align:super}
+sup a{text-decoration:none}
+section.notes{margin-top:2em;font-size:0.88em;page-break-before:always;break-before:page}
+section.notes h2{font-style:normal;font-variant:small-caps;letter-spacing:0.04em}
+section.notes p{text-indent:0;margin:0 0 0.4em;text-align:left}
 nav ol{list-style:none;padding-left:0}
 nav li{margin:0.4em 0}
 nav a{text-decoration:none}
@@ -313,7 +335,7 @@ export async function buildEpub({ blocks, settings: S, title, author, id, lang =
     'OEBPS/text/title.xhtml',
     page(T, L, `<section class="titlepage" epub:type="titlepage"><h1>${xml(T)}</h1>${author.trim() ? `<p>${xml(author.trim())}</p>` : ''}</section>`)
   )
-  for (const f of files) put('OEBPS/' + f.href, page(tocName(f, 0), L, `<section epub:type="${f.type}"${f.matter ? ` class="m-${f.matter}"` : ''}>${f.body.join('')}</section>`))
+  for (const f of files) put('OEBPS/' + f.href, page(tocName(f, 0), L, `<section epub:type="${f.type}"${f.matter ? ` class="m-${f.matter}"` : ''}>${f.body.join('')}${f.notes?.length ? `<section class="notes" epub:type="footnotes"><h2>Notes</h2>${f.notes.join('')}</section>` : ''}</section>`))
   const titleHref = ownTitle ? 'text/title.xhtml' : files.find((f) => f.matter === 'title')!.href
   put(
     'OEBPS/nav.xhtml',

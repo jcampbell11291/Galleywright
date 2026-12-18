@@ -85,6 +85,7 @@ import { parseImportFile } from '../../core/import'
 import { MATTER, matterIndex, matterInfo, type MatterKind } from '../../core/model'
 import { markupToDoc } from '../../editor/textops'
 import { initPlan } from './plan'
+import type { NotePlace } from '../../layout/blocks'
 import { STATUSES, type SceneStatus } from '../../core/model'
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string): T => document.querySelector(s) as T
@@ -520,6 +521,7 @@ const SPEC: [string, Field[]][] = [
       ['openerFolio', 'Page numbers on chapter opening pages', 'chk']
     ]
   ],
+  ['Notes', [['notes', 'Notes print', 'sel', [['foot', 'At the foot of the page'], ['chapter', 'At the end of each chapter'], ['book', 'At the end of the book']]]]],
   ['Spelling and grammar check', [['swear', 'Flag swearing above, per 1,000 words (0: never)', 'num', { min: 0, max: 100, step: 1 }]]]
 ]
 const PROJECT_KEYS = new Set(['title', 'author'])
@@ -586,6 +588,7 @@ $('#form').addEventListener('input', (e) => {
   projectChanged()
   if (k === 'font' || k === 'size') loadFont(S().font, S().size).then(render)
   else if (k === 'swear') proofer.redraw()
+  else if (k === 'notes') (syncNoteBar(), schedule(80))
   else schedule(80)
 })
 
@@ -1094,6 +1097,72 @@ async function insertPicture(): Promise<void> {
   view.focus()
 }
 $('#iimg').onclick = (): void => void insertPicture()
+
+/* ---------- notes ---------- */
+
+const NOTE_WHERE: Record<string, string> = { foot: 'at the foot of the page', chapter: 'at the end of the chapter', book: 'at the end of the book' }
+const selNote = (): { pos: number; node: PMNode } | null => {
+  const sel = view?.state.selection
+  return sel instanceof NodeSelection && sel.node.type === schema.nodes.note ? { pos: sel.from, node: sel.node } : null
+}
+/** Add a note at the cursor and put the cursor in the note bar to type its words. */
+function insertNote(): void {
+  if (!view || !data || locked() || chapterView) return
+  const st = view.state
+  if (!st.selection.$from.parent.inlineContent) return void toast('Put the cursor in the text where the note mark goes.')
+  const pos = st.selection.to
+  const tr = st.tr.insert(pos, schema.nodes.note.create({ text: '' }))
+  tr.setSelection(NodeSelection.create(tr.doc, pos))
+  view.dispatch(tr.scrollIntoView())
+  syncNoteBar()
+  $<HTMLTextAreaElement>('#ntext').focus()
+}
+function syncNoteBar(): void {
+  const nt = selNote()
+  $('#notebar').hidden = !nt
+  if (!nt || !view) return
+  let n = 0
+  view.state.doc.nodesBetween(0, nt.pos + 1, (node) => {
+    if (node.type === schema.nodes.note) n++
+  })
+  $('#nlab').textContent = `Note ${n} · prints ${NOTE_WHERE[S().notes] || NOTE_WHERE.foot}`
+  const ta = $<HTMLTextAreaElement>('#ntext')
+  if (document.activeElement !== ta) ta.value = nt.node.attrs.text
+}
+function setNoteText(text: string): void {
+  const nt = selNote()
+  if (!nt || !view) return
+  const tr = view.state.tr.setNodeMarkup(nt.pos, null, { text })
+  tr.setSelection(NodeSelection.create(tr.doc, nt.pos))
+  view.dispatch(tr)
+}
+function leaveNote(): void {
+  const nt = selNote()
+  if (!nt || !view) return
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, nt.pos + 1)))
+  view.focus()
+}
+$('#inote').onclick = (): void => insertNote()
+$('#ntext').addEventListener('input', (e) => setNoteText((e.target as HTMLTextAreaElement).value.replace(/\s*\n\s*/g, ' ')))
+$('#ntext').addEventListener('keydown', (e) => {
+  const k = e as KeyboardEvent
+  if (k.key === 'Escape' || (k.key === 'Enter' && !k.shiftKey)) {
+    e.preventDefault()
+    e.stopPropagation()
+    leaveNote()
+  }
+})
+$('#ndone').onclick = (): void => leaveNote()
+$('#ndel').onclick = (): void => {
+  const nt = selNote()
+  if (!nt || !view) return
+  view.dispatch(view.state.tr.delete(nt.pos, nt.pos + 1))
+  view.focus()
+}
+$('#notebar').addEventListener('mousedown', (e) => {
+  // Keep the note selected while using the bar's buttons.
+  if ((e.target as HTMLElement).closest('button')) e.preventDefault()
+})
 const selImage = (): { pos: number; node: PMNode } | null => {
   const sel = view?.state.selection
   return sel instanceof NodeSelection && sel.node.type === schema.nodes.image ? { pos: sel.from, node: sel.node } : null
@@ -1207,6 +1276,7 @@ function syncToolbar(): void {
   const al = (node.attrs && (node.attrs.align as string)) || ''
   for (const b of $$('.tools [data-al]')) b.classList.toggle('on', b.dataset.al === al)
   syncImageBar()
+  syncNoteBar()
   $<HTMLButtonElement>('#bundo').disabled = !canUndo()
   $<HTMLButtonElement>('#bredo').disabled = !canRedo()
   void st
@@ -3192,7 +3262,7 @@ async function exportManuscript(): Promise<void> {
   try {
     // The title page gives the whole book's word count, as agents expect with a partial manuscript.
     const sc = exportScope()
-    const bytes = await buildManuscript({ blocks: bookBlocks(data!, document, { chapters: sc.chapters, scene: sc.scene, noMatter: true }).blocks, title: P().title, author: P().author, words: bookWordCount(data), info: msInfo(), end: !sc.name })
+    const bytes = await buildManuscript({ blocks: bookBlocks(data!, document, { chapters: sc.chapters, scene: sc.scene, noMatter: true, notes: pagelessNotes() }).blocks, title: P().title, author: P().author, words: bookWordCount(data), info: msInfo(), end: !sc.name })
     const p = await api.saveExport(`${exportName(sc)} - manuscript`, 'docx', bytes)
     status(p ? 'Exported ' + p.split(/[\\/]/).pop() : 'Export cancelled')
   } catch (e) {
@@ -3972,7 +4042,9 @@ function syncExportScope(): void {
 }
 for (const id of ['#xscope', '#xfrom', '#xto']) $(id).addEventListener('change', syncExportScope)
 const exportName = (sc: ExportScope): string => (sc.name ? `${P().title} - ${sc.name}` : P().title)
-const scopedBlocks = (sc: ExportScope): HTMLElement[] => bookBlocks(data!, document, { chapters: sc.chapters, scene: sc.scene }).blocks
+const scopedBlocks = (sc: ExportScope, notes?: NotePlace): HTMLElement[] => bookBlocks(data!, document, { chapters: sc.chapters, scene: sc.scene, notes }).blocks
+/** Plain text and the manuscript have no pages, so footnotes go at the end of each chapter there. */
+const pagelessNotes = (): NotePlace | undefined => (S().notes === 'foot' ? 'chapter' : undefined)
 
 
 async function exportPdf(sc = exportScope()): Promise<void> {
@@ -4021,7 +4093,7 @@ async function exportDocx(sc = exportScope()): Promise<void> {
 async function exportText(sc = exportScope()): Promise<void> {
   if (!data) return
   try {
-    const p = await api.saveExport(exportName(sc), 'txt', buildText(scopedBlocks(sc)))
+    const p = await api.saveExport(exportName(sc), 'txt', buildText(scopedBlocks(sc, pagelessNotes())))
     status(p ? 'Exported ' + p.split(/[\\/]/).pop() : 'Export cancelled')
   } catch (e) {
     fail('Text export failed')(e)
@@ -4031,7 +4103,7 @@ async function exportEpub(sc = exportScope()): Promise<void> {
   if (!data) return
   status('Making ebook…')
   try {
-    const bytes = await buildEpub({ blocks: scopedBlocks(sc), settings: S(), title: exportName(sc), author: P().author, cover: P().cover, id: P().id + (sc.name ? '-' + sc.name.replace(/[^A-Za-z0-9]+/g, '-') : '') })
+    const bytes = await buildEpub({ blocks: scopedBlocks(sc, 'foot'), settings: S(), title: exportName(sc), author: P().author, cover: P().cover, id: P().id + (sc.name ? '-' + sc.name.replace(/[^A-Za-z0-9]+/g, '-') : '') })
     const p = await api.saveExport(exportName(sc), 'epub', bytes)
     status(p ? 'Exported ' + p.split(/[\\/]/).pop() : 'Export cancelled')
   } catch (e) {
@@ -4546,6 +4618,8 @@ api.onMenu((a: MenuAction) => {
       return toggleRef()
     case 'add-comment':
       return userComment()
+    case 'add-note':
+      return insertNote()
     case 'proof':
       return toggleProof()
     case 'toggle-theme':

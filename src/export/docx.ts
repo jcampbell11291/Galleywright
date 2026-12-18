@@ -4,7 +4,7 @@ import JSZip from 'jszip'
 import { chapterLabel, headText, matterInfo, type BookSettings, type MatterKind } from '../core/model'
 import { getImage, ratio } from '../layout/images'
 
-type Fmt = { b?: 1; i?: 1; u?: 1; s?: 1; sc?: 1; caps?: 1; sz?: number; spacing?: number }
+type Fmt = { b?: 1; i?: 1; u?: 1; s?: 1; sc?: 1; caps?: 1; sz?: number; spacing?: number; sup?: 1; fn?: string }
 type Run = [string, Fmt]
 
 const X = (s: string): string => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
@@ -85,7 +85,7 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
   const em = Math.round(S.size * 20)
   const run = (t: string, f: Fmt = {}): string =>
     t
-      ? `<w:r><w:rPr>${f.b ? '<w:b/>' : ''}${f.i ? '<w:i/>' : ''}${f.u ? '<w:u w:val="single"/>' : ''}${f.s ? '<w:strike/>' : ''}${f.caps ? '<w:caps/>' : ''}${f.sc ? '<w:smallCaps/>' : ''}${f.spacing ? `<w:spacing w:val="${f.spacing}"/>` : ''}${f.sz ? `<w:sz w:val="${f.sz}"/><w:szCs w:val="${f.sz}"/>` : ''}</w:rPr><w:t xml:space="preserve">${XT(t)}</w:t></w:r>`
+      ? `<w:r><w:rPr>${f.b ? '<w:b/>' : ''}${f.i ? '<w:i/>' : ''}${f.u ? '<w:u w:val="single"/>' : ''}${f.s ? '<w:strike/>' : ''}${f.caps ? '<w:caps/>' : ''}${f.sc ? '<w:smallCaps/>' : ''}${f.spacing ? `<w:spacing w:val="${f.spacing}"/>` : ''}${f.sz ? `<w:sz w:val="${f.sz}"/><w:szCs w:val="${f.sz}"/>` : ''}${f.sup ? '<w:vertAlign w:val="superscript"/>' : ''}</w:rPr><w:t xml:space="preserve">${XT(t)}</w:t></w:r>`
       : ''
   function runs(node: Node, f: Fmt = {}, out: Run[] = []): Run[] {
     for (const n of Array.from(node.childNodes)) {
@@ -99,6 +99,13 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
       }
       const g: Fmt = { ...f }
       const t = n.nodeName
+      if (t === 'SUP' && (n as Element).classList.contains('fn')) {
+        // A note: a real Word footnote, or the endnote's number in superscript.
+        const text = ((n as HTMLElement).dataset.t || '').trim()
+        if (S.notes === 'foot' && text) out.push(['', { fn: text }])
+        else out.push([n.textContent || '', { ...f, sup: 1 }])
+        continue
+      }
       if (t === 'B' || t === 'STRONG') g.b = 1
       if (t === 'I' || t === 'EM') g.i = 1
       if (t === 'U') g.u = 1
@@ -131,7 +138,13 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
     const n = ++pics
     return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${emu(w)}" cy="${emu(h)}"/><wp:docPr id="${n}" name="Picture ${n}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${n}" name="${X(name)}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${m.id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`
   }
-  const runsXML = (rs: Run[]): string => rs.map(([t, f]) => (t === '\n' ? '<w:r><w:br/></w:r>' : run(t, f))).join('')
+  // Footnotes, numbered by Word (restarting each section, so each chapter).
+  const footnotes: string[] = []
+  const footnoteRef = (text: string): string => {
+    footnotes.push(text)
+    return `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="${footnotes.length}"/></w:r>`
+  }
+  const runsXML = (rs: Run[]): string => rs.map(([t, f]) => (f.fn ? footnoteRef(f.fn) : t === '\n' ? '<w:r><w:br/></w:r>' : run(t, f))).join('')
   const para = (style: string, body: string, extra = ''): string => `<w:p><w:pPr><w:pStyle w:val="${style}"/>${extra}</w:pPr>${body}</w:p>`
   const hdrs: Record<string, { name: string; kind: string; xml: string }> = {}
   let hid = 0
@@ -196,6 +209,17 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
       continue
     }
     flushToc()
+    if (b.classList.contains('fnote')) {
+      // An endnote: its number, a tab, then the words.
+      const c = b.cloneNode(true) as HTMLElement
+      const n = c.querySelector('.fnn')?.textContent || ''
+      c.querySelector('.fnn')?.remove()
+      const rs = runs(c)
+      if (rs[0]) rs[0] = [rs[0][0].replace(/^\s+/, ''), rs[0][1]]
+      cur.paras.push(para('EndnoteText', run(n + '.') + '<w:r><w:tab/></w:r>' + runsXML(rs)))
+      noind = true
+      continue
+    }
     if (t === 'H1') {
       if (cur.paras.length) {
         cur = { chap: '', paras: [] }
@@ -333,7 +357,7 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
       // Word has no "first line" style, so the first six words stand in for it.
       let left = 6
       rs = rs.flatMap(([x, f]): Run[] => {
-        if (left <= 0 || x === '\n') return [[x, f]]
+        if (left <= 0 || x === '\n' || f.fn) return [[x, f]]
         let out = ''
         let rest = ''
         for (const p of x.split(/(\s+)/)) {
@@ -357,6 +381,8 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
   const body = secs
     .map((s, i) => {
       const last = i === secs.length - 1
+      // Footnote numbering restarts each section (chapter) from the document setting, not here:
+      // LibreOffice misnumbers footnotes when a section sets its own restart.
       const sp = sectPr(s.chap, i === 0, s.plain, s.recto)
       if (last) return s.paras.join('') + sp
       const ps = s.paras.length ? s.paras : ['<w:p/>']
@@ -403,13 +429,16 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
     st('ListNumber', 'List Number', `<w:tabs><w:tab w:val="left" w:pos="${Math.round(1.8 * em)}"/></w:tabs><w:ind w:left="${Math.round(1.8 * em)}" w:hanging="${Math.round(1.8 * em)}"/><w:jc w:val="left"/>`, '', 'Normal', 'ListNumber') +
     st('TextReceived', 'Text Message (received)', `<w:pBdr><w:top w:val="single" w:sz="6" w:space="3" w:color="auto"/><w:left w:val="single" w:sz="6" w:space="6" w:color="auto"/><w:bottom w:val="single" w:sz="6" w:space="3" w:color="auto"/><w:right w:val="single" w:sz="6" w:space="6" w:color="auto"/></w:pBdr><w:spacing w:before="${Math.round(line / 2)}" w:after="${Math.round(line / 2)}" w:line="${Math.round(S.size * 0.8 * 1.35 * 20)}" w:lineRule="exact"/><w:ind w:left="120" w:right="${tw((S.w - S.mi - S.mo) * 0.3)}" w:firstLine="0"/><w:jc w:val="left"/>`, `<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="${hp(S.size * 0.8)}"/><w:szCs w:val="${hp(S.size * 0.8)}"/>`, 'Normal', 'TextReceived') +
     st('TextSent', 'Text Message (sent)', `<w:pBdr><w:top w:val="single" w:sz="6" w:space="3" w:color="D9D9D9"/><w:left w:val="single" w:sz="6" w:space="6" w:color="D9D9D9"/><w:bottom w:val="single" w:sz="6" w:space="3" w:color="D9D9D9"/><w:right w:val="single" w:sz="6" w:space="6" w:color="D9D9D9"/></w:pBdr><w:shd w:val="clear" w:color="auto" w:fill="ECECEC"/><w:spacing w:before="${Math.round(line / 2)}" w:after="${Math.round(line / 2)}" w:line="${Math.round(S.size * 0.8 * 1.35 * 20)}" w:lineRule="exact"/><w:ind w:left="${tw((S.w - S.mi - S.mo) * 0.3)}" w:right="120" w:firstLine="0"/><w:jc w:val="left"/>`, `<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="${hp(S.size * 0.8)}"/><w:szCs w:val="${hp(S.size * 0.8)}"/>`, 'Normal', 'TextSent') +
+    st('FootnoteText', 'footnote text', `<w:ind w:firstLine="0"/><w:jc w:val="${S.align === 'justify' ? 'both' : 'left'}"/><w:spacing w:after="40" w:line="${Math.round(S.size * 0.8 * 1.3 * 20)}" w:lineRule="exact"/>`, `<w:sz w:val="${hp(S.size * 0.8)}"/><w:szCs w:val="${hp(S.size * 0.8)}"/>`, 'Normal', 'FootnoteText') +
+    `<w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>` +
+    st('EndnoteText', 'Endnote', `<w:tabs><w:tab w:val="left" w:pos="${Math.round(1.4 * em * 0.88)}"/></w:tabs><w:ind w:left="${Math.round(1.4 * em * 0.88)}" w:hanging="${Math.round(1.4 * em * 0.88)}"/><w:jc w:val="left"/><w:spacing w:after="${Math.round(line / 4)}" w:line="${Math.round(S.size * 0.88 * 1.35 * 20)}" w:lineRule="exact"/>`, `<w:sz w:val="${hp(S.size * 0.88)}"/><w:szCs w:val="${hp(S.size * 0.88)}"/>`, 'Normal', 'EndnoteText') +
     st('HeaderBW', 'Running Head', '<w:jc w:val="center"/>', `<w:sz w:val="${hp(S.size * 0.82)}"/>`) +
     `</w:styles>`
-  const settings = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:mirrorMargins/><w:defaultTabStop w:val="720"/>${S.hyph ? '<w:autoHyphenation/>' : ''}<w:evenAndOddHeaders/>${hasToc ? '<w:updateFields w:val="true"/>' : ''}<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`
+  const settings = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:mirrorMargins/><w:defaultTabStop w:val="720"/>${S.hyph ? '<w:autoHyphenation/>' : ''}<w:evenAndOddHeaders/>${hasToc ? '<w:updateFields w:val="true"/>' : ''}${footnotes.length ? '<w:footnotePr><w:numFmt w:val="decimal"/><w:numStart w:val="1"/><w:numRestart w:val="eachSect"/><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>' : ''}<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`
   const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdT" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>${Object.entries(hdrs)
     .map(([id, h]) => `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${h.kind}" Target="${h.name}"/>`)
-    .join('')}${[...media.values()].map((m) => `<Relationship Id="${m.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${m.file}"/>`).join('')}</Relationships>`
-  const ct = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${[...new Map([...media.values()].map((m) => [m.file.split('.').pop()!, m.mime])).entries()].map(([ext, mime]) => `<Default Extension="${ext}" ContentType="${mime}"/>`).join('')}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${Object.values(
+    .join('')}${[...media.values()].map((m) => `<Relationship Id="${m.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${m.file}"/>`).join('')}${footnotes.length ? '<Relationship Id="rIdF" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>' : ''}</Relationships>`
+  const ct = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${[...new Map([...media.values()].map((m) => [m.file.split('.').pop()!, m.mime])).entries()].map(([ext, mime]) => `<Default Extension="${ext}" ContentType="${mime}"/>`).join('')}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${footnotes.length ? '<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>' : ''}${Object.values(
     hdrs
   )
     .map((h) => `<Override PartName="/word/${h.name}" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${h.kind}+xml"/>`)
@@ -428,6 +457,15 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
   put('word/settings.xml', settings)
   put('word/_rels/document.xml.rels', rels)
   for (const h of Object.values(hdrs)) put('word/' + h.name, orderProps(h.xml))
+  if (footnotes.length) {
+    const sep = (type: string, id: number, el: string): string => `<w:footnote w:type="${type}" w:id="${id}"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:${el}/></w:r></w:p></w:footnote>`
+    put(
+      'word/footnotes.xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${sep('separator', -1, 'separator')}${sep('continuationSeparator', 0, 'continuationSeparator')}${footnotes
+        .map((t, i) => `<w:footnote w:id="${i + 1}"><w:p><w:pPr><w:pStyle w:val="FootnoteText"/></w:pPr><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteRef/></w:r>${run(' ' + t)}</w:p></w:footnote>`)
+        .join('')}</w:footnotes>`
+    )
+  }
   for (const m of media.values()) z.file('word/media/' + m.file, m.data, { createFolders: false, binary: true })
   return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
 }
@@ -436,6 +474,11 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
 export function buildText(blocks: HTMLElement[]): string {
   return blocks
     .map((b) => {
+      if (b.querySelector('sup.fn, .fnn')) {
+        // Note marks and endnote numbers as [1].
+        b = b.cloneNode(true) as HTMLElement
+        for (const s of Array.from(b.querySelectorAll('sup.fn, .fnn'))) s.textContent = `[${s.textContent}]`
+      }
       const t = (b.textContent || '').replace(/­/g, '')
       if (b.tagName === 'HR') return b.classList.contains('pb') ? '' : '* * *'
       if (b.tagName === 'H1') {

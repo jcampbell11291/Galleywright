@@ -95,7 +95,27 @@ function blockOf(styles: Map<string, Style>, id: string | null): Block {
 const NUM = '<h1 data-untitled="1"></h1>'
 
 /** The document body as simple HTML: h1, h2, blockquote, p, hr.sb and hr.pb, with b, i, u, s, span.sc and br inside. */
-export function docxBodyToHtml(documentXml: string, stylesXml: string | null = null): string {
+/** The words of each footnote or endnote in a notes part (footnotes.xml or endnotes.xml), by id. */
+export function readNotes(xml: string | null, kind: 'footnote' | 'endnote'): Map<string, string> {
+  const out = new Map<string, string>()
+  if (!xml) return out
+  const d = parse(xml)
+  for (const n of all(d, kind)) {
+    const id = attr(n, 'id')
+    const type = attr(n, 'type')
+    if (!id || (type && type !== 'normal')) continue
+    const paras = all(n, 'p').map((p) =>
+      all(p, 't')
+        .map((t) => t.textContent || '')
+        .join('')
+    )
+    const text = paras.join(' ').replace(/\s+/g, ' ').trim()
+    if (text) out.set(id, text)
+  }
+  return out
+}
+
+export function docxBodyToHtml(documentXml: string, stylesXml: string | null = null, notes: { foot?: Map<string, string>; end?: Map<string, string> } = {}): string {
   const styles = readStyles(stylesXml)
   const d = parse(documentXml)
   if (d.getElementsByTagName('parsererror').length) throw new Error('That Word file’s text couldn’t be read')
@@ -137,6 +157,13 @@ export function docxBodyToHtml(documentXml: string, stylesXml: string | null = n
           if (val(e) === 'page' || attr(e, 'type') === 'page') pageBreak = true
           else text += '<br>'
           break
+        case 'footnoteReference':
+        case 'endnoteReference': {
+          // Word's footnotes and endnotes become notes; Book setup decides where they print.
+          const t = (e.localName === 'footnoteReference' ? notes.foot : notes.end)?.get(attr(e, 'id') || '')
+          if (t) text += `<sup class="fn" data-t="${esc(t)}"></sup>`
+          break
+        }
         case 'noBreakHyphen':
           text += '\u2011'
           break
@@ -260,6 +287,9 @@ export async function docxToHtml(bytes: Uint8Array | ArrayBuffer): Promise<strin
   if (m) main = m[1] || m[2]
   const doc = await z.file(main)?.async('string')
   if (!doc) throw new Error('That Word file has no document text')
-  const styles = (await z.file(main.replace(/[^/]+$/, 'styles.xml'))?.async('string')) ?? null
-  return docxBodyToHtml(doc, styles)
+  const dir = main.replace(/[^/]+$/, '')
+  const styles = (await z.file(dir + 'styles.xml')?.async('string')) ?? null
+  const foot = readNotes((await z.file(dir + 'footnotes.xml')?.async('string')) ?? null, 'footnote')
+  const end = readNotes((await z.file(dir + 'endnotes.xml')?.async('string')) ?? null, 'endnote')
+  return docxBodyToHtml(doc, styles, { foot, end })
 }

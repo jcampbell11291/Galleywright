@@ -42,6 +42,12 @@ anyway**.
   .docx, and is the ebook's own contents in EPUB. Title, copyright,
   dedication and epigraph pages carry no running head or page number. The
   standard manuscript leaves all of it out.
+- **Footnotes and endnotes**: *Note* in the toolbar (Ctrl+Alt+F) puts a
+  numbered mark at the cursor and opens a bar to type the note. Book setup →
+  Notes prints them at the foot of the page, at the end of each chapter, or in a
+  Notes section at the end of the book (listed in the contents, before About
+  the author). Numbers restart each chapter. Word export makes real Word
+  footnotes; ebooks show notes as pop-ups; Word imports keep a draft's notes.
 - **Pictures**: *Picture* in the toolbar adds a PNG, JPEG, GIF or WebP
   (up to 25 MB) at the cursor. Select it to set its width (a quarter to full
   width), put it on a page of its own (a map, a document) or add a caption.

@@ -47,6 +47,8 @@ export interface BookSettings {
   openerFolio: boolean
   /** Spelling and grammar check: flag swearing in a scene only above this many per 1,000 words (0 = never). */
   swear: number
+  /** Where notes print: at the foot of the page, at the end of each chapter, or at the end of the book. */
+  notes: 'foot' | 'chapter' | 'book'
 }
 
 export interface ViewState {
@@ -517,7 +519,8 @@ export const DEFAULT_SETTINGS: BookSettings = {
   folio: 'bc',
   openerHead: false,
   openerFolio: true,
-  swear: 10
+  swear: 10,
+  notes: 'foot'
 }
 
 export const DEFAULT_VIEW: ViewState = { mode: 'both', layout: 'spread', zoom: 0, binder: false, typewriter: false }
@@ -610,7 +613,8 @@ const SETTING_RULES: Record<keyof BookSettings, Check> = {
   folio: { one: ['bc', 'bo', 'to', 'none'] },
   openerHead: { bool: true },
   openerFolio: { bool: true },
-  swear: { num: [0, 100] }
+  swear: { num: [0, 100] },
+  notes: { one: ['foot', 'chapter', 'book'] }
 }
 SETTING_RULES.trim = { one: TRIMS.map((t) => t[0]) }
 SETTING_RULES.font = { one: FONTS }
