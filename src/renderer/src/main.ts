@@ -2945,7 +2945,7 @@ let saving: Promise<void> | null = null
 let saveError = ''
 /** Copies of repaired scenes being made (see keepOriginals); saves wait for them. */
 let backups: Promise<void> = Promise.resolve()
-const unsaved = (): boolean => dirtyProject || dirtyScenes.size > 0 || dirtyEntries.size > 0 || dirtyCases.size > 0 || plansDirty()
+const unsaved = (): boolean => dirtyProject || dirtyScenes.size > 0 || dirtyEntries.size > 0 || dirtyCases.size > 0
 function projectChanged(): void {
   dirtyProject = true
   scheduleSave()
@@ -2960,7 +2960,7 @@ async function saveNow(): Promise<boolean> {
   clearTimeout(saveT)
   // Chapter plans save on their own; saving the book (or closing) saves them now too.
   const planError = await savePlans()
-  if (planError) saveError = planError
+  if (planError) fail('Couldn’t save a chapter plan')(new Error(planError))
   if (!data) return true
   if (saving) {
     await saving
@@ -2968,7 +2968,7 @@ async function saveNow(): Promise<boolean> {
     if (unsaved() && !saveError) return saveNow()
     return !unsaved()
   }
-  if (!unsaved()) return true
+  if (!unsaved()) return !plansDirty()
   saving = (async () => {
     const ids = [...dirtyScenes]
     dirtyScenes.clear()
