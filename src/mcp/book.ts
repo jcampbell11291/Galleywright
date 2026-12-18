@@ -25,6 +25,7 @@ import {
   now,
   sceneLabel,
   sceneWords,
+  STATUSES,
   type CaseFile,
   type ChapterEntry,
   type GlossaryEntry,
@@ -211,9 +212,13 @@ export async function outline(book?: string): Promise<string> {
     ch.scenes.forEach((ref, si) => {
       const s = d.scenes[ref.id]
       const c = s?.comments.length ? ` · ${s.comments.length} comment${s.comments.length === 1 ? '' : 's'}` : ''
-      lines.push(`- [${ci + 1}.${si + 1}] ${s ? sceneLabel(s, si) : 'Unreadable scene'} · ${sceneWords(s).toLocaleString('en-US')} words · ${s?.status || ''}${c} · id ${ref.id}`)
+      const lab = s?.label ? p.labels?.find((l) => l.id === s.label)?.name : ''
+      const plan = [s?.pov ? `POV ${s.pov}` : '', lab ? `label ${lab}` : ''].filter(Boolean).join(' · ')
+      lines.push(`- [${ci + 1}.${si + 1}] ${s ? sceneLabel(s, si) : 'Unreadable scene'} · ${sceneWords(s).toLocaleString('en-US')} words · ${s?.status || ''}${plan ? ' · ' + plan : ''}${c} · id ${ref.id}`)
+      if (s?.synopsis) lines.push(`  Synopsis: ${s.synopsis.replace(/\s*\n\s*/g, ' ')}`)
     })
   })
+  if (p.labels?.length) lines.push('', `Scene labels: ${p.labels.map((l) => l.name).join(', ')}.`)
   lines.push('', `Total: ${total.toLocaleString('en-US')} words${p.target ? ` of a ${p.target.toLocaleString('en-US')}-word goal` : ''}.`)
   const lists = p.glossaries.map((g) => `${g.name} (${Object.values(d.entries).filter((e) => e.list === g.id).length}${g.series ? ', shared with the series' : ''})`)
   lines.push(`Glossary lists: ${lists.join(', ') || 'none'}.`)
@@ -334,6 +339,29 @@ export async function writeSceneTool(a: { scene: string; text: string; title?: s
   scene.comments = scene.comments.filter((c) => kept.has(c.id))
   await saveScene(d.dir, scene)
   return `Rewrote scene ${refOf(d.project.binder, scene.id)} (${sceneWords(scene)} words). The previous text is saved as a snapshot.`
+}
+
+/** Planning details of a scene: synopsis, point of view, status and label. The text is not touched. */
+export async function updateSceneInfo(a: { scene: string; synopsis?: string; pov?: string; status?: string; label?: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const { scene } = findScene(d, a.scene)
+  if (typeof a.synopsis === 'string') scene.synopsis = a.synopsis.trim()
+  if (typeof a.pov === 'string') scene.pov = a.pov.trim()
+  if (typeof a.status === 'string') {
+    const st = STATUSES.find((x) => x.id === a.status || x.label.toLowerCase() === a.status!.toLowerCase())
+    if (!st) throw new Error(`Status must be one of: ${STATUSES.map((x) => x.id).join(', ')}.`)
+    scene.status = st.id
+  }
+  if (typeof a.label === 'string') {
+    if (!a.label.trim()) delete scene.label
+    else {
+      const l = d.project.labels?.find((x) => x.name.toLowerCase() === a.label!.trim().toLowerCase() || x.id === a.label)
+      if (!l) throw new Error(`No label “${a.label}”. Labels in this book: ${(d.project.labels ?? []).map((x) => x.name).join(', ') || 'none'}. The writer adds labels in the Plan view.`)
+      scene.label = l.id
+    }
+  }
+  await saveScene(d.dir, scene)
+  return `Updated the planning details of scene ${refOf(d.project.binder, scene.id)}.`
 }
 
 export async function createScene(a: { chapter: string; text?: string; title?: string; after?: number; book?: string }): Promise<string> {

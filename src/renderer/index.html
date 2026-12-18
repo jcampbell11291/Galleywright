@@ -51,6 +51,7 @@
  <div class="side right">
   <button id="bref" title="Reference: glossary and cases (Ctrl+Shift+R)">Reference</button>
   <button id="bsnap" title="Snapshots of this scene (Ctrl+Shift+5)">Snapshots</button>
+  <button id="bplan" title="Plan: the book’s scenes as index cards or an outline (Ctrl+4)">Plan</button>
    <button id="btheme" title="Light or dark (Ctrl+Shift+L)" aria-label="Light or dark">◐</button>
   <button id="bfile">File</button>
   <button id="bsetup">Book setup</button>
@@ -84,6 +85,7 @@
     <input id="chead" type="text" aria-label="Running head for this chapter" spellcheck="true">
     <div class="imgbar" id="chimgrow"><button id="chimg" title="A picture above this chapter’s number and title">Chapter picture…</button><button id="chimgx" hidden>Remove chapter picture</button></div>
     <div class="srow"><span id="sname">Scene 1</span><input id="stitle" type="text" aria-label="Scene title" placeholder="Scene title (for the sidebar only)"></div>
+    <div class="srow sinfo"><select id="sstatus" aria-label="Scene status" title="How far along this scene is"></select><input id="spov" type="text" list="planpov" aria-label="Point of view" placeholder="Point of view"><select id="slabel" aria-label="Scene label" title="A colour label for the Plan view"></select></div>
     <div class="chnote" id="mnote" hidden></div>
     <div class="chnote" id="chnote" hidden>The whole chapter, read only. Double-click the text, or a scene’s name, to edit that scene.</div>
    </div>
@@ -262,5 +264,20 @@
 
 <dialog id="dlg"><form method="dialog"><p id="dlgt"></p><label id="dlgl" hidden><span id="dlgls"></span><input type="text" id="dlgi"></label><menu><button value="no">Cancel</button><button value="ok" class="pri" id="dlgok">OK</button></menu></form></dialog>
 <div class="toast" id="toast" role="alert"><span id="toastt"></span><button id="toastu">Undo</button></div>
+<section id="plan" class="plan" hidden aria-label="Plan">
+ <div class="plbar">
+  <h2>Plan</h2>
+  <div class="seg"><button id="plcards">Cards</button><button id="ploutline">Outline</button></div>
+  <select id="plflabel" aria-label="Show label"></select>
+  <select id="plfpov" aria-label="Show point of view"></select>
+  <select id="plfstatus" aria-label="Show status"></select>
+  <span class="plsum" id="plsum"></span>
+  <button id="pllabelsb">Labels…</button>
+  <button id="plclose" title="Back to writing (Esc)">Close</button>
+ </div>
+ <div id="pllabels" class="pllabels" hidden></div>
+ <datalist id="planpov"></datalist>
+ <div id="plbody" class="plbody"></div>
+</section>
 </body>
 </html>

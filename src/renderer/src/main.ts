@@ -76,6 +76,8 @@ import { clearImages, getImage, setImage } from '../../layout/images'
 import { parseImportFile } from '../../core/import'
 import { MATTER, matterIndex, matterInfo, type MatterKind } from '../../core/model'
 import { markupToDoc } from '../../editor/textops'
+import { initPlan } from './plan'
+import { STATUSES, type SceneStatus } from '../../core/model'
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string): T => document.querySelector(s) as T
 const $$ = <T extends HTMLElement = HTMLElement>(s: string): T[] => Array.from(document.querySelectorAll(s)) as T[]
@@ -183,6 +185,8 @@ interface Shape {
   cases: Map<string, CaseFile>
   /** Scene texts the step changed (splitting a scene), by scene id. */
   docs: Map<string, DocJSON>
+  /** The scene labels of the Plan view. */
+  labels: string
 }
 interface Step {
   label: string
@@ -228,7 +232,8 @@ function shape(docsFor: string[] = []): Shape {
     scenes,
     entries: new Map(Object.entries(d.entries)),
     cases: new Map(Object.entries(d.cases)),
-    docs: new Map(docsFor.filter((id) => d.scenes[id]).map((id) => [id, d.scenes[id].doc]))
+    docs: new Map(docsFor.filter((id) => d.scenes[id]).map((id) => [id, d.scenes[id].doc])),
+    labels: JSON.stringify(P().labels ?? [])
   }
 }
 const sameShape = (a: Shape, b: Shape): boolean =>
@@ -236,7 +241,8 @@ const sameShape = (a: Shape, b: Shape): boolean =>
   a.glossaries === b.glossaries &&
   [...a.entries.keys()].join() === [...b.entries.keys()].join() &&
   [...a.cases.keys()].join() === [...b.cases.keys()].join() &&
-  [...a.docs].every(([id, doc]) => b.docs.get(id) === doc)
+  [...a.docs].every(([id, doc]) => b.docs.get(id) === doc) &&
+  a.labels === b.labels
 
 /** Run a change to the book's structure as one undoable step. `fn` returns false if it was cancelled. */
 async function structural(label: string, fn: () => void | boolean | Promise<void | boolean>, docsFor: string[] = []): Promise<void> {
@@ -296,6 +302,7 @@ function applyShape(sh: Shape): void {
   const had = new Set(P().binder.flatMap((c) => c.scenes.map((r) => r.id)))
   P().binder = JSON.parse(sh.binder)
   P().glossaries = JSON.parse(sh.glossaries)
+  P().labels = JSON.parse(sh.labels)
   for (const [id, sc] of sh.scenes)
     if (d.scenes[id] !== sc) {
       d.scenes[id] = sc
@@ -345,6 +352,7 @@ function applyShape(sh: Shape): void {
     panel('casep', false)
   }
   if (serOpen()) renderSeries()
+  plan.render()
   scheduleSave()
 }
 
@@ -869,6 +877,7 @@ function syncSceneHead(): void {
   wordsFoot()
   const st = $<HTMLInputElement>('#stitle')
   if (document.activeElement !== st) st.value = sc.title
+  syncSceneInfo(sc)
 }
 const MATTER_NOTE: Record<MatterKind, string> = {
   title: 'Title page: shows the book’s title and author from Book setup. Anything you type below appears under them, such as a subtitle or the publisher.',
@@ -924,7 +933,80 @@ $('#stitle').addEventListener('input', (e) => {
   scheduleSave()
   renderTree()
 })
-for (const id of ['#ctitle', '#cslug', '#chead', '#stitle']) {
+/* ---------- planning details and the Plan view ---------- */
+
+const characterNames = (): string[] => {
+  if (!data) return []
+  const lists = P().glossaries.filter((g) => /^characters?$/i.test(g.name.trim()))
+  const ids = new Set((lists.length ? lists : P().glossaries.slice(0, 1)).map((g) => g.id))
+  return Object.values(data.entries)
+    .filter((e) => ids.has(e.list) && e.name.trim())
+    .map((e) => e.name.trim())
+}
+const plan = initPlan({
+  data: () => data,
+  structural: (label, fn) => structural(label, fn),
+  sceneChanged: (id) => {
+    dirtyScenes.add(id)
+    scheduleSave()
+    renderTree()
+    if (id === cur.scene && data?.scenes[id]) syncSceneInfo(data.scenes[id])
+  },
+  projectChanged: () => {
+    projectChanged()
+    renderTree()
+  },
+  binderChanged: () => afterBinderChange(),
+  openScene: (id) => {
+    if (app.classList.contains('pages')) setMode('both')
+    openScene(id, 0)
+    view?.focus()
+  },
+  chapterName: (ch) => chapterName(ch),
+  povNames: characterNames,
+  esc,
+  toast: (t) => toast(t)
+})
+function syncSceneInfo(sc: SceneFile): void {
+  const opt = (v: string, t: string, cur: string): string => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`
+  $('#sstatus').innerHTML = STATUSES.map((s) => opt(s.id, s.label, sc.status)).join('')
+  $('#slabel').innerHTML = opt('', 'No label', sc.label || '') + (P().labels ?? []).map((l) => opt(l.id, l.name || 'Untitled label', sc.label || '')).join('')
+  const pov = $<HTMLInputElement>('#spov')
+  if (document.activeElement !== pov) pov.value = sc.pov || ''
+  if (document.activeElement !== pov) {
+    const names = [...new Set([...characterNames(), ...Object.values(data!.scenes).map((s) => s.pov || '').filter(Boolean)])].sort((a, b) => a.localeCompare(b))
+    $('#planpov').innerHTML = names.map((n) => `<option value="${esc(n)}">`).join('')
+  }
+}
+function sceneInfoInput(f: 'status' | 'pov' | 'label', v: string): void {
+  const sc = data?.scenes[cur.scene]
+  if (!sc || sc.unreadable) return
+  if (f === 'status') sc.status = v as SceneStatus
+  else if (f === 'pov') sc.pov = v.trim()
+  else if (v) sc.label = v
+  else delete sc.label
+  dirtyScenes.add(sc.id)
+  scheduleSave()
+  renderTree()
+  plan.render()
+}
+$('#sstatus').addEventListener('change', (e) => sceneInfoInput('status', (e.target as HTMLSelectElement).value))
+$('#slabel').addEventListener('change', (e) => sceneInfoInput('label', (e.target as HTMLSelectElement).value))
+$('#spov').addEventListener('input', (e) => sceneInfoInput('pov', (e.target as HTMLInputElement).value))
+function togglePlan(): void {
+  if (!data) return
+  if (plan.isOpen()) plan.close()
+  else {
+    closePanels()
+    plan.open()
+  }
+}
+$('#bplan').onclick = (): void => togglePlan()
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && plan.isOpen() && !document.querySelector('dialog[open]') && !$('.setup.open')) plan.close()
+})
+
+for (const id of ['#ctitle', '#cslug', '#chead', '#stitle', '#spov']) {
   $(id).addEventListener('keydown', (e) => {
     if ((e as KeyboardEvent).key === 'Enter') {
       e.preventDefault()
@@ -1105,6 +1187,11 @@ function syncToolbar(): void {
 /* ---------- binder ---------- */
 
 const open: Record<string, boolean> = {}
+/** The scene's colour label from the Plan view, as a dot in the sidebar. */
+function labelDot(id: string): string {
+  const l = data?.scenes[id]?.label ? P().labels?.find((x) => x.id === data!.scenes[id].label) : undefined
+  return l ? `<i class="lab" style="background:${esc(l.color)}" title="${esc(l.name)}"></i>` : ''
+}
 function renderTree(): void {
   if (!data) return
   const total = bookWordCount(data)
@@ -1126,7 +1213,7 @@ function renderTree(): void {
           ? c.scenes
               .map(
                 (s, si) =>
-                  `<div class="row scn" draggable="true" data-c="${esc(c.id)}" data-s="${esc(s.id)}" tabindex="0"><span class="nm">${esc(sceneLabel(data!.scenes[s.id], si))}</span><span class="wc">${sceneWords(data!.scenes[s.id]).toLocaleString()}</span><button class="del" data-del-s="${esc(s.id)}" title="Delete scene" aria-label="Delete scene">×</button></div>`
+                  `<div class="row scn${data!.scenes[s.id]?.status === 'outline' ? ' todo' : ''}" draggable="true" data-c="${esc(c.id)}" data-s="${esc(s.id)}" tabindex="0">${labelDot(s.id)}<span class="nm">${esc(sceneLabel(data!.scenes[s.id], si))}</span><span class="wc">${sceneWords(data!.scenes[s.id]).toLocaleString()}</span><button class="del" data-del-s="${esc(s.id)}" title="Delete scene" aria-label="Delete scene">×</button></div>`
               )
               .join('')
           : '') +
@@ -2645,6 +2732,10 @@ async function onExternal(c: ExternalChange): Promise<void> {
       }
       sc.title = c.value.title
       sc.status = c.value.status
+      sc.synopsis = c.value.synopsis
+      sc.pov = c.value.pov
+      sc.label = c.value.label
+      plan.render()
       sc.comments = c.value.comments
       sc.updated = c.value.updated
       setSceneDoc(c.id, c.value.doc, { history: true, external: true })
@@ -3761,6 +3852,8 @@ api.onMenu((a: MenuAction) => {
       return (setMode('both'), projectChanged())
     case 'view-pages':
       return (setMode('pages'), projectChanged())
+    case 'view-plan':
+      return togglePlan()
     case 'toggle-binder':
       return (setBinder(!P().view.binder), projectChanged())
     case 'add-chapter':

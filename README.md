@@ -66,6 +66,12 @@ anyway**.
 - **Glossary** of characters, places, terms and any lists you add (factions,
   spells, cases…). Names and aliases are underlined in the text; hover for the
   summary, Ctrl+click to open the entry, and see every scene that mentions it.
+- **Plan view** (the Plan button, or View → Plan, Ctrl+4): every scene as an
+  index card with a synopsis, point of view, status (to write, first draft,
+  revised, final) and a colour label you name yourself (Main plot, The case…).
+  Drag cards to reorder scenes, filter by label, point of view or status, or
+  switch to an outline table. The same details sit under each scene's title in
+  the editor, and labels show as dots in the sidebar. Nothing here is printed.
 - **Case files** for crime and mystery plots: victim, time and place,
   suspects linked to your characters, evidence, clues and red herrings with
   the scenes where each is planted and pays off (with a warning when a clue

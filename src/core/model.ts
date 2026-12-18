@@ -277,6 +277,8 @@ export interface ProjectFile {
   view: ViewState
   binder: ChapterEntry[]
   glossaries: GlossaryList[]
+  /** Scene labels for planning: name and colour. */
+  labels?: SceneLabel[]
   /** The ebook's cover: a file name in the book's images folder. */
   cover?: string
   /** Words this book's spell check accepts (added with "Add to dictionary"). */
@@ -310,11 +312,41 @@ export interface SceneComment {
   created: string
 }
 
+/** Where a scene stands: planned but not written, drafted, revised, or done. */
+export type SceneStatus = 'outline' | 'draft' | 'revised' | 'final'
+export const STATUSES: { id: SceneStatus; label: string }[] = [
+  { id: 'outline', label: 'To write' },
+  { id: 'draft', label: 'First draft' },
+  { id: 'revised', label: 'Revised' },
+  { id: 'final', label: 'Final' }
+]
+
+/** A coloured tag for scenes, e.g. "Main plot" or "The Hollis case", defined once per book. */
+export interface SceneLabel {
+  id: string
+  name: string
+  /** A CSS colour, #rrggbb. */
+  color: string
+}
+export const LABEL_COLORS = ['#3b6fb6', '#3f8f5a', '#b3412e', '#8a5cb8', '#c48a1a', '#2f8f8f', '#b8487a', '#6b6b6b']
+export const defaultLabels = (): SceneLabel[] => [
+  { id: newId(), name: 'Main plot', color: LABEL_COLORS[0] },
+  { id: newId(), name: 'Subplot', color: LABEL_COLORS[1] },
+  { id: newId(), name: 'The case', color: LABEL_COLORS[2] },
+  { id: newId(), name: 'Backstory', color: LABEL_COLORS[3] }
+]
+
 export interface SceneFile {
   schema: number
   id: string
   title: string
-  status: 'draft' | 'revised' | 'final'
+  status: SceneStatus
+  /** A few lines on what happens: shown on index cards and in the outline, never printed. */
+  synopsis?: string
+  /** Whose point of view the scene is told from (usually a character's name). */
+  pov?: string
+  /** A SceneLabel id from project.json. */
+  label?: string
   doc: DocJSON
   comments: SceneComment[]
   updated: string
@@ -474,6 +506,7 @@ export function newProject(title = 'Untitled book', author = ''): ProjectData {
     view: { ...DEFAULT_VIEW },
     binder: [newChapter('Chapter title', [scene])],
     glossaries: defaultGlossaries(),
+    labels: defaultLabels(),
     dictionary: [],
     created: now(),
     updated: now()
@@ -586,6 +619,12 @@ export function migrateProject(raw: unknown): ProjectFile {
         scenes: Array.isArray(c.scenes) ? c.scenes.filter((s) => s && ID_RE.test(String(s.id))).map((s) => ({ id: s.id })) : []
       })),
     glossaries: cleanLists(p.glossaries) ?? defaultGlossaries(),
+    labels: Array.isArray(p.labels)
+      ? p.labels
+          .filter((l) => l && typeof l.name === 'string')
+          .slice(0, 50)
+          .map((l) => ({ id: safeId(l.id), name: l.name.slice(0, 60), color: typeof l.color === 'string' && /^#[0-9a-f]{6}$/i.test(l.color) ? l.color : LABEL_COLORS[7] }))
+      : defaultLabels(),
     ...(typeof p.cover === 'string' && IMAGE_RE.test(p.cover) ? { cover: p.cover } : {}),
     dictionary: Array.isArray(p.dictionary) ? p.dictionary.filter((w): w is string => typeof w === 'string' && !!w.trim()).slice(0, 20000) : [],
     ...(cleanLink(p.series) ? { series: cleanLink(p.series) } : {}),
@@ -661,7 +700,10 @@ export function migrateScene(raw: unknown, id: string): SceneFile {
     schema: SCHEMA,
     id,
     title: typeof s.title === 'string' ? s.title : '',
-    status: s.status === 'revised' || s.status === 'final' ? s.status : 'draft',
+    status: s.status === 'revised' || s.status === 'final' || s.status === 'outline' ? s.status : 'draft',
+    ...(typeof s.synopsis === 'string' && s.synopsis ? { synopsis: s.synopsis.slice(0, 5000) } : {}),
+    ...(typeof s.pov === 'string' && s.pov.trim() ? { pov: s.pov.trim().slice(0, 100) } : {}),
+    ...(typeof s.label === 'string' && SAFE_ID_RE.test(s.label) ? { label: s.label } : {}),
     doc,
     comments: Array.isArray(s.comments)
       ? s.comments
@@ -870,6 +912,7 @@ export function mergeProject(ours: ProjectFile, theirs: ProjectFile): ProjectFil
     })
   })
   for (const g of theirs.glossaries) if (!out.glossaries.some((x) => x.id === g.id)) out.glossaries.push({ ...g })
+  for (const l of theirs.labels ?? []) if (!(out.labels ??= []).some((x) => x.id === l.id)) out.labels.push({ ...l })
   for (const w of theirs.dictionary) if (!out.dictionary.includes(w)) out.dictionary.push(w)
   return out
 }
