@@ -7,6 +7,7 @@
 // typeface is named in the stylesheet but not embedded.
 import JSZip from 'jszip'
 import { chapterLabel, matterInfo, type BookSettings, type MatterKind } from '../core/model'
+import { getImage } from '../layout/images'
 
 export interface EpubInput {
   blocks: HTMLElement[]
@@ -19,6 +20,8 @@ export interface EpubInput {
   lang?: string
   /** When the export was made; defaults to now. */
   modified?: Date
+  /** The cover picture's name in the book's images folder. */
+  cover?: string
 }
 
 // Characters that XML 1.0 forbids would make a reader refuse the file; soft
@@ -96,8 +99,10 @@ const cls = (...c: string[]): string => {
   return v ? ` class="${v}"` : ''
 }
 
-/** Split the book's blocks into chapters of XHTML. */
-export function epubChapters(blocks: HTMLElement[], S: BookSettings): Chapter[] {
+const imgTag = (name: string, alt: string): string => `<img src="../images/${xml(name)}" alt="${xml(alt)}"/>`
+
+/** Split the book's blocks into chapters of XHTML. Pictures used are added to `used`. */
+export function epubChapters(blocks: HTMLElement[], S: BookSettings, used: Set<string> = new Set()): Chapter[] {
   const chapters: Chapter[] = []
   let ch: Chapter | null = null
   let first = true
@@ -141,6 +146,11 @@ export function epubChapters(blocks: HTMLElement[], S: BookSettings): Chapter[] 
         continue
       }
       if (m?.plain) continue
+      const pic = b.dataset.image
+      if (pic && getImage(pic)) {
+        used.add(pic)
+        ch.body.push(`<div class="chimg">${imgTag(pic, '')}</div>`)
+      }
       if (label || title) {
         ch.body.push(
           `<h1${cls('ch', S.opening)}>${label ? `<span class="cn">${xml(label)}</span>` : ''}${label && title ? '<br/>' : ''}${title ? `<span class="ct">${xml(title)}</span>` : ''}</h1>`
@@ -154,6 +164,17 @@ export function epubChapters(blocks: HTMLElement[], S: BookSettings): Chapter[] 
     if (t === 'HR') {
       if (b.classList.contains('pb')) c.body.push('<div class="pb"></div>')
       else c.body.push(`<p class="orn" role="separator">${xml(S.orn || '*')}</p>`)
+      first = true
+      continue
+    }
+    if (t === 'FIGURE') {
+      const name = b.dataset.img || ''
+      if (!getImage(name)) continue
+      used.add(name)
+      const cap = (b.querySelector('figcaption')?.textContent || '').trim()
+      const page = b.dataset.page === '1'
+      const size = Math.min(100, Math.max(10, +(b.dataset.size || 100) || 100))
+      c.body.push(`<figure class="img${page ? ' page' : ''}"${page || size === 100 ? '' : ` style="width:${size}%"`}>${imgTag(name, cap)}${cap ? `<figcaption>${xml(cap)}</figcaption>` : ''}</figure>`)
       first = true
       continue
     }
@@ -232,16 +253,29 @@ section.m-dedication,section.m-epigraph{margin-top:25%}
 section.m-dedication p{text-indent:0;text-align:center;font-style:italic}
 section.titlepage h1{font-weight:normal;font-size:2em;margin:0 0 1em}
 section.titlepage p{text-indent:0;text-align:center;font-variant:small-caps;letter-spacing:0.1em}
+figure.img{margin:1em auto;text-align:center;page-break-inside:avoid;break-inside:avoid}
+figure.img img{max-width:100%;max-height:90vh}
+figure.img.page{page-break-before:always;break-before:page;page-break-after:always;break-after:page}
+figure.img figcaption{font-size:0.85em;font-style:italic;text-indent:0}
+div.chimg{text-align:center;margin:2em 0 0;page-break-before:always;break-before:page}
+div.chimg img{max-width:100%;max-height:30vh}
+div.chimg + h1.ch{margin-top:1em;page-break-before:avoid;break-before:avoid}
+section.cover{text-align:center;margin:0;padding:0}
+section.cover img{max-width:100%;max-height:100vh}
 nav ol{list-style:none;padding-left:0}
 nav li{margin:0.4em 0}
 nav a{text-decoration:none}
 `
 }
 
-export async function buildEpub({ blocks, settings: S, title, author, id, lang = 'en', modified = new Date() }: EpubInput): Promise<Uint8Array> {
+export async function buildEpub({ blocks, settings: S, title, author, id, lang = 'en', modified = new Date(), cover }: EpubInput): Promise<Uint8Array> {
   const L = xml(lang)
   const T = title.trim() || 'Untitled book'
-  const chapters = epubChapters(blocks, S)
+  const used = new Set<string>()
+  const chapters = epubChapters(blocks, S, used)
+  const coverPic = cover ? getImage(cover) : undefined
+  if (coverPic) used.add(coverPic.name)
+  const pics = [...used].map((n) => getImage(n)!).filter(Boolean)
   const files = chapters.map((c, i) => ({ ...c, href: `text/ch${String(i + 1).padStart(3, '0')}.xhtml`, id: `ch${i + 1}` }))
   // A title page in the book replaces the one made here.
   const ownTitle = !files.some((f) => f.matter === 'title')
@@ -260,6 +294,8 @@ export async function buildEpub({ blocks, settings: S, title, author, id, lang =
     '<?xml version="1.0" encoding="UTF-8"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'
   )
   put('OEBPS/styles/book.css', epubCss(S))
+  for (const p of pics) z.file('OEBPS/images/' + p.name, p.data, { createFolders: false, binary: true })
+  if (coverPic) put('OEBPS/text/cover.xhtml', page('Cover', L, `<section class="cover" epub:type="cover">${imgTag(coverPic.name, T)}</section>`))
   if (ownTitle) put(
     'OEBPS/text/title.xhtml',
     page(T, L, `<section class="titlepage" epub:type="titlepage"><h1>${xml(T)}</h1>${author.trim() ? `<p>${xml(author.trim())}</p>` : ''}</section>`)
@@ -272,7 +308,7 @@ export async function buildEpub({ blocks, settings: S, title, author, id, lang =
       'Contents',
       L,
       `<nav epub:type="toc" id="toc"><h1>Contents</h1><ol>${listed.map((f, i) => `<li><a href="${f.href}">${xml(tocName(f, i))}</a></li>`).join('')}</ol></nav>` +
-        `<nav epub:type="landmarks" hidden=""><ol><li><a epub:type="titlepage" href="${titleHref}">Title page</a></li><li><a epub:type="toc" href="nav.xhtml#toc">Contents</a></li>${body ? `<li><a epub:type="bodymatter" href="${body.href}">Start</a></li>` : ''}</ol></nav>`
+        `<nav epub:type="landmarks" hidden=""><ol>${coverPic ? '<li><a epub:type="cover" href="text/cover.xhtml">Cover</a></li>' : ''}<li><a epub:type="titlepage" href="${titleHref}">Title page</a></li><li><a epub:type="toc" href="nav.xhtml#toc">Contents</a></li>${body ? `<li><a epub:type="bodymatter" href="${body.href}">Start</a></li>` : ''}</ol></nav>`
     ).replace('href="../styles/book.css"', 'href="styles/book.css"')
   )
   put(
@@ -293,15 +329,17 @@ export async function buildEpub({ blocks, settings: S, title, author, id, lang =
 ${author.trim() ? `<dc:creator>${xml(author.trim())}</dc:creator>\n` : ''}<dc:language>${L}</dc:language>
 <meta property="dcterms:modified">${stamp}</meta>
 <meta name="generator" content="Galleywright"/>
+${coverPic ? '<meta name="cover" content="img-cover"/>\n' : ''}
 </metadata>
 <manifest>
 <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
 <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
 <item id="css" href="styles/book.css" media-type="text/css"/>
+${coverPic ? '<item id="cover" href="text/cover.xhtml" media-type="application/xhtml+xml"/>\n' : ''}${pics.map((p, i) => `<item id="${p === coverPic ? 'img-cover' : `img${i + 1}`}" href="images/${xml(p.name)}" media-type="${p.mime}"${p === coverPic ? ' properties="cover-image"' : ''}/>`).join('\n')}
 ${ownTitle ? '<item id="title" href="text/title.xhtml" media-type="application/xhtml+xml"/>\n' : ''}${files.map((f) => `<item id="${f.id}" href="${f.href}" media-type="application/xhtml+xml"/>`).join('\n')}
 </manifest>
 <spine toc="ncx">
-${[...(ownTitle ? ['title'] : []), ...spine].map((r) => `<itemref idref="${r}"/>`).join('\n')}
+${[...(coverPic ? ['cover'] : []), ...(ownTitle ? ['title'] : []), ...spine].map((r) => `<itemref idref="${r}"/>`).join('\n')}
 </spine>
 </package>`
   put('OEBPS/content.opf', opf)

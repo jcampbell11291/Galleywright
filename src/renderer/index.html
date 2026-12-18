@@ -37,6 +37,7 @@
  <button id="icom" title="Comment on the selected text (Ctrl+Alt+M)">Comment</button>
  <button id="iglo" title="Add the selected name to the glossary (Ctrl+Shift+G)">+ Glossary</button>
  <button id="ipb" title="Insert a page break (Ctrl+Enter)">Page break</button>
+ <button id="iimg" title="Insert a picture: a map, a document, a chapter illustration">Picture</button>
  <span class="sep"></span>
  <button id="bundo" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
  <button id="bredo" title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
@@ -77,9 +78,16 @@
     </div>
     <input id="cslug" type="text" aria-label="Time and place" placeholder="Time and place, e.g. Foggy Bottom station · Tuesday · 11:42 p.m.">
     <input id="chead" type="text" aria-label="Running head for this chapter" spellcheck="true">
+    <div class="imgbar" id="chimgrow"><button id="chimg" title="A picture above this chapter’s number and title">Chapter picture…</button><button id="chimgx" hidden>Remove chapter picture</button></div>
     <div class="srow"><span id="sname">Scene 1</span><input id="stitle" type="text" aria-label="Scene title" placeholder="Scene title (for the sidebar only)"></div>
     <div class="chnote" id="mnote" hidden></div>
     <div class="chnote" id="chnote" hidden>The whole chapter, read only. Double-click the text, or a scene’s name, to edit that scene.</div>
+   </div>
+   <div class="imgbar" id="imgbar" hidden aria-label="Picture">
+    <label>Width <select id="imsize"><option value="25">25%</option><option value="33">33%</option><option value="50">50%</option><option value="66">66%</option><option value="75">75%</option><option value="100">Full width</option></select></label>
+    <label class="tick"><input type="checkbox" id="impage"> Page of its own</label>
+    <input type="text" id="imcap" placeholder="Caption (optional)" aria-label="Caption">
+    <button id="imdel">Remove</button>
    </div>
    <div id="ed" lang="en"></div>
    <div id="chv" lang="en" hidden aria-label="Chapter text, read only"></div>
@@ -137,6 +145,8 @@
   <p class="note" id="xwhat"></p>
   <div class="badd"><button id="xpdf" class="pri">PDF</button><button id="xdocx">Word (.docx)</button><button id="xtxt">Plain text</button><button id="xepub">Ebook (.epub)</button></div>
   <p class="note">The ebook reflows to the reader’s screen and font, so trim size, margins and running heads don’t apply to it.</p>
+  <div class="badd"><button id="xcover">Ebook cover…</button><button id="xcoverx" hidden>Remove cover</button></div>
+  <p class="note" id="xcovern">The ebook has no cover picture yet. Stores usually want at least 1600 × 2560 pixels.</p>
   <div class="badd"><button id="xms">Standard manuscript…</button></div>
   <p class="note">The standard manuscript is the double-spaced Word file agents and editors ask for.</p>
   <p class="note">The PDF is made at the trim size with every font embedded, page for page as the preview shows it.</p>

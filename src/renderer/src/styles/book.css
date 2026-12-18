@@ -66,3 +66,16 @@
 .flow p.toce .tt{flex:0 1 auto}
 .flow p.toce::after{content:"";order:1;flex:1 1 auto;border-bottom:1px dotted currentColor;opacity:.5;min-width:1em}
 .flow p.toce .tp{order:2;flex:none;font-variant-numeric:oldstyle-nums}
+
+/* Pictures */
+.flow figure.img{margin:calc(var(--lh) * .5) auto;text-indent:0;text-align:center}
+.flow figure.img img{display:block;width:100%;height:auto;max-height:calc((var(--h) - var(--mt) - var(--mb)) * 1in - var(--lh) * 3);object-fit:contain}
+.flow figure.img figcaption{font-size:.85em;font-style:italic;line-height:1.3;margin-top:.4em}
+.flow figure.img.missing img{background:repeating-linear-gradient(45deg,#eee 0 6px,#f8f8f8 6px 12px)}
+.flow figure.img .imiss{display:block;font-size:.8em;color:#888}
+.page.imgpage .flow{display:flex;flex-direction:column;justify-content:center;height:100%}
+.page.imgpage .flow figure.img{margin:0 auto}
+.page.imgpage .flow figure.img img{max-height:calc((var(--h) - var(--mt) - var(--mb)) * 1in - var(--lh) * 2)}
+.opener .chimg{margin:0 auto calc(var(--lh) * 1);text-align:center}
+.opener .chimg img{display:block;width:100%;max-height:calc((var(--h) - var(--mt) - var(--mb)) * 1in * .3);height:auto;object-fit:contain}
+.opener.modern .chimg{text-align:left}

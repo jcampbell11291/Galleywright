@@ -73,6 +73,25 @@ export interface ChapterEntry {
   scenes: SceneRef[]
   /** Set for front and back matter (always unnumbered): what kind of page it is. */
   matter?: MatterKind
+  /** A picture above the chapter opening: a file name in the book's images folder. */
+  image?: string
+}
+
+/**
+ * Pictures are copied into the book's images/ folder and named by a new id,
+ * e.g. images/01J9….png, so a name read from a file is always safe to use.
+ */
+export const IMAGE_RE = /^[0-9A-HJKMNP-TV-Z]{26}\.(png|jpg|gif|webp)$/
+export const IMAGE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }
+export const imageMime = (name: string): string => IMAGE_TYPES[name.split('.').pop()!.toLowerCase()] ?? 'application/octet-stream'
+/** What kind of picture the bytes are, from their first bytes (not the file name), or null if not one we take. */
+export function sniffImage(b: Uint8Array): 'png' | 'jpg' | 'gif' | 'webp' | null {
+  const at = (i: number, ...v: number[]): boolean => v.every((x, k) => b[i + k] === x)
+  if (at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'png'
+  if (at(0, 0xff, 0xd8, 0xff)) return 'jpg'
+  if (at(0, 0x47, 0x49, 0x46, 0x38)) return 'gif'
+  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'webp'
+  return null
 }
 
 /**
@@ -306,6 +325,8 @@ export interface ProjectFile {
   view: ViewState
   binder: ChapterEntry[]
   glossaries: GlossaryList[]
+  /** The ebook's cover: a file name in the book's images folder. */
+  cover?: string
   /** Words this book's spell check accepts (added with "Add to dictionary"). */
   dictionary: string[]
   /** Set when the book is part of a series. */
@@ -615,9 +636,11 @@ export function migrateProject(raw: unknown): ProjectFile {
         slug: typeof c.slug === 'string' ? c.slug : '',
         head: typeof c.head === 'string' ? c.head : '',
         ...(matterInfo(c.matter) ? { kind: 'unnumbered' as const, matter: c.matter } : {}),
+        ...(typeof c.image === 'string' && IMAGE_RE.test(c.image) ? { image: c.image } : {}),
         scenes: Array.isArray(c.scenes) ? c.scenes.filter((s) => s && ID_RE.test(String(s.id))).map((s) => ({ id: s.id })) : []
       })),
     glossaries: cleanLists(p.glossaries) ?? defaultGlossaries(),
+    ...(typeof p.cover === 'string' && IMAGE_RE.test(p.cover) ? { cover: p.cover } : {}),
     dictionary: Array.isArray(p.dictionary) ? p.dictionary.filter((w): w is string => typeof w === 'string' && !!w.trim()).slice(0, 20000) : [],
     ...(cleanLink(p.series) ? { series: cleanLink(p.series) } : {}),
     ...(cleanLeft(p.leftSeries) ? { leftSeries: cleanLeft(p.leftSeries) } : {}),

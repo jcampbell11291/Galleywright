@@ -2,6 +2,7 @@
 // v1 page's markup (p.epi, p.attr, h2, blockquote, hr.pb, span.sc, .al-*), so
 // v1's pagination and Word export code read it unchanged.
 import { Schema, type DOMOutputSpec, type Node as PMNode } from 'prosemirror-model'
+import { getImage, ratio } from '../layout/images'
 
 export type ParaStyle = 'p' | 'epi' | 'attr'
 export type BlockAlign = '' | 'l' | 'c' | 'r'
@@ -55,6 +56,56 @@ export const schema = new Schema({
       attrs: { align: alignAttr },
       parseDOM: [{ tag: 'blockquote', getAttrs: (el) => ({ align: readAlign(el as HTMLElement) }) }],
       toDOM: (n): DOMOutputSpec => ['blockquote', classes(alignClass(n)), 0]
+    },
+    // A picture from the book's images folder, at a share of the text width,
+    // or on a page of its own (a map, a document). Its caption prints under it.
+    image: {
+      group: 'block',
+      atom: true,
+      selectable: true,
+      draggable: true,
+      attrs: { src: { default: '' }, size: { default: 100 }, page: { default: false }, caption: { default: '' } },
+      parseDOM: [
+        {
+          tag: 'figure.img[data-img]',
+          getAttrs: (el) => {
+            const e = el as HTMLElement
+            const size = Math.round(+(e.dataset.size || 100))
+            return {
+              src: e.dataset.img || '',
+              size: Number.isFinite(size) ? Math.min(100, Math.max(10, size)) : 100,
+              page: e.dataset.page === '1',
+              caption: e.querySelector('figcaption')?.textContent || ''
+            }
+          }
+        }
+      ],
+      toDOM: (n): DOMOutputSpec => {
+        const info = getImage(n.attrs.src)
+        const img: DOMOutputSpec = [
+          'img',
+          {
+            ...(info ? { src: info.url } : {}),
+            alt: n.attrs.caption || '',
+            style: `aspect-ratio:1 / ${ratio(n.attrs.src).toFixed(4)}`,
+            draggable: 'false'
+          }
+        ]
+        const kids: DOMOutputSpec[] = [img]
+        if (!info) kids.push(['span', { class: 'imiss' }, 'Missing picture'])
+        if (n.attrs.caption) kids.push(['figcaption', n.attrs.caption])
+        return [
+          'figure',
+          {
+            class: 'img' + (n.attrs.page ? ' page' : '') + (info ? '' : ' missing'),
+            'data-img': n.attrs.src,
+            'data-size': String(n.attrs.size),
+            'data-page': n.attrs.page ? '1' : '0',
+            style: `width:${n.attrs.page ? 100 : n.attrs.size}%`
+          },
+          ...kids
+        ]
+      }
     },
     page_break: {
       group: 'block',

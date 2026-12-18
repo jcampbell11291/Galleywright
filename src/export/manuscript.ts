@@ -127,6 +127,12 @@ export async function buildManuscript({ blocks, title, author, words, info, end 
       if (!b.classList.contains('pb')) body.push(p(run('#'), center))
       continue
     }
+    if (t === 'FIGURE') {
+      // Agents and editors get a note of where a picture goes, not the picture.
+      const cap = (b.querySelector('figcaption')?.textContent || '').trim()
+      body.push(p(run(`[Picture${cap ? ': ' + cap : ''}]`), center))
+      continue
+    }
     if (!(b.textContent || '').trim()) continue
     if (t === 'H2') body.push(p(runs(b), `<w:keepNext/>${center}`))
     else if (t === 'BLOCKQUOTE') body.push(p(runs(b), '<w:ind w:left="720" w:right="720" w:firstLine="0"/>'))

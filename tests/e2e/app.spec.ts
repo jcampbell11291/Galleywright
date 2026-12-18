@@ -18,6 +18,7 @@ test.beforeAll(async () => {
       ...process.env,
       GALLEY_E2E_DIR: dir,
       GALLEY_E2E_IMPORT: path.join(root, 'tests/fixtures/sample.book.json'),
+      GALLEY_E2E_IMAGE: path.join(root, 'tests/fixtures/map.png'),
       ELECTRON_RENDERER_URL: ''
     }
   })
@@ -756,4 +757,32 @@ test('adds a title page and a contents page with page numbers, and keeps heads o
   await page.locator('#tree .row.scn').nth(1).click()
   await expect(page.locator('#mnote')).toContainText('Contents')
   expect(await page.locator('#ed .ProseMirror').getAttribute('contenteditable')).toBe('false')
+})
+
+test('inserts a picture, sizes and captions it, shows it on the page and saves it with the book', async () => {
+  await page.locator('#tree .row.scn').last().click()
+  await page.click('#ed .ProseMirror')
+  await page.keyboard.press('Control+End')
+  await page.click('#iimg')
+  await expect(page.locator('#ed figure.img img')).toHaveCount(1)
+  await expect(page.locator('#imgbar')).toBeVisible()
+  await page.selectOption('#imsize', '50')
+  await page.fill('#imcap', 'Map of the Mall')
+  await T('render')
+  const fig = page.locator('#pages figure.img')
+  await expect(fig).toHaveCount(1)
+  await expect(fig.locator('figcaption')).toHaveText('Map of the Mall')
+  expect(await fig.getAttribute('style')).toContain('width: 50%')
+  const box = await fig.locator('img').boundingBox()
+  // 30 × 20 picture: drawn at its own shape.
+  expect(Math.abs(box!.height / box!.width - 2 / 3)).toBeLessThan(0.02)
+  await T('saveNow')
+  const st = await T('state')
+  const book = st.bookPath as string
+  const imgs = readdirSync(path.join(book, 'images'))
+  expect(imgs).toHaveLength(1)
+  const sid = st.cur.scene as string
+  const scene = JSON.parse(readFileSync(path.join(book, 'manuscript', sid + '.json'), 'utf8'))
+  expect(JSON.stringify(scene.doc)).toContain(`"src":"${imgs[0]}"`)
+  expect(JSON.stringify(scene.doc)).toContain('"caption":"Map of the Mall"')
 })

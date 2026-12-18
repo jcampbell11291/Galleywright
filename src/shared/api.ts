@@ -12,6 +12,8 @@ export interface OpenedProject extends ProjectData {
   unreadable: Record<string, string>
   /** The book's series, when it is in one. */
   series?: SeriesView | null
+  /** The pictures in the book's images folder. */
+  images?: { name: string; data: Uint8Array }[]
 }
 
 /** What leaving a series copied into the book, and the book read again. */
@@ -120,6 +122,8 @@ export interface GalleyApi {
   trashEvent(id: string): Promise<void>
   showProjectFolder(): Promise<void>
   /** A draft to import: text files as text, Word files as bytes. */
+  /** Ask for a picture, copy it into the book's images folder, and return its new name and bytes. */
+  addImage(): Promise<{ name: string; data: Uint8Array } | null>
   importFile(): Promise<{ name: string; text?: string; data?: Uint8Array } | null>
   saveExport(defaultName: string, kind: ExportKind, data: Uint8Array | string): Promise<string | null>
   exportPdf(req: PdfRequest): Promise<string | null>

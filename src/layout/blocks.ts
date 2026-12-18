@@ -44,6 +44,7 @@ export function bookBlocks(data: ProjectData, doc: Document = document, scope: B
     if (matter && scope.noMatter) return
     const h = doc.createElement('h1')
     h.dataset.ch = ch.id
+    if (ch.image && !scope.scene) h.dataset.image = ch.image
     if (matter && !scope.scene) h.dataset.matter = matter.kind
     // One scene on its own has no chapter opening, only the chapter's running head.
     if (!scope.scene) {

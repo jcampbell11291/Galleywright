@@ -35,6 +35,14 @@ anyway**.
   .docx, and is the ebook's own contents in EPUB. Title, copyright,
   dedication and epigraph pages carry no running head or page number. The
   standard manuscript leaves all of it out.
+- **Pictures**: *Picture* in the toolbar adds a PNG, JPEG, GIF or WebP
+  (up to 25 MB) at the cursor. Select it to set its width (a quarter to full
+  width), put it on a page of its own (a map, a document) or add a caption.
+  Each chapter can have a picture above its opening, and the ebook a cover
+  (File panel). Pictures are copied into the book's `images/` folder and
+  appear in the preview, PDF, Word file and ebook; the standard manuscript
+  and plain text get a "[Picture: caption]" note instead. WebP pictures may
+  not show in older versions of Word.
 - **Export**: PDF at the trim size with fonts embedded, matching the preview
   page for page; Word (.docx) with one section per chapter, mirrored margins,
   running heads and page numbers; EPUB 3 ebook (one file per chapter, a
@@ -125,7 +133,7 @@ anyway**.
 ## Where books are saved
 
 Each book is a folder ending in `.galley`, saved where you choose (by default
-`Documents\Galleywright`). It holds small JSON files, one per scene, so a sync
+`Documents\Galleywright`). It holds small JSON files, one per scene (pictures go in `images/`), so a sync
 conflict in OneDrive or Google Drive touches one scene, not the whole book.
 
 ```
