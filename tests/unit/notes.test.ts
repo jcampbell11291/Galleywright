@@ -5,7 +5,7 @@ import { docxToHtml } from '../../src/core/docx-import'
 import { htmlToBook } from '../../src/core/import'
 import { newChapter, newProject, newScene, type ProjectData } from '../../src/core/model'
 import { readDoc } from '../../src/editor/editor'
-import { docToMarkup, markupToDoc } from '../../src/editor/textops'
+import { docToMarkup, markupToDoc, replaceText } from '../../src/editor/textops'
 import { buildDocx, buildText } from '../../src/export/docx'
 import { buildEpub } from '../../src/export/epub'
 import { buildManuscript, DEFAULT_MS } from '../../src/export/manuscript'
@@ -33,6 +33,26 @@ describe('notes', () => {
     expect(note.type.name).toBe('note')
     expect(note.attrs.text).toBe('See the file ] marked “B”.')
     expect(docToMarkup(doc)).toBe(src)
+  })
+
+  it('survive the rewrite an AI edit does (read as markup, written back), with spaces kept outside marks', () => {
+    const src = 'The *folio was a fake.*[^Folger Library, MS V.a.89.] Hawk *knew[^See tape 4.] it* well.'
+    const back = markupToDoc(docToMarkup(markupToDoc(src)))
+    const notes: string[] = []
+    readDoc(back).doc.descendants((n) => {
+      if (n.type.name === 'note') notes.push(n.attrs.text)
+    })
+    expect(notes).toEqual(['Folger Library, MS V.a.89.', 'See tape 4.'])
+    // A note right after an italic phrase is written inside it; either way it reads back the same.
+    const once = docToMarkup(markupToDoc(src))
+    expect(once).toBe('The *folio was a fake.[^Folger Library, MS V.a.89.]* Hawk *knew[^See tape 4.] it* well.')
+    expect(docToMarkup(back)).toBe(once)
+  })
+
+  it('stay put when a word next to them is replaced, and a trailing italic space still moves out', () => {
+    const doc = markupToDoc('Hawk *knew*[^See tape 4.] it.')
+    expect(docToMarkup(replaceText(doc, 'knew', 'guessed').doc)).toBe('Hawk *guessed[^See tape 4.]* it.')
+    expect(docToMarkup(markupToDoc('*fire *[^n] at'))).toBe('*fire* [^n] at')
   })
 
   it('are numbered through each chapter, and sit at the foot of the page by default', () => {

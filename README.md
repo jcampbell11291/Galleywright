@@ -82,6 +82,12 @@ anyway**.
   suspects linked to your characters, evidence, clues and red herrings with
   the scenes where each is planted and pays off (with a warning when a clue
   pays off before it is planted), open questions and a timeline.
+- **Story timeline** (Book > Story timeline, Ctrl+Shift+Y): the book's events
+  by date and time in story order, grouped by day with the gaps between them,
+  each linked to the scenes that show it, its cases and the characters and
+  places involved. Filter by strand, case, character or the open scene.
+  Reading order lists the same events scene by scene and marks any that jump
+  back to an earlier day.
 - **Quiet writing**: the toolbar and word counts fade while you type and come
   back when you move the mouse; the sidebar slides in from the left edge
   unless you pin it; light and dark themes; typewriter scrolling.
@@ -128,6 +134,9 @@ anyway**.
   book shows in all of them; each book can still keep lists of its own.
   *Start the next book* makes book two with the same page setup and the shared
   lists. *Copy from a book* copies lists, entries and cases from any book once.
+  *Leave the series* takes a book out: it keeps its own copies of the shared
+  lists, entries and cases, and a read-only copy of the series plot, while the
+  series folder keeps the originals for the other books.
 - **Import**: Book Writer v1 files (`.book.json`) open as new books; `.txt`,
   `.md` and `.html` drafts are added as chapters.
 - Works offline. Ten typefaces are bundled.
@@ -152,6 +161,7 @@ My Book.galley/
   manuscript/<id>.json  one file per scene (ProseMirror JSON)
   research/<id>.json    glossary entries
   research/cases/<id>.json  case files
+  research/timeline/<id>.json  story timeline events
   snapshots/<scene>/<id>.json  saved copies of a scene
   trash/<id>.json       deleted scenes and entries, kept in case you want them back
 ```

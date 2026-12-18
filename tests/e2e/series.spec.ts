@@ -126,3 +126,29 @@ test('copies lists, entries and cases from another book once', async () => {
   await T('copyFromBook')
   expect(Object.values((await T('state')).data.entries)).toHaveLength(3)
 })
+
+test('a book leaves the series and keeps copies of what it used', async () => {
+  await T('saveNow')
+  const before = await T('state')
+  const sharedEntries = Object.values(before.data.entries).filter((e: any) => before.data.project.glossaries.find((g: any) => g.id === e.list)?.series).length
+  await T('openSeries')
+  await page.click('[data-s="leave"]')
+  await expect(page.locator('#dlg')).toContainText('Take this book out of “The Hawk Files”')
+  await page.click('#dlgok')
+  await expect.poll(async () => (await T('state')).data.project.series).toBeUndefined()
+  const st = await T('state')
+  expect(st.data.project.glossaries.some((g: any) => g.series)).toBe(false)
+  expect(Object.values(st.data.entries).map((e: any) => e.name).sort()).toEqual(['Baxter', 'Foggy Bottom', 'Hawk'])
+  expect(Object.values(st.data.cases).every((c: any) => !c.series)).toBe(true)
+  expect(files('Chain of Custody.galley', 'research')).toHaveLength(3)
+  expect(sharedEntries).toBeGreaterThan(0)
+  // The series keeps its originals for Provenance.
+  const s = J('The Hawk Files.series', 'series.json')
+  expect(s.books.map((b: { title: string }) => b.title)).toEqual(['Provenance'])
+  expect(files('The Hawk Files.series', 'research')).toHaveLength(3)
+  // The plot is kept, read only, in the Series panel.
+  await expect(page.locator('#serp')).toHaveClass(/open/)
+  await expect(page.locator('#sleft')).toContainText('Who framed Tanner')
+  await expect(page.locator('#sleft')).toContainText('Hawk hunts the forger who framed Tanner.')
+  expect(J('Chain of Custody.galley', 'project.json').leftSeries.title).toBe('The Hawk Files')
+})
