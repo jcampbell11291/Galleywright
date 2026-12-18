@@ -86,6 +86,49 @@ button.goal:hover{background:var(--paper);border-color:var(--mute)}
 .row.scn{padding-left:30px;font-size:14px}
 .row.scn .nm{color:var(--mute)}
 .row.scn.cur .nm,.row.scn.open .nm{color:var(--ink)}
+/* ---------- Plan view: index cards and outline ---------- */
+.plan{position:fixed;left:0;right:0;bottom:0;top:var(--barh,46px);z-index:13;background:var(--desk);display:flex;flex-direction:column;font-family:var(--ui)}
+.plan[hidden]{display:none}
+.plbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--bg)}
+.plbar h2{font-size:16px;margin:0 8px 0 0}
+.plbar select{font-size:13px;min-height:28px}
+.plsum{flex:1;font-size:13px;color:var(--mute)}
+.pllabels{padding:8px 16px;border-bottom:1px solid var(--line);background:var(--soft);display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pllabels[hidden]{display:none}
+.pllabels .lrow{display:flex;align-items:center;gap:4px}
+.pllabels input[type=color]{width:28px;height:28px;padding:0;border:1px solid var(--line);border-radius:6px;background:none}
+.pllabels input[type=text]{width:150px;font-size:13px;min-height:28px}
+.plbody{flex:1;overflow:auto;padding:12px 16px 40px}
+.pch{margin:0 0 18px}
+.pch h3{font-size:13px;font-weight:600;color:var(--mute);margin:0 0 6px;letter-spacing:.02em}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;min-height:40px;border-radius:8px}
+.cards.drop-into{outline:2px dashed var(--acc);outline-offset:2px}
+.card{background:var(--paper);border:1px solid var(--line);border-top:4px solid var(--lab,transparent);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px;box-shadow:0 1px 3px rgba(0,0,0,.06);cursor:grab}
+.card.todo{border-style:dashed;border-top-style:solid}
+.card.dim,.otab tr.dim{opacity:.35}
+.card.dragging{opacity:.4}
+.card.drop-before{box-shadow:-4px 0 0 var(--acc)}
+.card.drop-after{box-shadow:4px 0 0 var(--acc)}
+.card .crow{display:flex;align-items:baseline;gap:6px}
+.card .ct,.otab .ct{flex:1;text-align:left;border:0;background:none;padding:0;min-height:0;font-weight:600;font-size:14px;color:var(--ink);cursor:pointer}
+.card .ct:hover,.otab .ct:hover{text-decoration:underline}
+.card .wc,.otab .wc{font-size:12px;color:var(--mute)}
+.card textarea,.otab textarea{width:100%;box-sizing:border-box;resize:vertical;font:13px/1.4 var(--ui);border:1px solid transparent;background:var(--soft);border-radius:6px;padding:4px 6px;color:var(--ink)}
+.card textarea:focus,.otab textarea:focus{border-color:var(--line);outline:none}
+.card .cf{display:flex;flex-wrap:wrap;gap:4px}
+.card .cf select,.card .cf input{font-size:12px;min-height:24px;flex:1 1 90px;min-width:0}
+.otab{width:100%;border-collapse:collapse;font-size:13px;background:var(--paper)}
+.otab th{text-align:left;font-weight:600;color:var(--mute);padding:6px;border-bottom:1px solid var(--line);position:sticky;top:-12px;background:var(--paper)}
+.otab td{padding:4px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+.otab .och td{font-weight:600;background:var(--soft)}
+.otab .ref{color:var(--mute);white-space:nowrap}
+.otab input,.otab select{font-size:12px;min-height:26px;max-width:160px}
+.otab input{border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);padding:0 6px}
+.lab{display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 6px 1px 0;flex:none;vertical-align:middle}
+.row.scn.todo .nm{font-style:italic}
+.sinfo select,.sinfo input[type=text]{font-size:12px!important;min-height:26px;max-width:180px}
+.app.chview .sinfo{display:none}
+/* ---------- end of Plan view ---------- */
 .row .tw{width:20px;min-width:20px;min-height:20px;padding:0;border-radius:4px;color:var(--mute)}
 .row .del{min-width:26px;min-height:26px;padding:0;color:var(--mute);display:none}
 .row:hover .del,.row:focus-within .del{display:inline-block}

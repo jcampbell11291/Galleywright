@@ -420,6 +420,7 @@ function buildMenu(): void {
         { label: 'Write', accelerator: 'CmdOrCtrl+1', click: send('view-write') },
         { label: 'Write and pages', accelerator: 'CmdOrCtrl+2', click: send('view-both') },
         { label: 'Pages', accelerator: 'CmdOrCtrl+3', click: send('view-pages') },
+        { label: 'Plan: cards and outline', accelerator: 'CmdOrCtrl+4', click: send('view-plan') },
         { label: 'Pin sidebar', accelerator: 'CmdOrCtrl+\\', click: send('toggle-binder') },
         { label: 'Light or dark', accelerator: 'CmdOrCtrl+Shift+L', click: send('toggle-theme') },
         { label: 'Typewriter scrolling', accelerator: 'CmdOrCtrl+Shift+T', click: send('typewriter') },

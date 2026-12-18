@@ -813,3 +813,54 @@ test('sets text messages and a numbered list from the style list, and lays them 
   expect(outBox.x).toBeGreaterThan(inBox.x + 20)
   expect(await page.locator('#pages p.ol').nth(1).getAttribute('data-n')).toBe('2')
 })
+
+test('plans scenes on index cards: synopsis, status, label, filter, outline and drag to reorder', async () => {
+  await T('addScene')
+  await page.click('#bplan')
+  await expect(page.locator('#plan')).toBeVisible()
+  await page.click('#plcards')
+  const st = await T('state')
+  const chId = st.cur.chapter as string
+  const cards = page.locator(`.cards[data-c="${chId}"] .card`)
+  const n = await cards.count()
+  expect(n).toBeGreaterThan(1)
+  const first = cards.first()
+  const firstId = (await first.getAttribute('data-s'))!
+  await first.locator('textarea').fill('Hawk checks the alibi.')
+  await first.locator('select[data-f="status"]').selectOption('outline')
+  await expect(first).toHaveClass(/todo/)
+  const labels = st.data.project.labels as { id: string; name: string }[]
+  const caseLabel = labels.find((l) => l.name === 'The case')!.id
+  await first.locator('select[data-f="label"]').selectOption(caseLabel)
+  await first.locator('input[data-f="pov"]').fill('Hawk')
+  // Filtering by label dims the other cards.
+  await page.selectOption('#plflabel', caseLabel)
+  await expect(page.locator('.card.dim').first()).toBeVisible()
+  await expect(page.locator(`.card[data-s="${firstId}"]`)).not.toHaveClass(/dim/)
+  await page.selectOption('#plflabel', '')
+  // The outline shows the same details.
+  await page.click('#ploutline')
+  await expect(page.locator(`.otab tr[data-s="${firstId}"] textarea`)).toHaveValue('Hawk checks the alibi.')
+  await page.click('#plcards')
+  // Drag the last card of the chapter in front of the first.
+  const last = cards.last()
+  const lastId = (await last.getAttribute('data-s'))!
+  await last.dragTo(cards.first(), { targetPosition: { x: 10, y: 10 } })
+  await expect(cards.first()).toHaveAttribute('data-s', lastId)
+  let s2 = await T('state')
+  expect(s2.data.project.binder.find((c: { id: string }) => c.id === chId).scenes[0].id).toBe(lastId)
+  // One Ctrl+Z puts the order back.
+  await T('undo')
+  s2 = await T('state')
+  expect(s2.data.project.binder.find((c: { id: string }) => c.id === chId).scenes[0].id).toBe(firstId)
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#plan')).toBeHidden()
+  // The sidebar shows the label, and the scene's own heading its details.
+  await expect(page.locator(`#tree .row.scn[data-s="${firstId}"] .lab`)).toHaveCount(1)
+  await T('openScene', firstId)
+  await expect(page.locator('#sstatus')).toHaveValue('outline')
+  await expect(page.locator('#spov')).toHaveValue('Hawk')
+  await T('saveNow')
+  const scene = JSON.parse(readFileSync(path.join(st.bookPath as string, 'manuscript', firstId + '.json'), 'utf8'))
+  expect(scene).toMatchObject({ synopsis: 'Hawk checks the alibi.', status: 'outline', pov: 'Hawk', label: caseLabel })
+})

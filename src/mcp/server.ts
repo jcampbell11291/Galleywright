@@ -115,6 +115,16 @@ export function makeServer(): McpServer {
     run(B.addComment)
   )
 
+  s.registerTool(
+    'update_scene_info',
+    {
+      title: 'Plan a scene',
+      description: 'Set a scene’s planning details: its synopsis (what happens, shown on its index card), point of view, status (outline = not written yet, draft, revised, final) and label. Leaves the scene’s text alone. Omit a field to keep it.',
+      inputSchema: { scene: sceneRef, synopsis: z.string().optional(), pov: z.string().optional().describe('Whose point of view, e.g. a character’s name.'), status: z.enum(['outline', 'draft', 'revised', 'final']).optional(), label: z.string().optional().describe('A label name from get_outline; empty to clear.'), book },
+      annotations: WR
+    },
+    run(B.updateSceneInfo)
+  )
   s.registerTool('take_snapshot', { title: 'Snapshot a scene', description: 'Save a copy of a scene’s current text.', inputSchema: { scene: sceneRef, name: z.string().optional(), book }, annotations: WR }, run(B.snapshot))
   s.registerTool('list_snapshots', { title: 'List snapshots', description: 'Saved copies of a scene.', inputSchema: { scene: sceneRef, book }, annotations: RO }, run(B.snapshots))
 

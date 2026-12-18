@@ -82,6 +82,7 @@ export type MenuAction =
   | 'view-write'
   | 'view-both'
   | 'view-pages'
+  | 'view-plan'
   | 'toggle-binder'
   | 'add-chapter'
   | 'add-scene'
