@@ -62,8 +62,11 @@ import {
   writeEntry,
   writeProject,
   writeScene,
-  writeSnapshot
+  writeSnapshot,
+  readPlans,
+  writePlan
 } from './store'
+import { isPlanId, migratePlan, type PlanDoc } from '../core/planning'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const preloadPath = path.join(here, '../preload/index.cjs')
@@ -136,6 +139,7 @@ function classify(rel: string, inSeries: boolean): { kind: ExternalChange['kind'
   const id = (parts[parts.length - 1] || '').replace(/\.json$/, '')
   if (!inSeries && rel === 'project.json') return { kind: 'project', id: '' }
   if (inSeries && rel === 'series.json') return { kind: 'series', id: '' }
+  if (!inSeries && parts.length === 2 && parts[0] === 'planning' && parts[1].endsWith('.json') && isPlanId(id)) return { kind: 'plan', id }
   if (!parts[parts.length - 1]?.endsWith('.json') || !ID_RE.test(id)) return null
   if (!inSeries && parts.length === 2 && parts[0] === 'manuscript') return { kind: 'scene', id }
   if (parts.length === 2 && parts[0] === 'research') return { kind: 'entry', id }
@@ -162,6 +166,9 @@ async function checkChange(dir: string, rel: string, sdir?: string): Promise<voi
   try {
     const raw = JSON.parse(text)
     switch (what.kind) {
+      case 'plan':
+        change = { kind: 'plan', id: what.id, value: migratePlan(raw, what.id) }
+        break
       case 'project':
         change = { kind: 'project', id: '', value: (await withSeries(dir, migrateProject(raw))).project }
         break
@@ -426,7 +433,8 @@ function buildMenu(): void {
         { label: 'Write', accelerator: 'CmdOrCtrl+1', click: send('view-write') },
         { label: 'Write and pages', accelerator: 'CmdOrCtrl+2', click: send('view-both') },
         { label: 'Pages', accelerator: 'CmdOrCtrl+3', click: send('view-pages') },
-        { label: 'Plan: cards and outline', accelerator: 'CmdOrCtrl+4', click: send('view-plan') },
+        { label: 'Plan: structure, cards and outline', accelerator: 'CmdOrCtrl+4', click: send('view-plan') },
+        { label: 'Chapter plan beside the text', accelerator: 'CmdOrCtrl+Shift+4', click: send('chapter-plan') },
         { label: 'Pin sidebar', accelerator: 'CmdOrCtrl+\\', click: send('toggle-binder') },
         { label: 'Light or dark', accelerator: 'CmdOrCtrl+Shift+L', click: send('toggle-theme') },
         { label: 'Typewriter scrolling', accelerator: 'CmdOrCtrl+Shift+T', click: send('typewriter') },
@@ -674,6 +682,8 @@ function handlers(): void {
   ipcMain.handle('scene:write', async (_e, scene: SceneFile) => writeScene(await requireProject(), scene))
   ipcMain.handle('scene:trash', async (_e, id: string) => trashScene(await requireProject(), id))
   ipcMain.handle('scene:backup', async (_e, id: string) => backupScene(await requireProject(), id))
+  ipcMain.handle('plan:read', async () => readPlans(await requireProject()))
+  ipcMain.handle('plan:write', async (_e, p: PlanDoc) => writePlan(await requireProject(), p))
   ipcMain.handle('entry:write', async (_e, entry: GlossaryEntry) => writeEntry(await requireProject(), entry))
   ipcMain.handle('entry:trash', async (_e, id: string) => trashEntry(await requireProject(), id))
   ipcMain.handle('case:write', async (_e, c: CaseFile) => writeCase(await requireProject(), c))

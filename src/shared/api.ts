@@ -3,6 +3,7 @@
 // native dialogs or the recent-books list kept by the main process.
 import type { CaseFile, GlossaryEntry, GlossaryList, ProjectData, ProjectFile, SceneFile, SeriesView, Snapshot, SnapshotInfo, PlotThread, SeriesLink, TimelineEvent } from '../core/model'
 import type { AiConnection, AiOptions } from './aiapps'
+import type { PlanDoc } from '../core/planning'
 
 export interface OpenedProject extends ProjectData {
   path: string
@@ -60,6 +61,8 @@ export type ExternalChange =
   | { kind: 'case'; id: string; value: CaseFile }
   | { kind: 'event'; id: string; value: TimelineEvent }
   | { kind: 'snapshot'; id: string; value?: undefined }
+  /** A chapter's plan, or the book's (planning/<id>.json). */
+  | { kind: 'plan'; id: string; value: PlanDoc }
   /** series.json changed: its plot, books or shared lists (`lists`: the shared lists now). */
   | { kind: 'series'; id: ''; value: SeriesView; lists: GlossaryList[] }
 
@@ -83,6 +86,7 @@ export type MenuAction =
   | 'view-both'
   | 'view-pages'
   | 'view-plan'
+  | 'chapter-plan'
   | 'add-note'
   | 'backup'
   | 'restore'
@@ -118,6 +122,9 @@ export interface GalleyApi {
   trashScene(id: string): Promise<void>
   /** Copy a scene file into trash/ as it is now; returns the copy's path. */
   backupScene(id: string): Promise<string>
+  /** The open book's chapter plans and book plan, by id. */
+  readPlans(): Promise<Record<string, PlanDoc>>
+  writePlan(p: PlanDoc): Promise<void>
   writeEntry(entry: GlossaryEntry): Promise<void>
   trashEntry(id: string): Promise<void>
   writeCase(c: CaseFile): Promise<void>

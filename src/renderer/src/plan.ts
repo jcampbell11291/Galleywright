@@ -1,7 +1,10 @@
-// The Plan view: the book's scenes as index cards on a corkboard, or as rows
-// in an outline, with each scene's synopsis, point of view, label and status.
-// Cards can be dragged to reorder scenes. Nothing here is printed.
-import { LABEL_COLORS, STATUSES, newId, sceneLabel, sceneWords, type ChapterEntry, type ProjectData, type SceneFile, type SceneStatus } from '../../core/model'
+// The Plan view: the book's structure as an outline of chapters and scenes,
+// planned before they are written; the scenes as index cards on a corkboard;
+// or as rows in an outline table, with each scene's synopsis, point of view,
+// label and status. Cards can be dragged to reorder scenes. Nothing here is printed.
+import { LABEL_COLORS, STATUSES, newChapter, newId, sceneLabel, sceneWords, type ChapterEntry, type ProjectData, type SceneFile, type SceneStatus } from '../../core/model'
+import { parseOutline, planEmpty, planWords } from '../../core/planning'
+import { getPlan, setSummary, summaryOf } from './plans'
 
 export interface PlanHost {
   data(): ProjectData | null
@@ -18,15 +21,27 @@ export interface PlanHost {
   povNames(): string[]
   esc(s: string): string
   toast(t: string): void
+  /** A new, empty scene file (saved soon), not yet in the binder. */
+  newScene(status: SceneStatus): { id: string }
+  /** Take a scene with no words out of the book's files (it is already out of the binder). */
+  dropScene(id: string): void
+  /** A chapter's title changed. */
+  chapterChanged(): void
+  /** Open a chapter's planning document beside the text. */
+  openChapterPlan(id: string): void
+  /** Undo or redo the last change to the book's structure. */
+  undoStructure(redo: boolean): void
 }
 
-type Mode = 'cards' | 'outline'
+type Mode = 'structure' | 'cards' | 'outline'
+const MODES: Mode[] = ['structure', 'cards', 'outline']
 
 export function initPlan(host: PlanHost) {
   const $ = <T extends HTMLElement = HTMLElement>(s: string): T => document.querySelector(s) as T
   const root = $('#plan')
   const esc = host.esc
-  let mode: Mode = (localStorage.getItem('galley:plan') as Mode) === 'outline' ? 'outline' : 'cards'
+  const saved = localStorage.getItem('galley:plan') as Mode
+  let mode: Mode = MODES.includes(saved) ? saved : 'structure'
   const filter = { label: '', pov: '', status: '' }
 
   const D = (): ProjectData => host.data()!
@@ -71,6 +86,8 @@ export function initPlan(host: PlanHost) {
     $<HTMLSelectElement>('#plfpov').innerHTML = opts([{ v: '', t: 'Any point of view' }, ...povs.map((p) => ({ v: p, t: p }))], filter.pov)
     $<HTMLSelectElement>('#plfstatus').innerHTML = opts([{ v: '', t: 'Any status' }, ...STATUSES.map((s) => ({ v: s.id, t: s.label }))], filter.status)
     $('#plsum').textContent = summary()
+    $('#plstruct').classList.toggle('on', mode === 'structure')
+    for (const id of ['#plflabel', '#plfpov', '#plfstatus', '#pllabelsb']) $(id).hidden = mode === 'structure'
     $('#plcards').classList.toggle('on', mode === 'cards')
     $('#ploutline').classList.toggle('on', mode === 'outline')
   }
@@ -137,8 +154,9 @@ export function initPlan(host: PlanHost) {
     const body = $('#plbody')
     // Keep the scroll position and the field being typed in across a redraw.
     const top = body.scrollTop
-    body.innerHTML = mode === 'cards' ? renderCards() : renderOutline()
+    body.innerHTML = mode === 'structure' ? renderStructure() : mode === 'cards' ? renderCards() : renderOutline()
     body.scrollTop = top
+    if (mode === 'structure') body.querySelectorAll<HTMLTextAreaElement>('.sline textarea').forEach(grow)
     if (!$('#pllabels').hidden) renderLabels()
   }
 
@@ -189,7 +207,9 @@ export function initPlan(host: PlanHost) {
     }
   }
   root.addEventListener('input', (e) => {
-    if ((e.target as HTMLElement).closest('#plbody')) onField(e)
+    const t = e.target as HTMLElement
+    if (t.closest('.struct')) return onStructInput(t as HTMLInputElement)
+    if (t.closest('#plbody')) onField(e)
   })
   root.addEventListener('change', (e) => {
     const t = e.target as HTMLElement
@@ -212,6 +232,10 @@ export function initPlan(host: PlanHost) {
       host.openScene(o.dataset.open!)
       return
     }
+    if (t.id === 'plstruct') return setMode('structure')
+    const cp = t.closest('[data-cplan]') as HTMLElement | null
+    if (cp) return host.openChapterPlan(cp.dataset.cplan!)
+    if (t.id === 'staddch') return void addChapterAfter(chapters()[chapters().length - 1]?.id || '')
     if (t.id === 'plcards') return setMode('cards')
     if (t.id === 'ploutline') return setMode('outline')
     if (t.id === 'plclose') return close()
@@ -326,6 +350,369 @@ export function initPlan(host: PlanHost) {
     host.binderChanged()
     render()
   }
+
+  /* ---------- Structure: plan chapters and scenes before writing them ---------- */
+
+  const letter = (i: number): string => (i < 26 ? String.fromCharCode(65 + i) : String(i + 1))
+  const grow = (el: HTMLTextAreaElement): void => {
+    el.style.height = 'auto'
+    el.style.height = el.scrollHeight + 2 + 'px'
+  }
+  const sceneBlank = (s: SceneFile | undefined): boolean => !!s && !s.unreadable && sceneWords(s) === 0
+  /** A chapter with nothing in it yet but its line in the structure: no title, no words, no scene plans, no plan document. */
+  const chapterBlank = (ch: ChapterEntry): boolean =>
+    !ch.title.trim() &&
+    !ch.matter &&
+    ch.scenes.every((r) => sceneBlank(D().scenes[r.id]) && !D().scenes[r.id].synopsis?.trim()) &&
+    planEmpty({ ...(getPlan(ch.id) || { schema: 1, id: ch.id, doc: { type: 'doc' }, updated: '' }), summary: '' })
+  /** Change a scene's synopsis inside a structural step, so Ctrl+Z puts the old one back. */
+  const setSynopsis = (id: string, text: string): void => {
+    const s = D().scenes[id]
+    if (!s || (s.synopsis || '') === text) return
+    D().scenes[id] = { ...s, synopsis: text }
+    host.sceneChanged(id)
+  }
+
+  function renderStructure(): string {
+    const lines = chapters()
+      .map((ch) => {
+        const name = host.chapterName(ch)
+        const words = ch.scenes.reduce((a, r) => a + sceneWords(D().scenes[r.id]), 0)
+        const head =
+          `<div class="sline sch" data-c="${esc(ch.id)}"><span class="snum" title="${esc(name)}">${esc(name)}</span>` +
+          `<textarea rows="1" data-k="summary" placeholder="What happens in this chapter?" aria-label="${esc(name)}: what happens">${esc(summaryOf(ch.id))}</textarea>` +
+          `<input class="stitle" data-k="title" value="${esc(ch.title)}" placeholder="Title (optional)" aria-label="${esc(name)} title">` +
+          `<span class="sside"><button class="sdoc${planWords(getPlan(ch.id)) ? ' has' : ''}" data-cplan="${esc(ch.id)}" title="This chapter’s planning document, beside the text">Plan doc</button>` +
+          `<span class="wc">${words ? words.toLocaleString() : ''}</span></span></div>`
+        const scenes = ch.scenes
+          .map((r, si) => {
+            const s = D().scenes[r.id]
+            if (!s || s.unreadable) return `<div class="sline ssc"><span class="snum">${letter(si)}</span><span class="note">${esc(sceneLabel(s, si))}</span></div>`
+            const st = STATUSES.find((x) => x.id === s.status) || STATUSES[1]
+            const w = sceneWords(s)
+            return (
+              `<div class="sline ssc" data-c="${esc(ch.id)}" data-s="${esc(s.id)}"><span class="snum">${letter(si)}</span>` +
+              `<textarea rows="1" data-k="synopsis" placeholder="${si === 0 ? 'First scene: what happens? (optional)' : 'What happens in this scene?'}" aria-label="${esc(name)}, scene ${si + 1}: what happens">${esc(s.synopsis || '')}</textarea>` +
+              `<span class="sside"><span class="sst${s.status === 'outline' ? '' : ' w'}">${esc(st.label)}</span><button data-open="${esc(s.id)}" title="Write this scene">Write</button>` +
+              `<span class="wc">${w ? w.toLocaleString() : ''}</span></span></div>`
+            )
+          })
+          .join('')
+        return head + scenes
+      })
+      .join('')
+    return (
+      `<div class="struct"><p class="shint">Plan the book before you write it. Every line is a real chapter or scene, so it is in the sidebar too, ready to write; ` +
+      `a scene’s plan shows greyed in the empty scene until you write over it. Nothing here is printed.<br>` +
+      `<b>Enter</b> next chapter or scene · <b>Tab</b> on an empty chapter: make it a scene of the chapter above · <b>Shift+Tab</b> on a scene: start a new chapter there · ` +
+      `<b>Backspace</b> on an empty line: remove it, if nothing is written there · <b>Paste</b> a list to add chapters, with indented lines as their scenes.</p>${lines}` +
+      `<div class="sadd"><button id="staddch">+ Chapter</button></div></div>`
+    )
+  }
+
+  function onStructInput(el: HTMLInputElement | HTMLTextAreaElement): void {
+    const line = el.closest('.sline') as HTMLElement | null
+    if (!line) return
+    const k = el.dataset.k
+    if (el.tagName === 'TEXTAREA') grow(el as HTMLTextAreaElement)
+    if (k === 'summary') setSummary(line.dataset.c!, el.value)
+    else if (k === 'title') {
+      const ch = D().project.binder.find((c) => c.id === line.dataset.c)
+      if (!ch) return
+      ch.title = el.value
+      host.chapterChanged()
+      const num = line.querySelector('.snum')
+      if (num) num.textContent = host.chapterName(ch)
+    } else if (k === 'synopsis') {
+      const s = D().scenes[line.dataset.s!]
+      if (!s || s.unreadable) return
+      s.synopsis = el.value
+      host.sceneChanged(s.id)
+    }
+  }
+
+  /** Put the cursor in a line after a redraw: a chapter's summary, or a scene's synopsis. */
+  function focusLine(where: { c?: string; s?: string }, atEnd = true): void {
+    const sel = where.s ? `.sline.ssc[data-s="${where.s}"] textarea` : `.sline.sch[data-c="${where.c}"] textarea`
+    const el = root.querySelector<HTMLTextAreaElement>(sel)
+    if (!el) return
+    el.focus()
+    const at = atEnd ? el.value.length : 0
+    el.setSelectionRange(at, at)
+    el.scrollIntoView({ block: 'nearest' })
+  }
+  const lines = (): HTMLTextAreaElement[] => [...root.querySelectorAll<HTMLTextAreaElement>('.struct .sline textarea')]
+  const lineOf = (el: HTMLElement): { c: string; s?: string } => {
+    const l = el.closest('.sline') as HTMLElement
+    return { c: l.dataset.c!, s: l.dataset.s }
+  }
+  const binder = (): ChapterEntry[] => D().project.binder
+  const chapterById = (id: string): ChapterEntry | undefined => binder().find((c) => c.id === id)
+
+  /** A new chapter after `after` (or first, if '' and there are none), with one scene to write. */
+  function addChapterAfter(after: string, summary = ''): Promise<void> {
+    let made = ''
+    return host
+      .structural('plan chapter', () => {
+        made = insertChapter(after, summary)
+        host.binderChanged()
+      })
+      .then(() => {
+        render()
+        if (made) focusLine({ c: made })
+      })
+  }
+  function insertChapter(after: string, summary: string): string {
+    const ch = newChapter('', [])
+    ch.scenes.push(host.newScene('outline'))
+    const i = binder().findIndex((c) => c.id === after)
+    // Before any back matter when there is nothing to go after.
+    const at = i >= 0 ? i + 1 : binder().length
+    binder().splice(at, 0, ch)
+    if (summary) setSummary(ch.id, summary)
+    return ch.id
+  }
+  function addSceneAfter(chId: string, after: string, synopsis = ''): string {
+    const ch = chapterById(chId)
+    if (!ch) return ''
+    const ref = host.newScene('outline')
+    if (synopsis) D().scenes[ref.id].synopsis = synopsis
+    const i = ch.scenes.findIndex((r) => r.id === after)
+    ch.scenes.splice(i >= 0 ? i + 1 : ch.scenes.length, 0, ref)
+    return ref.id
+  }
+
+  /** Tab on a chapter line: an empty chapter becomes a scene at the end of the chapter above. */
+  function demote(chId: string): void {
+    const ch = chapterById(chId)
+    const list = chapters()
+    const above = list[list.findIndex((c) => c.id === chId) - 1]
+    if (!ch || !above) return
+    if (!chapterBlank(ch)) {
+      // Not empty: Tab goes on to its first scene.
+      return focusLine({ s: ch.scenes[0]?.id }, false)
+    }
+    const text = summaryOf(chId).trim()
+    let target = ''
+    void host
+      .structural('make it a scene', () => {
+        binder().splice(binder().indexOf(ch), 1)
+        const last = above.scenes[above.scenes.length - 1]
+        const lastScene = last && D().scenes[last.id]
+        if (above.scenes.length === 1 && sceneBlank(lastScene) && !lastScene!.synopsis?.trim()) {
+          // The chapter above has only its empty first scene: this line fills it.
+          target = last.id
+          setSynopsis(last.id, text)
+          for (const r of ch.scenes) host.dropScene(r.id)
+        } else {
+          above.scenes.push(...ch.scenes)
+          target = ch.scenes[0].id
+          setSynopsis(target, text)
+          for (const r of ch.scenes.slice(1)) {
+            above.scenes.splice(above.scenes.findIndex((x) => x.id === r.id), 1)
+            host.dropScene(r.id)
+          }
+        }
+        host.binderChanged()
+      })
+      .then(() => {
+        render()
+        focusLine({ s: target })
+      })
+  }
+
+  /** Shift+Tab on a scene line: a new chapter starts with this scene; the scenes after it go with it. */
+  function promote(sid: string): void {
+    const ch = binder().find((c) => c.scenes.some((r) => r.id === sid))
+    if (!ch) return
+    const i = ch.scenes.findIndex((r) => r.id === sid)
+    if (i === 0) return focusLine({ c: ch.id })
+    let made = ''
+    void host
+      .structural('start a chapter here', () => {
+        const nc = newChapter('', [])
+        nc.scenes = ch.scenes.splice(i)
+        binder().splice(binder().indexOf(ch) + 1, 0, nc)
+        made = nc.id
+        const s = D().scenes[sid]
+        if (sceneBlank(s) && s.synopsis?.trim()) {
+          // A scene line typed as a chapter: its words are the chapter's plan.
+          setSummary(nc.id, s.synopsis.trim())
+          setSynopsis(sid, '')
+        }
+        host.binderChanged()
+      })
+      .then(() => {
+        render()
+        focusLine({ c: made })
+      })
+  }
+
+  /** Backspace on an empty line: take it out, if nothing is written there. */
+  function removeLine(where: { c: string; s?: string }): boolean {
+    const ch = chapterById(where.c)
+    if (!ch) return false
+    const all = lines()
+    const me = all.findIndex((el) => {
+      const l = lineOf(el)
+      return l.c === where.c && l.s === where.s
+    })
+    const prev = all[me - 1] ? lineOf(all[me - 1]) : null
+    if (where.s) {
+      const s = D().scenes[where.s]
+      if (ch.scenes.length < 2 || !sceneBlank(s)) return false
+      void host
+        .structural('remove planned scene', () => {
+          ch.scenes.splice(
+            ch.scenes.findIndex((r) => r.id === where.s),
+            1
+          )
+          host.dropScene(where.s!)
+          host.binderChanged()
+        })
+        .then(() => {
+          render()
+          if (prev) focusLine(prev)
+        })
+      return true
+    }
+    if (!chapterBlank(ch) || summaryOf(ch.id).trim() || binder().length < 2) return false
+    void host
+      .structural('remove planned chapter', () => {
+        binder().splice(binder().indexOf(ch), 1)
+        for (const r of ch.scenes) host.dropScene(r.id)
+        host.binderChanged()
+      })
+      .then(() => {
+        render()
+        if (prev && prev.c !== ch.id) focusLine(prev)
+      })
+    return true
+  }
+
+  /** A pasted list: its first line goes where the cursor is, the rest become chapters and scenes after it. */
+  function pasteOutline(el: HTMLTextAreaElement, text: string): boolean {
+    const items = parseOutline(text)
+    if (items.length < 2) return false
+    const here = lineOf(el)
+    let chId = here.c
+    let after = here.s || ''
+    let last: { c?: string; s?: string } = here
+    void host
+      .structural('paste outline', () => {
+        const [first, ...rest] = items
+        // Pasted onto the end of words already there: keep the space between them.
+        const before = el.value.slice(0, el.selectionStart)
+        const rawFirst = text.split(/\r?\n/).find((l) => l.trim()) || ''
+        const gap = before && !/\s$/.test(before) && /^\s/.test(rawFirst) ? ' ' : ''
+        const v = before + gap + first.text + el.value.slice(el.selectionEnd)
+        if (here.s) setSynopsis(here.s, v)
+        else setSummary(here.c, v)
+        // A first scene line still empty takes the first scene pasted.
+        let blankFirst = !here.s && chapterById(chId)?.scenes.length === 1 ? chapterById(chId)!.scenes[0].id : ''
+        if (blankFirst && !(sceneBlank(D().scenes[blankFirst]) && !D().scenes[blankFirst].synopsis?.trim())) blankFirst = ''
+        for (const it of rest) {
+          if (it.level === 0) {
+            chId = insertChapter(chId, it.text)
+            after = ''
+            blankFirst = chapterById(chId)!.scenes[0].id
+            last = { c: chId }
+          } else if (blankFirst) {
+            setSynopsis(blankFirst, it.text)
+            after = blankFirst
+            last = { s: blankFirst }
+            blankFirst = ''
+          } else {
+            after = addSceneAfter(chId, after, it.text)
+            last = { s: after }
+          }
+        }
+        host.binderChanged()
+      })
+      .then(() => {
+        render()
+        focusLine(last)
+        host.toast(`Added ${items.length - 1} line${items.length === 2 ? '' : 's'} from the pasted list. Ctrl+Z takes them out again.`)
+      })
+    return true
+  }
+
+  // Ctrl+Z in a line not typed in since the cursor came to it undoes the last
+  // structure step (a chapter or scene added, moved, removed); once you've typed
+  // there, it undoes your typing first, as in any text box.
+  const focusedAs = new WeakMap<HTMLTextAreaElement, string>()
+  root.addEventListener('focusin', (e) => {
+    const el = e.target as HTMLTextAreaElement
+    if (el.tagName === 'TEXTAREA' && el.closest('.struct')) focusedAs.set(el, el.value)
+  })
+  root.addEventListener('keydown', (e) => {
+    const el = e.target as HTMLTextAreaElement
+    if (el.tagName !== 'TEXTAREA' || !el.closest('.struct')) return
+    const where = lineOf(el)
+    const k = e.key
+    const zy = (e.ctrlKey || e.metaKey) && !e.altKey ? k.toLowerCase() : ''
+    if ((zy === 'z' || zy === 'y') && focusedAs.get(el) === el.value) {
+      e.preventDefault()
+      const at = lines().indexOf(el)
+      host.undoStructure(zy === 'y' || e.shiftKey)
+      // Back to about the same line, now that the lines have changed.
+      const all = lines()
+      const back = all[Math.min(at, all.length - 1)]
+      if (back) {
+        back.focus()
+        back.setSelectionRange(back.value.length, back.value.length)
+      }
+      return
+    }
+    if (k === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault()
+      if (!where.s) return void addChapterAfter(where.c)
+      let made = ''
+      void host
+        .structural('plan scene', () => {
+          made = addSceneAfter(where.c, where.s!)
+          host.binderChanged()
+        })
+        .then(() => {
+          render()
+          focusLine({ s: made })
+        })
+      return
+    }
+    if (k === 'Tab' && !e.ctrlKey && !e.altKey) {
+      e.preventDefault()
+      if (e.shiftKey) {
+        if (where.s) promote(where.s)
+        return
+      }
+      if (!where.s) return demote(where.c)
+      // Tab on a scene line goes on to the next line.
+      const all = lines()
+      all[all.indexOf(el) + 1]?.focus()
+      return
+    }
+    if (k === 'Backspace' && !el.value && el.selectionStart === 0) {
+      if (removeLine(where)) e.preventDefault()
+      return
+    }
+    const up = k === 'ArrowUp' && el.selectionStart === 0 && el.selectionEnd === 0
+    const down = k === 'ArrowDown' && el.selectionStart === el.value.length
+    if ((up || down) && !e.shiftKey) {
+      const all = lines()
+      const next = all[all.indexOf(el) + (up ? -1 : 1)]
+      if (!next) return
+      e.preventDefault()
+      next.focus()
+      const at = up ? next.value.length : 0
+      next.setSelectionRange(at, at)
+    }
+  })
+  root.addEventListener('paste', (e) => {
+    const el = e.target as HTMLTextAreaElement
+    if (el.tagName !== 'TEXTAREA' || !el.closest('.struct')) return
+    const text = e.clipboardData?.getData('text/plain') || ''
+    if (pasteOutline(el, text)) e.preventDefault()
+  })
 
   return { open, close, isOpen, render, setMode }
 }

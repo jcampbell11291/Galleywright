@@ -6,6 +6,8 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { BOOK_PLAN, newPlan, planWords, type PlanDoc } from '../core/planning'
+import { readPlans, writeAtomic, writePlan } from '../main/store'
 import {
   matterInfo,
   ID_RE,
@@ -211,11 +213,16 @@ export async function outline(book?: string): Promise<string> {
   const d = await load(book)
   const p = d.project
   const lines = [`# ${p.title}${p.author ? ` by ${p.author}` : ''}`, `Folder: ${d.dir}`, '']
+  const plans = await readPlans(d.dir)
+  const bp = plans[BOOK_PLAN]
+  if (bp?.summary.trim() || planWords(bp)) lines.push(`Book plan: ${bp!.summary.trim() || '(no summary)'}${planWords(bp) ? ` · planning document ${planWords(bp)} words (read_plan book)` : ''}`, '')
   let total = 0
   p.binder.forEach((ch, ci) => {
     const words = ch.scenes.reduce((a, s) => a + sceneWords(d.scenes[s.id]), 0)
     total += words
     lines.push(`## ${ci + 1}. ${chapterName(d, ch)}${ch.slug ? ` (${ch.slug})` : ''} · ${words.toLocaleString('en-US')} words · id ${ch.id}`)
+    const pl = plans[ch.id]
+    if (pl?.summary.trim() || planWords(pl)) lines.push(`  Plan: ${pl!.summary.trim().replace(/\s*\n\s*/g, ' ') || '(no summary)'}${planWords(pl) ? ` · planning document ${planWords(pl)} words (read_plan ${ci + 1})` : ''}`)
     ch.scenes.forEach((ref, si) => {
       const s = d.scenes[ref.id]
       const c = s?.comments.length ? ` · ${s.comments.length} comment${s.comments.length === 1 ? '' : 's'}` : ''
@@ -387,6 +394,8 @@ export async function createScene(a: { chapter: string; text?: string; title?: s
   const d = await load(a.book)
   const ch = findChapter(d, a.chapter)
   const s = newScene(a.title || '', a.text ? markupToDoc(a.text) : undefined)
+  // A scene added with no text is planned, not written.
+  if (!a.text?.trim()) s.status = 'outline'
   await writeScene(d.dir, s)
   const at = typeof a.after === 'number' ? Math.max(0, Math.min(ch.scenes.length, a.after)) : ch.scenes.length
   ch.scenes.splice(at, 0, { id: s.id })
@@ -395,15 +404,17 @@ export async function createScene(a: { chapter: string; text?: string; title?: s
   return `Added scene ${refOf(d.project.binder, s.id)} (id ${s.id}).`
 }
 
-export async function createChapter(a: { title?: string; slug?: string; text?: string; after?: number; book?: string }): Promise<string> {
+export async function createChapter(a: { title?: string; slug?: string; text?: string; summary?: string; after?: number; book?: string }): Promise<string> {
   const d = await load(a.book)
   const s = newScene('', a.text ? markupToDoc(a.text) : undefined)
+  if (!a.text?.trim()) s.status = 'outline'
   await writeScene(d.dir, s)
   const ch = newChapter(a.title || '', [s])
   ch.slug = a.slug || ''
   const at = typeof a.after === 'number' ? Math.max(0, Math.min(d.project.binder.length, a.after)) : d.project.binder.length
   d.project.binder.splice(at, 0, ch)
   d.project.updated = now()
+  if (a.summary?.trim()) await writePlan(d.dir, { ...newPlan(ch.id), summary: a.summary.trim() })
   await writeProject(d.dir, d.project)
   return `Added chapter ${at + 1} (id ${ch.id}) with scene ${at + 1}.1.`
 }
@@ -693,3 +704,54 @@ export async function sceneIdAt(ref: string, book?: string): Promise<string> {
 }
 
 export { readScene }
+
+/* ---------- plans ---------- */
+
+/** "book" for the book's plan, otherwise a chapter by position or id. */
+function planTarget(d: ProjectData, ref: string): { id: string; name: string } {
+  if (/^\s*(book|whole book|the book)\s*$/i.test(ref)) return { id: BOOK_PLAN, name: 'the whole book' }
+  const ch = findChapter(d, ref)
+  return { id: ch.id, name: chapterName(d, ch) }
+}
+
+export async function readPlanTool(a: { chapter: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const t = planTarget(d, a.chapter)
+  const p = (await readPlans(d.dir))[t.id]
+  if (!p || (!p.summary.trim() && !planWords(p))) return `No plan for ${t.name} yet.`
+  return [`Plan for ${t.name}`, '', `Summary: ${p.summary.trim() || '(none)'}`, '', '--- Planning document ---', docToMarkup(p.doc) || '(empty)'].join('\n')
+}
+
+/**
+ * Write a chapter's plan, or the book's: its summary, and its planning document
+ * replaced or added to. A document that gets replaced is copied to trash/ first.
+ */
+export async function writePlanTool(a: { chapter: string; summary?: string; text?: string; append?: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const t = planTarget(d, a.chapter)
+  const p: PlanDoc = (await readPlans(d.dir))[t.id] ?? newPlan(t.id)
+  if (typeof a.summary !== 'string' && typeof a.text !== 'string' && typeof a.append !== 'string') throw new Error('Give a summary, text (to replace the planning document) or append (to add to it).')
+  const done: string[] = []
+  if (typeof a.summary === 'string') {
+    p.summary = a.summary.trim()
+    done.push('summary')
+  }
+  if (typeof a.text === 'string') {
+    if (planWords(p)) {
+      const trash = path.join(d.dir, 'trash')
+      await fs.mkdir(trash, { recursive: true })
+      await writeAtomic(path.join(trash, `plan-${t.id}.${now().replace(/[:.]/g, '-')}.json`), JSON.stringify(p, null, 1))
+      done.push('planning document (the old one is in the book’s trash folder)')
+    } else done.push('planning document')
+    p.doc = markupToDoc(a.text)
+  }
+  if (typeof a.append === 'string' && a.append.trim()) {
+    const add = markupToDoc(a.append).content || []
+    const keep = planWords(p) ? p.doc.content || [] : []
+    p.doc = { type: 'doc', content: [...keep, ...add] }
+    done.push('addition to the planning document')
+  }
+  p.updated = now()
+  await writePlan(d.dir, p)
+  return `Saved the ${done.join(' and ')} for ${t.name}.`
+}

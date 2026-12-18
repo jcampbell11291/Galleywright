@@ -72,6 +72,17 @@ anyway**.
 - **Glossary** of characters, places, terms and any lists you add (factions,
   spells, cases…). Names and aliases are underlined in the text; hover for the
   summary, Ctrl+click to open the entry, and see every scene that mentions it.
+- **Structure planning** (Plan → Structure): plan the book before you write it,
+  one line per chapter and per scene, typed straight through. Enter adds the
+  next chapter or scene, Tab makes an empty chapter a scene of the one above,
+  Shift+Tab starts a new chapter at a scene, and a pasted list (indented lines
+  as scenes) adds many at once. Every line is a real chapter or scene, marked
+  *to write*; an empty scene shows its plan greyed where the text will go, and
+  its first words make it a first draft.
+- **Chapter plans** (Chapter plan under the chapter title, or Ctrl+Shift+4):
+  a planning document for each chapter, and one for the whole book, open
+  beside the text: beats, research, questions. It has its own undo and is
+  never printed, exported or counted in the book's words.
 - **Plan view** (the Plan button, or View → Plan, Ctrl+4): every scene as an
   index card with a synopsis, point of view, status (to write, first draft,
   revised, final) and a colour label you name yourself (Main plot, The case…).
@@ -169,6 +180,7 @@ My Book.galley/
   research/cases/<id>.json  case files
   research/timeline/<id>.json  story timeline events
   snapshots/<scene>/<id>.json  saved copies of a scene
+  planning/<chapter>.json  a chapter's plan (planning/_book.json: the book's)
   trash/<id>.json       deleted scenes and entries, kept in case you want them back
 ```
 

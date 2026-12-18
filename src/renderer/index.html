@@ -52,7 +52,7 @@
  <div class="side right">
   <button id="bref" title="Reference: glossary and cases (Ctrl+Shift+R)">Reference</button>
   <button id="bsnap" title="Snapshots of this scene (Ctrl+Shift+5)">Snapshots</button>
-  <button id="bplan" title="Plan: the book’s scenes as index cards or an outline (Ctrl+4)">Plan</button>
+  <button id="bplan" title="Plan: the book’s structure, index cards or an outline (Ctrl+4)">Plan</button>
    <button id="btheme" title="Light or dark (Ctrl+Shift+L)" aria-label="Light or dark">◐</button>
   <button id="bfile">File</button>
   <button id="bsetup">Book setup</button>
@@ -86,7 +86,7 @@
     </div>
     <input id="cslug" type="text" aria-label="Time and place" placeholder="Time and place, e.g. Foggy Bottom station · Tuesday · 11:42 p.m.">
     <input id="chead" type="text" aria-label="Running head for this chapter" spellcheck="true">
-    <div class="imgbar" id="chimgrow"><button id="chimg" title="A picture above this chapter’s number and title">Chapter picture…</button><button id="chimgx" hidden>Remove chapter picture</button></div>
+    <div class="imgbar" id="chimgrow"><button id="chimg" title="A picture above this chapter’s number and title">Chapter picture…</button><button id="chimgx" hidden>Remove chapter picture</button><button id="chplanb" title="This chapter’s plan, beside the text (Ctrl+Shift+4)">Chapter plan</button></div>
     <div class="srow"><span id="sname">Scene 1</span><input id="stitle" type="text" aria-label="Scene title" placeholder="Scene title (for the sidebar only)"></div>
     <div class="srow sinfo"><select id="sstatus" aria-label="Scene status" title="How far along this scene is"></select><input id="spov" type="text" list="planpov" aria-label="Point of view" placeholder="Point of view"><select id="slabel" aria-label="Scene label" title="A colour label for the Plan view"></select></div>
     <div class="chnote" id="mnote" hidden></div>
@@ -204,6 +204,22 @@
  </div>
 </aside>
 
+<aside class="setup cplan" id="cplp" aria-label="Chapter plan">
+ <div class="stick">
+  <div class="hd2"><h2>Plan</h2><div class="hbtns"><button id="xcpl">Close</button></div></div>
+  <label class="f v"><span>Show</span><select id="cplpick" aria-label="Which plan"></select></label>
+  <p class="cplwhich" id="cplwhich"></p>
+ </div>
+ <label class="f v"><span id="cplsuml">This chapter in brief</span><textarea id="cplsum" rows="2"></textarea></label>
+ <div class="cpltools" role="toolbar" aria-label="Plan formatting">
+  <select id="cplblk" aria-label="Paragraph style"><option value="p">Body text</option><option value="h2">Heading</option><option value="ul">Bulleted list</option><option value="ol">Numbered list</option><option value="bq">Block quote</option></select>
+  <button data-cplmark="strong" title="Bold (Ctrl+B)"><b>B</b></button><button data-cplmark="em" title="Italic (Ctrl+I)"><i style="font-family:Georgia,serif">I</i></button><button data-cplmark="underline" title="Underline (Ctrl+U)"><u>U</u></button>
+ </div>
+ <div id="cpled" class="cpled"></div>
+ <p class="note tiny" id="cplwc"></p>
+ <p class="note tiny">Beats, research, questions, what this chapter has to set up: anything you want in front of you while you write it. Type “- ” for a list, “1. ” for a numbered list, “# ” for a heading. It has its own undo.</p>
+</aside>
+
 <aside class="setup wide" id="snapp" aria-label="Snapshots">
  <div class="hd2"><h2>Snapshots</h2><button id="xsnap">Close</button></div>
  <p class="note" id="snwhich"></p>
@@ -306,7 +322,7 @@
 <section id="plan" class="plan" hidden aria-label="Plan">
  <div class="plbar">
   <h2>Plan</h2>
-  <div class="seg"><button id="plcards">Cards</button><button id="ploutline">Outline</button></div>
+  <div class="seg"><button id="plstruct" title="Plan chapters and scenes before writing them">Structure</button><button id="plcards">Cards</button><button id="ploutline">Outline</button></div>
   <select id="plflabel" aria-label="Show label"></select>
   <select id="plfpov" aria-label="Show point of view"></select>
   <select id="plfstatus" aria-label="Show status"></select>
