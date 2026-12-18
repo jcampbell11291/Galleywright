@@ -20,6 +20,8 @@ const INSTRUCTIONS = `Galleywright is the author's book-writing app. These tools
 - Prefer margin comments (add_comment) for suggestions, notes and continuity problems. Change the author's text only when they ask you to.
 - For small edits use replace_in_scene; use write_scene only to rewrite a whole scene. Every scene you change gets a snapshot of the earlier text first, which the author can compare and restore in the app.
 - The app saves about a second after the author types, so very recent typing may not be in the files yet.
+- Planning lives apart from the manuscript text: chapter and whole-book plans (read_plan, write_plan), each scene's synopsis, point of view, status and label (update_scene_info, create_label), and planned chapters and scenes made without text (create_chapter, create_scene). Reorder with move_chapter and move_scene, then run get_outline again, since references follow positions.
+- Also here: chapter headings and running heads (update_chapter), front and back matter (add_front_back_matter), writing goals and progress (get_goals, read only), the story timeline (list_timeline), and for a book in a series its shared plot and threads (read_series, update_series).
 - Nothing here deletes anything.`
 
 const book = z.string().optional().describe('Book title or folder. Leave out for the book the author opened most recently.')
@@ -136,10 +138,88 @@ export function makeServer(): McpServer {
     },
     run(B.writePlanTool)
   )
+  const chapterRef = z.string().describe('Chapter position from get_outline (1, 2, 3…) or chapter id. Front and back matter count as positions.')
+  s.registerTool(
+    'update_chapter',
+    {
+      title: 'Change a chapter’s heading',
+      description: 'Change a chapter’s title, its time and place line (slug) or its running head (the words at the top of its printed pages; empty = the chapter title). Fields left out stay as they are. Does not touch the text.',
+      inputSchema: { chapter: chapterRef, title: z.string().optional(), slug: z.string().optional().describe('Time and place line, e.g. "Foggy Bottom · Tuesday · 11:42 p.m."; empty to clear.'), head: z.string().optional().describe('Running head; empty for the default.'), book },
+      annotations: WR
+    },
+    run(B.updateChapter)
+  )
+  s.registerTool(
+    'add_front_back_matter',
+    {
+      title: 'Add front or back matter',
+      description: 'Add a title page, copyright page, dedication, epigraph, contents page, foreword, prologue, epilogue, afterword, acknowledgments, about the author or also-by page, placed where books usually have it. The title and contents pages are made from the book itself. Others start with sample text unless you give text. Positions of later chapters move by one.',
+      inputSchema: { kind: z.enum(B.MATTER_KINDS), text: z.string().optional().describe('Its text, in scene markup. Not for title or toc.'), title: z.string().optional().describe('Heading, e.g. "Prologue". Default: the usual one.'), book },
+      annotations: WR
+    },
+    run(B.addMatter)
+  )
+  s.registerTool(
+    'move_chapter',
+    {
+      title: 'Move a chapter',
+      description: 'Move a chapter (or front or back matter) to another place in the book. Chapter numbers and scene references change: run get_outline again afterwards.',
+      inputSchema: { chapter: chapterRef, after: z.number().int().describe('Put it after this many of the other sections (0 = first).'), book },
+      annotations: WR
+    },
+    run(B.moveChapter)
+  )
+  s.registerTool(
+    'move_scene',
+    {
+      title: 'Move a scene',
+      description: 'Move a scene within its chapter or to another chapter. Scene references change: run get_outline again afterwards.',
+      inputSchema: { scene: sceneRef, chapter: z.string().optional().describe('Chapter to move it to (position or id). Default: its own chapter.'), after: z.number().int().optional().describe('Put it after this many scenes there (0 = first). Default: at the end.'), book },
+      annotations: WR
+    },
+    run(B.moveScene)
+  )
+  s.registerTool(
+    'create_label',
+    {
+      title: 'Add a scene label',
+      description: 'Add a planning label (e.g. a subplot or a case) that scenes can carry, shown as a colour in the Plan view. Put it on scenes with update_scene_info.',
+      inputSchema: { name: z.string(), color: z.string().optional().describe('#rrggbb. Default: the next colour in the app’s set.'), book },
+      annotations: WR
+    },
+    run(B.createLabel)
+  )
+  s.registerTool(
+    'get_goals',
+    {
+      title: 'Writing goals and progress',
+      description: 'The writer’s word goal, daily and session goals, deadline and the pace it needs, streak, and words written each recent day. Read only: the writer sets goals in the app.',
+      inputSchema: { days: z.number().int().optional().describe('How many recent days to list (1–60, default 14).'), book },
+      annotations: RO
+    },
+    run(B.goalsTool)
+  )
   s.registerTool('take_snapshot', { title: 'Snapshot a scene', description: 'Save a copy of a scene’s current text.', inputSchema: { scene: sceneRef, name: z.string().optional(), book }, annotations: WR }, run(B.snapshot))
   s.registerTool('list_snapshots', { title: 'List snapshots', description: 'Saved copies of a scene.', inputSchema: { scene: sceneRef, book }, annotations: RO }, run(B.snapshots))
 
   s.registerTool('read_series', { title: 'Read the series', description: 'For a book in a series: the other books, the series plot and plot threads, and which glossary lists and cases are shared across the series.', inputSchema: { book }, annotations: RO }, run((a: { book?: string }) => B.readSeriesTool(a.book)))
+  const thread = z.enum(['open', 'resolved']).optional()
+  s.registerTool(
+    'update_series',
+    {
+      title: 'Change the series plot',
+      description: 'For a book in a series: change the series plot (the arc of the whole series) and its plot threads. These are shared by every book in the series. Fields left out stay as they are; nothing is deleted.',
+      inputSchema: {
+        arc: z.string().optional().describe('Replaces the series plot.'),
+        append_arc: z.string().optional().describe('Adds a paragraph to the series plot.'),
+        add_threads: z.array(z.object({ title: z.string(), status: thread, notes: z.string().optional() })).optional().describe('New plot threads, begun in this book.'),
+        update_threads: z.array(z.object({ thread: z.string().describe('Thread id or title from read_series.'), title: z.string().optional(), status: thread, notes: z.string().optional(), append_notes: z.string().optional() })).optional(),
+        book
+      },
+      annotations: WR
+    },
+    run(B.updateSeriesTool)
+  )
   s.registerTool('list_glossary', { title: 'Glossary', description: 'Glossary entries (characters, places, terms…) with aliases and summaries.', inputSchema: { list: z.string().optional().describe('Only this list, e.g. "Characters".'), book }, annotations: RO }, run(B.glossary))
   s.registerTool('read_glossary_entry', { title: 'Read a glossary entry', description: 'An entry’s full notes and the scenes that mention it.', inputSchema: { entry: z.string().describe('Name, alias or id.'), book }, annotations: RO }, run(B.readEntry))
   s.registerTool(
