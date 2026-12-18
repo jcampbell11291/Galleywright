@@ -15,7 +15,7 @@
 // there, so every book in the series sees the same ones.
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { IMAGE_RE, newId, sniffImage } from '../core/model'
+import { IMAGE_RE, sniffImage } from '../core/model'
 import {
   ID_RE,
   migrateCase,
