@@ -14,6 +14,15 @@ export interface OpenedProject extends ProjectData {
   series?: SeriesView | null
 }
 
+/** What leaving a series copied into the book, and the book read again. */
+export interface LeftSeriesResult {
+  lists: number
+  entries: number
+  cases: number
+  warning?: string
+  book: OpenedProject
+}
+
 /** Glossary lists, entries and cases from another book, for copying into this one. */
 export interface BookLibrary {
   title: string
@@ -134,6 +143,8 @@ export interface GalleyApi {
   seriesOpenBook(id: string): Promise<OpenedProject | null>
   /** Create the next book of the series (asks where) and open it. */
   seriesNextBook(data: ProjectData): Promise<OpenedProject | null>
+  /** Take the open book out of its series, keeping copies of what it used from it. */
+  seriesLeave(): Promise<LeftSeriesResult>
   /** Read the open book again from disk. */
   reloadBook(): Promise<OpenedProject>
   /** Pick another book and read its glossary lists, entries and cases. */

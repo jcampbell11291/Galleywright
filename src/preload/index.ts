@@ -49,6 +49,7 @@ const api: GalleyApi = {
   writeSeries: (info) => call('series:write', info),
   seriesOpenBook: (id) => call('series:open-book', id),
   seriesNextBook: (data) => call('series:next-book', data),
+  seriesLeave: () => call('series:leave'),
   reloadBook: () => call('book:reload'),
   readLibrary: () => call('book:library'),
   onExternal: (cb) => {

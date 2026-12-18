@@ -27,7 +27,7 @@ import {
   type Snapshot
 } from '../core/model'
 import { lmStudioLink, mergeGeminiSettings, type AiConnection, type AiOptions } from '../shared/aiapps'
-import type { BookLibrary, ExternalChange, MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
+import type { BookLibrary, ExternalChange, LeftSeriesResult, MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
 import {
   assertBook,
   backupScene,
@@ -35,6 +35,7 @@ import {
   createSeriesFolder,
   isProjectFolder,
   isSeriesFolder,
+  leaveSeries,
   readSeries,
   relPath,
   seriesDirOf,
@@ -737,6 +738,11 @@ function handlers(): void {
     data.project.series = { path: relPath(dir, sdir), number: Math.max(0, ...s.books.map((b) => b.number)) + 1 }
     await createProjectFolder(dir, data)
     return openAt(dir)
+  })
+  ipcMain.handle('series:leave', async (): Promise<LeftSeriesResult> => {
+    const dir = await requireProject()
+    const r = await leaveSeries(dir)
+    return { ...r, book: await openAt(dir) }
   })
   ipcMain.handle('book:reload', async () => openAt(await requireProject()))
   ipcMain.handle('book:library', async (): Promise<BookLibrary | null> => {
