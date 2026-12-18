@@ -3564,7 +3564,7 @@ async function saveNow(): Promise<boolean> {
     await saving
     // If that save failed, don't spin: the caller hears about it.
     if (unsaved() && !saveError) return saveNow()
-    return !unsaved()
+    return !unsaved() && !plansDirty()
   }
   if (!unsaved()) return !plansDirty()
   saving = (async () => {
@@ -3609,7 +3609,8 @@ async function saveNow(): Promise<boolean> {
   } finally {
     saving = null
   }
-  return !unsaved()
+  // A chapter plan that didn't save is unsaved work too: leaving or closing must ask.
+  return !unsaved() && !plansDirty()
 }
 // Before the window closes: null means all saved; otherwise the main process asks before closing.
 /**
@@ -3627,6 +3628,7 @@ api.onFlush(async () => ((await saveAll()) ? null : saveError || 'Some changes h
 function load(o: OpenedProject): void {
   data = { project: o.project, scenes: o.scenes, entries: o.entries || {}, cases: o.cases || {}, events: o.events || {} }
   series = o.series ?? null
+  logPending = false
   startSitting()
   if (series?.problem) toast(series.problem)
   // Scenes whose files couldn't be read keep their place, as locked stand-ins
@@ -3714,7 +3716,8 @@ async function keepOriginals(): Promise<void> {
 
 /** Save before leaving this book. False if the person chose to stay because saving failed. */
 async function guard(): Promise<boolean> {
-  if (!data || (await saveNow())) return true
+  // saveAll, not saveNow: today's word count must reach project.json before the book closes.
+  if (!data || (await saveAll())) return true
   const ok = await ask(`Your latest changes couldn’t be saved: ${saveError || 'unknown error'}. Leave this book anyway and lose them?`, 'Leave and lose them')
   return ok !== null
 }
