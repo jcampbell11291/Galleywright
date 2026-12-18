@@ -180,13 +180,13 @@ const chapterOfScene = (sid: string): ChapterEntry | undefined => P().binder.fin
 interface Shape {
   binder: string
   glossaries: string
+  /** The scene labels of the Plan view. */
+  labels: string
   scenes: Map<string, SceneFile>
   entries: Map<string, GlossaryEntry>
   cases: Map<string, CaseFile>
   /** Scene texts the step changed (splitting a scene), by scene id. */
   docs: Map<string, DocJSON>
-  /** The scene labels of the Plan view. */
-  labels: string
 }
 interface Step {
   label: string
@@ -229,20 +229,20 @@ function shape(docsFor: string[] = []): Shape {
   return {
     binder: JSON.stringify(P().binder),
     glossaries: JSON.stringify(P().glossaries),
+    labels: JSON.stringify(P().labels ?? []),
     scenes,
     entries: new Map(Object.entries(d.entries)),
     cases: new Map(Object.entries(d.cases)),
-    docs: new Map(docsFor.filter((id) => d.scenes[id]).map((id) => [id, d.scenes[id].doc])),
-    labels: JSON.stringify(P().labels ?? [])
+    docs: new Map(docsFor.filter((id) => d.scenes[id]).map((id) => [id, d.scenes[id].doc]))
   }
 }
 const sameShape = (a: Shape, b: Shape): boolean =>
   a.binder === b.binder &&
   a.glossaries === b.glossaries &&
+  a.labels === b.labels &&
   [...a.entries.keys()].join() === [...b.entries.keys()].join() &&
   [...a.cases.keys()].join() === [...b.cases.keys()].join() &&
-  [...a.docs].every(([id, doc]) => b.docs.get(id) === doc) &&
-  a.labels === b.labels
+  [...a.docs].every(([id, doc]) => b.docs.get(id) === doc)
 
 /** Run a change to the book's structure as one undoable step. `fn` returns false if it was cancelled. */
 async function structural(label: string, fn: () => void | boolean | Promise<void | boolean>, docsFor: string[] = []): Promise<void> {
