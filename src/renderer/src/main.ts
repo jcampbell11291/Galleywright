@@ -3658,6 +3658,31 @@ async function openBook(): Promise<void> {
   const o = await api.openProjectDialog().catch(fail('Couldn’t open the book'))
   if (o) load(o)
 }
+/** Save, then put the whole book in a .zip the writer keeps somewhere else. */
+async function backupBook(): Promise<void> {
+  if (!data) return
+  if (!(await saveNow())) return void toast('Couldn’t save the latest changes, so no backup was made. Try again once saving works.')
+  status('Backing up…')
+  const r = await api.backupBook().catch(fail('Backup failed'))
+  if (!r) return void status('Backup cancelled')
+  const mb = r.bytes / (1024 * 1024)
+  status('Backed up ' + r.path.split(/[\\/]/).pop())
+  toast(`Backed up ${r.files.toLocaleString()} files (${mb < 1 ? '<1' : mb.toFixed(1)} MB) to ${r.path.split(/[\\/]/).pop()}.`)
+}
+/** Restore a backup as a new copy of the book, and open it. */
+async function restoreBook(): Promise<void> {
+  if (!(await guard())) return
+  const r = await api.restoreBackup().catch(fail('Couldn’t restore the backup'))
+  if (!r) return
+  load(r.opened)
+  toast(
+    `Restored “${r.opened.project.title}” as a new copy.` +
+      (r.seriesRestored ? ' Its series folder was restored beside it.' : r.linkedSeries ? ' It is linked to the series folder already there.' : '')
+  )
+}
+$('#fbackup').onclick = (): void => void backupBook()
+$('#frestore').onclick = (): void => void restoreBook()
+$('#wrestore').onclick = (): void => void restoreBook()
 async function importDraft(): Promise<void> {
   const f = await api.importFile().catch(fail('Couldn’t read the file'))
   if (!f) return
@@ -4550,13 +4575,17 @@ async function copyFromBook(): Promise<void> {
 /* ---------- menu ---------- */
 
 api.onMenu((a: MenuAction) => {
-  const needBook = !['new', 'open', 'import', 'about', 'toggle-theme'].includes(a)
+  const needBook = !['new', 'open', 'import', 'about', 'toggle-theme', 'restore'].includes(a)
   if (needBook && !data) return
   switch (a) {
     case 'new':
       return void newBook()
     case 'open':
       return void openBook()
+    case 'backup':
+      return void backupBook()
+    case 'restore':
+      return void restoreBook()
     case 'import':
       return void importDraft()
     case 'save':
@@ -4654,6 +4683,8 @@ if (api.testMode) (window as unknown as Record<string, unknown>).__galleyTest = 
   exportDocx,
   exportEpub,
   importDraft,
+  backupBook,
+  restoreBook,
   newBook,
   splitScene,
   addEntry: (list: string, name: string) => addEntry(list, name),

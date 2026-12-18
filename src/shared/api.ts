@@ -84,6 +84,8 @@ export type MenuAction =
   | 'view-pages'
   | 'view-plan'
   | 'add-note'
+  | 'backup'
+  | 'restore'
   | 'toggle-binder'
   | 'add-chapter'
   | 'add-scene'
@@ -127,6 +129,10 @@ export interface GalleyApi {
   /** Ask for a picture, copy it into the book's images folder, and return its new name and bytes. */
   addImage(): Promise<{ name: string; data: Uint8Array } | null>
   importFile(): Promise<{ name: string; text?: string; data?: Uint8Array } | null>
+  /** Save the whole book (and its series folder) as a .zip. */
+  backupBook(): Promise<{ path: string; files: number; bytes: number } | null>
+  /** Pick a backup and a folder, restore the book there, and open it. */
+  restoreBackup(): Promise<{ opened: OpenedProject; seriesRestored: boolean; linkedSeries: boolean } | null>
   saveExport(defaultName: string, kind: ExportKind, data: Uint8Array | string): Promise<string | null>
   exportPdf(req: PdfRequest): Promise<string | null>
   readScene(id: string): Promise<SceneFile | null>

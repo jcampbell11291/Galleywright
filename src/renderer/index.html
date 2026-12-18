@@ -171,6 +171,9 @@
   <h3>Import</h3>
   <p class="note">Add chapters from a Word (.docx) draft (Heading 1 or “Chapter 1” lines start chapters; lines like * * * or # are scene breaks), a .txt or .md draft (# for chapters, *** for scene breaks) or an .html file. They go after the last chapter, before any back matter. A Book Writer (.book.json) file opens as a new book.</p>
   <div class="badd"><button id="fimp">Import…</button></div>
+  <h3>Backup</h3>
+  <p class="note">Save the whole book as one .zip file: every scene, picture, snapshot, glossary entry and case file, plus the series folder if the book is in one. Keep it somewhere else, such as another drive or a cloud folder. Restoring makes a new copy of the book and never writes over the one you have.</p>
+  <div class="badd"><button id="fbackup">Back up whole book…</button><button id="frestore">Restore from backup…</button></div>
  </div>
 </aside>
 
@@ -291,7 +294,7 @@
  <div class="wbox">
   <div class="brand big"><i aria-hidden="true"></i>Galleywright</div>
   <p class="note">Write your book and see every page as it will print.</p>
-  <div class="wbtns"><button id="wnew" class="pri">New book</button><button id="wopen">Open book…</button><button id="wimp">Import a v1 book or draft…</button></div>
+  <div class="wbtns"><button id="wnew" class="pri">New book</button><button id="wopen">Open book…</button><button id="wimp">Import a v1 book or draft…</button><button id="wrestore">Restore from backup…</button></div>
   <h3 id="wrech" hidden>Recent books</h3>
   <div id="wrecent" class="booklist"></div>
   <p class="note tiny" id="wver"></p>

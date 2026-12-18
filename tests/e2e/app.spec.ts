@@ -909,3 +909,20 @@ test('adds a footnote from the toolbar, prints it at the foot of the page, and c
   const scene = JSON.parse(readFileSync(path.join(st.bookPath as string, 'manuscript', st.cur.scene + '.json'), 'utf8'))
   expect(JSON.stringify(scene.doc)).toContain('"type":"note","attrs":{"text":"Folger Library, MS V.a.89."}')
 })
+
+test('backs up the whole book as a zip and restores it as a new copy', async () => {
+  const before = await T('state')
+  const book = before.bookPath as string
+  await T('backupBook')
+  const zips = readdirSync(dir).filter((f) => / backup \d{4}-\d\d-\d\d\.zip$/.test(f))
+  expect(zips).toHaveLength(1)
+  await expect(page.locator('#toast')).toContainText('Backed up')
+  await T('restoreBook')
+  await expect.poll(async () => (await T('state')).bookPath).not.toBe(book)
+  const after = await T('state')
+  expect(after.bookPath).toBe(path.join(dir, 'restored', path.basename(book)))
+  expect(after.data.project.title).toBe(before.data.project.title)
+  expect(after.data.project.binder.map((c: { id: string }) => c.id)).toEqual(before.data.project.binder.map((c: { id: string }) => c.id))
+  expect(readdirSync(path.join(after.bookPath as string, 'manuscript')).sort()).toEqual(readdirSync(path.join(book, 'manuscript')).sort())
+  await expect(page.locator('#toast')).toContainText('Restored')
+})
