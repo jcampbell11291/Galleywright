@@ -78,7 +78,7 @@ import { MATTER, matterIndex, matterInfo, type MatterKind } from '../../core/mod
 import { markupToDoc } from '../../editor/textops'
 import { initPlan } from './plan'
 import { initChapterPlan } from './chplan'
-import { loadPlans, onPlans, planFromOutside, savePlans, summaryOf } from './plans'
+import { loadPlans, onPlans, planFromOutside, plansDirty, savePlans, summaryOf } from './plans'
 import { blankDoc, ghostKey, ghostPlugin } from '../../editor/ghost'
 import type { NotePlace } from '../../layout/blocks'
 import { STATUSES, type SceneStatus } from '../../core/model'
@@ -2945,7 +2945,7 @@ let saving: Promise<void> | null = null
 let saveError = ''
 /** Copies of repaired scenes being made (see keepOriginals); saves wait for them. */
 let backups: Promise<void> = Promise.resolve()
-const unsaved = (): boolean => dirtyProject || dirtyScenes.size > 0 || dirtyEntries.size > 0 || dirtyCases.size > 0
+const unsaved = (): boolean => dirtyProject || dirtyScenes.size > 0 || dirtyEntries.size > 0 || dirtyCases.size > 0 || plansDirty()
 function projectChanged(): void {
   dirtyProject = true
   scheduleSave()
@@ -2958,6 +2958,9 @@ function scheduleSave(): void {
 /** Save everything changed. Resolves true when nothing is left unsaved. */
 async function saveNow(): Promise<boolean> {
   clearTimeout(saveT)
+  // Chapter plans save on their own; saving the book (or closing) saves them now too.
+  const planError = await savePlans()
+  if (planError) saveError = planError
   if (!data) return true
   if (saving) {
     await saving
@@ -3006,10 +3009,7 @@ async function saveNow(): Promise<boolean> {
   return !unsaved()
 }
 // Before the window closes: null means all saved; otherwise the main process asks before closing.
-api.onFlush(async () => {
-  const plansLeft = await savePlans()
-  return (await saveNow()) ? plansLeft || null : saveError || 'Some changes haven’t been saved yet.'
-})
+api.onFlush(async () => ((await saveNow()) ? null : saveError || 'Some changes haven’t been saved yet.'))
 
 /* ---------- opening books ---------- */
 

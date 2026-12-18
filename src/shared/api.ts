@@ -110,13 +110,13 @@ export interface GalleyApi {
   trashScene(id: string): Promise<void>
   /** Copy a scene file into trash/ as it is now; returns the copy's path. */
   backupScene(id: string): Promise<string>
+  /** The open book's chapter plans and book plan, by id. */
+  readPlans(): Promise<Record<string, PlanDoc>>
+  writePlan(p: PlanDoc): Promise<void>
   writeEntry(entry: GlossaryEntry): Promise<void>
   trashEntry(id: string): Promise<void>
   writeCase(c: CaseFile): Promise<void>
   trashCase(id: string): Promise<void>
-  /** The open book's chapter plans and book plan, by id. */
-  readPlans(): Promise<Record<string, PlanDoc>>
-  writePlan(p: PlanDoc): Promise<void>
   showProjectFolder(): Promise<void>
   /** A draft to import: text files as text, Word files as bytes. */
   /** Ask for a picture, copy it into the book's images folder, and return its new name and bytes. */

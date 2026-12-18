@@ -6,6 +6,8 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { BOOK_PLAN, newPlan, planWords, type PlanDoc } from '../core/planning'
+import { readPlans, writeAtomic, writePlan } from '../main/store'
 import {
   matterInfo,
   ID_RE,
@@ -35,8 +37,6 @@ import {
 } from '../core/model'
 import { commentQuotes, docToMarkup, markComment, markupToDoc, replaceText } from '../editor/textops'
 import { isProjectFolder, listSnapshots, readProjectFolder, readScene, writeCase, writeEntry, writeProject, writeScene, writeSnapshot } from '../main/store'
-import { readPlans, writeAtomic, writePlan } from '../main/store'
-import { BOOK_PLAN, newPlan, planWords, type PlanDoc } from '../core/planning'
 
 /* ---------- finding the book ---------- */
 

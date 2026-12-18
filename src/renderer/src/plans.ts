@@ -29,6 +29,7 @@ export const getPlan = (id: string): PlanDoc | undefined => plans[id]
 /** The plan for `id`, made (in memory only) if there isn't one yet. */
 export const planFor = (id: string): PlanDoc => (plans[id] ??= newPlan(id))
 export const summaryOf = (id: string): string => plans[id]?.summary || ''
+export const plansDirty = (): boolean => dirty.size > 0
 export const hasPlan = (id: string): boolean => !planEmpty(plans[id])
 
 /** Something in a plan changed: save it soon. */

@@ -160,6 +160,9 @@ async function checkChange(dir: string, rel: string, sdir?: string): Promise<voi
   try {
     const raw = JSON.parse(text)
     switch (what.kind) {
+      case 'plan':
+        change = { kind: 'plan', id: what.id, value: migratePlan(raw, what.id) }
+        break
       case 'project':
         change = { kind: 'project', id: '', value: (await withSeries(dir, migrateProject(raw))).project }
         break
@@ -178,9 +181,6 @@ async function checkChange(dir: string, rel: string, sdir?: string): Promise<voi
         change = { kind: 'entry', id: what.id, value: e }
         break
       }
-      case 'plan':
-        change = { kind: 'plan', id: what.id, value: migratePlan(raw, what.id) }
-        break
       default: {
         const c = migrateCase(raw, what.id)
         if (sdir) c.series = true
@@ -671,12 +671,12 @@ function handlers(): void {
   ipcMain.handle('scene:write', async (_e, scene: SceneFile) => writeScene(await requireProject(), scene))
   ipcMain.handle('scene:trash', async (_e, id: string) => trashScene(await requireProject(), id))
   ipcMain.handle('scene:backup', async (_e, id: string) => backupScene(await requireProject(), id))
+  ipcMain.handle('plan:read', async () => readPlans(await requireProject()))
+  ipcMain.handle('plan:write', async (_e, p: PlanDoc) => writePlan(await requireProject(), p))
   ipcMain.handle('entry:write', async (_e, entry: GlossaryEntry) => writeEntry(await requireProject(), entry))
   ipcMain.handle('entry:trash', async (_e, id: string) => trashEntry(await requireProject(), id))
   ipcMain.handle('case:write', async (_e, c: CaseFile) => writeCase(await requireProject(), c))
   ipcMain.handle('case:trash', async (_e, id: string) => trashCase(await requireProject(), id))
-  ipcMain.handle('plan:read', async () => readPlans(await requireProject()))
-  ipcMain.handle('plan:write', async (_e, p: PlanDoc) => writePlan(await requireProject(), p))
   ipcMain.handle('series:create', async (_e, title: string): Promise<SeriesLink | null> => {
     const dir = await requireProject()
     const name = safeName(String(title)) + SERIES_EXT
