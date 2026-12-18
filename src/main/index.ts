@@ -758,11 +758,13 @@ function handlers(): void {
 
   ipcMain.handle('file:import', async () => {
     const testFile = testDir && process.env.GALLEY_E2E_IMPORT
-    if (testFile) return { name: path.basename(testFile), text: await fs.readFile(testFile, 'utf8') }
+    const read = async (p: string): Promise<{ name: string; text?: string; data?: Uint8Array }> =>
+      /\.docx$/i.test(p) ? { name: path.basename(p), data: new Uint8Array(await fs.readFile(p)) } : { name: path.basename(p), text: await fs.readFile(p, 'utf8') }
+    if (testFile) return read(testFile)
     const r = await dialog.showOpenDialog(win!, {
       title: 'Import a draft',
       filters: [
-        { name: 'Drafts', extensions: ['txt', 'md', 'markdown', 'html', 'htm', 'json'] },
+        { name: 'Drafts', extensions: ['docx', 'txt', 'md', 'markdown', 'html', 'htm', 'json'] },
         { name: 'All files', extensions: ['*'] }
       ],
       properties: ['openFile']
@@ -771,7 +773,7 @@ function handlers(): void {
     const p = r.filePaths[0]
     const stat = await fs.stat(p)
     if (stat.size > 50 * 1024 * 1024) throw new Error('That file is over 50 MB')
-    return { name: path.basename(p), text: await fs.readFile(p, 'utf8') }
+    return read(p)
   })
 
   ipcMain.handle('file:save-export', async (_e, name: string, kind: ExportKind, data: Uint8Array | string) => {

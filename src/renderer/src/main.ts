@@ -38,7 +38,7 @@ import {
   type SeriesView,
   type SnapshotInfo
 } from '../../core/model'
-import { parseImport } from '../../core/import'
+import { parseImport, parseImportFile } from '../../core/import'
 import {
   readDoc,
   blockKind,
@@ -2747,7 +2747,7 @@ async function importDraft(): Promise<void> {
   if (!f) return
   let r: ReturnType<typeof parseImport>
   try {
-    r = parseImport(f.name, f.text)
+    r = await parseImportFile(f)
   } catch (e) {
     return fail('Couldn’t import ' + f.name)(e)
   }
@@ -2774,7 +2774,10 @@ async function importDraft(): Promise<void> {
       d.scenes[s.id] = s
       dirtyScenes.add(s.id)
     }
-    P().binder.push(...chapters)
+    // Before any back matter (acknowledgments, about the author…) at the end.
+    let at = P().binder.length
+    while (at > 0 && matterInfo(P().binder[at - 1].matter)?.side === 'back') at--
+    P().binder.splice(at, 0, ...chapters)
     afterBinderChange()
     openScene(chapters[0].scenes[0].id, 0)
   })

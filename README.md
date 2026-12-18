@@ -101,8 +101,15 @@ anyway**.
   book shows in all of them; each book can still keep lists of its own.
   *Start the next book* makes book two with the same page setup and the shared
   lists. *Copy from a book* copies lists, entries and cases from any book once.
-- **Import**: Book Writer v1 files (`.book.json`) open as new books; `.txt`,
-  `.md` and `.html` drafts are added as chapters.
+- **Import**: Book Writer v1 files (`.book.json`) open as new books; Word
+  (`.docx`), `.txt`, `.md` and `.html` drafts are added as chapters, before
+  any back matter. From Word: Heading 1 (or a "Chapter 12" line when there
+  are no headings) starts a chapter, a line like `* * *` or `#` starts a
+  scene, Heading 2 becomes a section heading, Quote styles a block quote;
+  bold, italic, underline, strikethrough, small caps, line breaks, page
+  breaks and alignment are kept; tracked deletions are dropped. The title,
+  tables, images and comments are left out. A Galleywright Word export
+  reads back with its chapter titles, epigraphs and scenes.
 - Works offline. Ten typefaces are bundled.
 
 ## Where books are saved

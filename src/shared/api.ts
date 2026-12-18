@@ -105,7 +105,8 @@ export interface GalleyApi {
   writeCase(c: CaseFile): Promise<void>
   trashCase(id: string): Promise<void>
   showProjectFolder(): Promise<void>
-  importFile(): Promise<{ name: string; text: string } | null>
+  /** A draft to import: text files as text, Word files as bytes. */
+  importFile(): Promise<{ name: string; text?: string; data?: Uint8Array } | null>
   saveExport(defaultName: string, kind: ExportKind, data: Uint8Array | string): Promise<string | null>
   exportPdf(req: PdfRequest): Promise<string | null>
   readScene(id: string): Promise<SceneFile | null>

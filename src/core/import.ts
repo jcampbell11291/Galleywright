@@ -2,6 +2,7 @@
 // Markdown drafts. Runs in the page (needs DOMParser).
 import { DOMParser as PMParser } from 'prosemirror-model'
 import { schema } from '../editor/schema'
+import { docxToHtml } from './docx-import'
 import {
   DEFAULT_SETTINGS,
   DEFAULT_VIEW,
@@ -83,7 +84,7 @@ export function htmlToBook(html: string): { chapters: ChapterEntry[]; scenes: Sc
     const el = n as HTMLElement
     if (el.tagName === 'H1') {
       flush()
-      ch = newChapter(el.textContent?.trim() || 'Untitled chapter')
+      ch = newChapter(el.textContent?.trim() || (el.dataset.untitled ? '' : 'Untitled chapter'))
       chapters.push(ch)
       continue
     }
@@ -139,7 +140,16 @@ export function importV1(raw: unknown): ProjectData {
   return data
 }
 
-/** Any supported file: returns either a whole project (v1 file) or chapters to add. */
+/** Any supported file, text or Word: returns either a whole project (v1 file) or chapters to add. */
+export async function parseImportFile(file: { name: string; text?: string; data?: Uint8Array }): Promise<ReturnType<typeof parseImport>> {
+  if (/\.docx$/i.test(file.name)) {
+    if (!file.data) throw new Error('That Word file couldn’t be read')
+    return htmlToBook(await docxToHtml(file.data))
+  }
+  return parseImport(file.name, file.text ?? '')
+}
+
+/** Any supported text file: returns either a whole project (v1 file) or chapters to add. */
 export function parseImport(name: string, text: string): { project?: ProjectData; chapters?: ChapterEntry[]; scenes?: SceneFile[] } {
   if (/\.json$/i.test(name)) {
     let j: unknown
