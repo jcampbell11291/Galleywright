@@ -1125,6 +1125,27 @@ $('.tools').addEventListener('click', (e) => {
   if (b.dataset.mark) run(toggle(b.dataset.mark as 'strong'))
   else if ('al' in b.dataset) run(setAlign(b.dataset.al as BlockAlign))
 })
+// In a narrow window the tools scroll sideways. A plain mouse wheel scrolls
+// them too, and the faded edge shows which side has more.
+const tools = $('.tools')
+const toolEdges = (): void => {
+  const max = tools.scrollWidth - tools.clientWidth
+  tools.classList.toggle('more-l', tools.scrollLeft > 1)
+  tools.classList.toggle('more-r', tools.scrollLeft < max - 1)
+}
+for (const el of [tools, $('#bar')]) {
+  el.addEventListener('wheel', (e) => {
+    if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY) || el.scrollWidth <= el.clientWidth) return
+    // The tools take the wheel first; the bar only when they can't move.
+    if (el !== tools && tools.contains(e.target as Node) && tools.scrollWidth > tools.clientWidth) return
+    el.scrollLeft += e.deltaY
+    e.preventDefault()
+  }, { passive: false })
+}
+tools.addEventListener('scroll', toolEdges, { passive: true })
+new ResizeObserver(toolEdges).observe(tools)
+// Keyboard focus on a hidden tool brings it into view.
+tools.addEventListener('focusin', (e) => (e.target as HTMLElement).scrollIntoView({ block: 'nearest', inline: 'nearest' }))
 $<HTMLSelectElement>('#blk').addEventListener('change', (e) => run(setBlock((e.target as HTMLSelectElement).value as BlockKind)))
 $('#ipb').onclick = (): void => run(insertPageBreak)
 
