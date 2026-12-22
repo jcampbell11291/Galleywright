@@ -756,7 +756,7 @@ function makePane(at: HTMLElement, label: string, scene: () => string): EditorVi
   const v: EditorView = new EditorView(at, {
     state: EditorState.create({ schema }),
     editable: () => !locked(scene()),
-    attributes: { spellcheck: 'false', lang: 'en', 'aria-label': label },
+    attributes: { spellcheck: 'false', lang: 'en', role: 'textbox', 'aria-multiline': 'true', 'aria-label': label },
     // The text goes out, and comes in, as it reads now: without tracked changes in it.
     transformCopied: plainSlice,
     transformPasted: plainSlice,
@@ -1645,13 +1645,15 @@ function renderTree(): void {
   const nums = numbers()
   const parts = partsOf(P().binder)
   const wordsIn = (c: ChapterEntry): number => c.scenes.reduce((a, s) => a + sceneWords(data!.scenes[s.id]), 0)
+  // The rows are made anew: keep the keyboard on the one it was on.
+  const at = document.activeElement?.closest<HTMLElement>('#tree .row')
   $('#tree').innerHTML = P()
     .binder.map((c, ci) => {
       if (isPart(c)) {
         const isOpen = open[c.id] !== false
         const words = P().binder.slice(ci, partEnd(P().binder, ci)).reduce((a, x) => a + wordsIn(x), 0)
         const name = partName(nums.get(c.id)!, c.title, S().partLabel)
-        return `<li><div class="row ch part" draggable="true" data-c="${esc(c.id)}" tabindex="0"><button class="tw" data-tw="${esc(c.id)}" aria-label="${isOpen ? 'Hide' : 'Show'} chapters">${isOpen ? '▾' : '▸'}</button><span class="nm">${esc(name)}</span><span class="wc">${words.toLocaleString()}</span><button class="del" data-del-c="${esc(c.id)}" title="Remove part (its chapters stay)" aria-label="Remove part">×</button></div></li>`
+        return `<li role="none"><div class="row ch part" role="treeitem" aria-level="1" aria-expanded="${isOpen}" draggable="true" data-c="${esc(c.id)}" tabindex="0"><button class="tw" data-tw="${esc(c.id)}" aria-label="${isOpen ? 'Hide' : 'Show'} chapters">${isOpen ? '▾' : '▸'}</button><span class="nm">${esc(name)}</span><span class="wc">${words.toLocaleString()}</span><button class="del" data-del-c="${esc(c.id)}" title="Remove part (its chapters stay)" aria-label="Remove part">×</button></div></li>`
       }
       const part = parts.get(c.id)
       if (part && open[part.id] === false) return ''
@@ -1661,12 +1663,12 @@ function renderTree(): void {
       const mi = matterInfo(c.matter)
       const name = (mi?.plain ? '' : c.title.trim()) || mi?.label || (c.kind === 'chapter' ? 'Untitled chapter' : 'Untitled section')
       return (
-        `<li${part ? ' class="inpart"' : ''}><div class="row ch" draggable="true" data-c="${esc(c.id)}" tabindex="0"><button class="tw" data-tw="${esc(c.id)}" aria-label="${isOpen ? 'Hide' : 'Show'} scenes">${isOpen ? '▾' : '▸'}</button><span class="nm">${esc(num + name)}</span><span class="wc">${words.toLocaleString()}</span><button class="del" data-del-c="${esc(c.id)}" title="Delete chapter" aria-label="Delete chapter">×</button></div>` +
+        `<li role="none"${part ? ' class="inpart"' : ''}><div class="row ch" role="treeitem" aria-level="${part ? 2 : 1}" aria-expanded="${isOpen}" draggable="true" data-c="${esc(c.id)}" tabindex="0"><button class="tw" data-tw="${esc(c.id)}" aria-label="${isOpen ? 'Hide' : 'Show'} scenes">${isOpen ? '▾' : '▸'}</button><span class="nm">${esc(num + name)}</span><span class="wc">${words.toLocaleString()}</span><button class="del" data-del-c="${esc(c.id)}" title="Delete chapter" aria-label="Delete chapter">×</button></div>` +
         (isOpen
           ? c.scenes
               .map(
                 (s, si) =>
-                  `<div class="row scn${data!.scenes[s.id]?.status === 'outline' ? ' todo' : ''}" draggable="true" data-c="${esc(c.id)}" data-s="${esc(s.id)}" tabindex="0">${labelDot(s.id)}<span class="nm">${esc(sceneLabel(data!.scenes[s.id], si))}</span><span class="wc">${sceneWords(data!.scenes[s.id]).toLocaleString()}</span><button class="del" data-del-s="${esc(s.id)}" title="Delete scene" aria-label="Delete scene">×</button></div>`
+                  `<div class="row scn${data!.scenes[s.id]?.status === 'outline' ? ' todo' : ''}" role="treeitem" aria-level="${part ? 3 : 2}" draggable="true" data-c="${esc(c.id)}" data-s="${esc(s.id)}" tabindex="0">${labelDot(s.id)}<span class="nm">${esc(sceneLabel(data!.scenes[s.id], si))}</span><span class="wc">${sceneWords(data!.scenes[s.id]).toLocaleString()}</span><button class="del" data-del-s="${esc(s.id)}" title="Delete scene" aria-label="Delete scene">×</button></div>`
               )
               .join('')
           : '') +
@@ -1676,12 +1678,14 @@ function renderTree(): void {
     .join('')
   treeCur()
   syncSecond()
+  if (at) focusRow(at.dataset.c!, at.dataset.s || null)
 }
 function treeCur(): void {
-  $$('#tree .row.cur').forEach((r) => r.classList.remove('cur'))
+  $$('#tree .row').forEach((r) => (r.classList.remove('cur'), r.setAttribute('aria-selected', 'false')))
   const row =
     (!chapterView && document.querySelector(`#tree .row.scn[data-s="${cssq(cur.scene)}"]`)) || document.querySelector(`#tree .row.ch[data-c="${cssq(cur.chapter)}"]`) || document.querySelector(`#tree .row.part[data-c="${cssq(partsOf(P().binder).get(cur.chapter)?.id || '')}"]`)
   row?.classList.add('cur')
+  row?.setAttribute('aria-selected', 'true')
 }
 $('#tree').addEventListener('click', (e) => {
   const t = e.target as HTMLElement
@@ -1793,10 +1797,62 @@ $('#chv').addEventListener('dblclick', (e) => {
   openScene(el.dataset.s!, +el.dataset.i!)
   view.focus()
 })
-$('#tree').addEventListener('keydown', (e) => {
+$('#tree').addEventListener('keydown', (ev) => {
+  const e = ev as KeyboardEvent
   const t = e.target as HTMLElement
-  if ((e as KeyboardEvent).key === 'Enter' && t.classList.contains('row')) t.click()
+  if (!t.classList.contains('row')) return
+  const rows = $$('#tree .row')
+  const at = rows.indexOf(t)
+  const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0
+  if (e.key === 'Enter') t.click()
+  else if (step && e.altKey && e.shiftKey) moveByKey(t, step)
+  else if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+  else if (step) rows[at + step]?.focus()
+  else if (e.key === 'Home') rows[0].focus()
+  else if (e.key === 'End') rows.at(-1)!.focus()
+  else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !t.dataset.s) {
+    open[t.dataset.c!] = e.key === 'ArrowRight'
+    renderTree()
+    focusRow(t.dataset.c!, null)
+  } else if (e.key === 'ArrowLeft') focusRow(t.dataset.c!, null)
+  else return
+  e.preventDefault()
 })
+const treeRow = (c: string, s: string | null): HTMLElement | null => document.querySelector(s ? `#tree .row.scn[data-s="${cssq(s)}"]` : `#tree .row.ch[data-c="${cssq(c)}"]`)
+const focusRow = (c: string, s: string | null): void => treeRow(c, s)?.focus()
+
+/** Alt+Shift+Up or Down on a row: the same moves as dragging it, one place at a time. */
+function moveByKey(row: HTMLElement, step: number): void {
+  const c = row.dataset.c!
+  const s = row.dataset.s || null
+  const B = P().binder
+  let to: HTMLElement | null = null
+  let k: 'before' | 'after' | 'into' = step < 0 ? 'before' : 'after'
+  if (s) {
+    const own = chapterOf(c)!.scenes
+    const beside = own[own.findIndex((x) => x.id === s) + step]
+    if (beside) to = treeRow(c, beside.id)
+    else {
+      // Past the first or last scene: on into the chapter before or after.
+      const chapters = B.filter((x) => !isPart(x))
+      const next = chapters[chapters.findIndex((x) => x.id === c) + step]
+      const first = step > 0 ? next?.scenes[0] : undefined
+      to = next ? ((first && treeRow(next.id, first.id)) ?? treeRow(next.id, null)) : null
+      k = first && to?.dataset.s ? 'before' : 'into'
+    }
+  } else {
+    const i = B.findIndex((x) => x.id === c)
+    const inPart = partsOf(B)
+    // A part moves with its chapters, past another part or a chapter that is in none.
+    const next = isPart(B[i])
+      ? step > 0
+        ? B[partEnd(B, i)]
+        : B[i - 1] && (inPart.get(B[i - 1].id) ?? B[i - 1])
+      : B[i + step]
+    to = next ? treeRow(next.id, null) : null
+  }
+  if (to) void structural(s ? 'move scene' : 'move chapter', () => moveInBinder({ c, s }, to, k)).then(() => focusRow(c, s))
+}
 
 // Drag and drop. The binder is replaced wholesale, so one undo restores it.
 let drag: { c: string; s: string | null } | null = null
@@ -2599,7 +2655,7 @@ function renderCaseForm(): void {
   if (!c) return
   $<HTMLInputElement>('#ctitle2').value = c.title
   const people = Object.values(data!.entries).sort((a, b) => a.name.localeCompare(b.name))
-  const ta = (f: string, v: string, rows = 3): string => `<textarea data-f="${f}" rows="${rows}">${esc(v)}</textarea>`
+  const ta = (f: string, v: string, rows = 3, label = ''): string => `<textarea data-f="${f}"${label && ` aria-label="${label}"`} rows="${rows}">${esc(v)}</textarea>`
   const inp = (f: string, v: string, ph = ''): string => `<input type="text" data-f="${f}" value="${esc(v)}" placeholder="${esc(ph)}">`
   const x = (sec: string, i: number): string => `<button class="x" data-rm="${sec}" data-i="${i}" title="Remove" aria-label="Remove">×</button>`
   const sec = (key: string, title: string, add: string, head: string, rows: string): string =>
@@ -2607,7 +2663,7 @@ function renderCaseForm(): void {
   const sus = c.suspects
     .map(
       (r, i) =>
-        `<div class="crow2 r-sus" data-sec="suspects" data-i="${i}"><select data-f="entry" aria-label="Character from the glossary">${opt('', r.entry, 'Not in glossary')}${people.map((p) => opt(p.id, r.entry, p.name)).join('')}</select>${inp('name', r.name, 'Name')}${inp('motive', r.motive, 'Motive')}<select data-f="status">${['suspect', 'cleared', 'culprit'].map((v) => opt(v, r.status)).join('')}</select>${x('suspects', i)}<div class="sub">${inp('alibi', r.alibi, 'Alibi')}</div></div>`
+        `<div class="crow2 r-sus" data-sec="suspects" data-i="${i}"><select data-f="entry" aria-label="Character from the glossary">${opt('', r.entry, 'Not in glossary')}${people.map((p) => opt(p.id, r.entry, p.name)).join('')}</select>${inp('name', r.name, 'Name')}${inp('motive', r.motive, 'Motive')}<select data-f="status" aria-label="Status">${['suspect', 'cleared', 'culprit'].map((v) => opt(v, r.status)).join('')}</select>${x('suspects', i)}<div class="sub">${inp('alibi', r.alibi, 'Alibi')}</div></div>`
     )
     .join('')
   const ev = c.evidence
@@ -2621,7 +2677,7 @@ function renderCaseForm(): void {
       const p = sceneOrder(r.planted)
       const v = sceneOrder(r.revealed)
       const warn = r.planted && r.revealed && v < p ? '<div class="warn">Revealed before it is planted.</div>' : r.revealed && !r.planted ? '<div class="warn">Revealed but never planted: readers can’t play fair.</div>' : ''
-      return `<div class="crow2 r-clue" data-sec="clues" data-i="${i}">${inp('text', r.text, 'The clue')}<select data-f="kind">${opt('clue', r.kind, 'Clue')}${opt('red herring', r.kind, 'Red herring')}</select><select data-f="planted" aria-label="Scene where it is planted">${sceneOptions(r.planted)}</select><select data-f="revealed" aria-label="Scene where it pays off">${sceneOptions(r.revealed)}</select>${x('clues', i)}${warn}</div>`
+      return `<div class="crow2 r-clue" data-sec="clues" data-i="${i}">${inp('text', r.text, 'The clue')}<select data-f="kind" aria-label="Kind of clue">${opt('clue', r.kind, 'Clue')}${opt('red herring', r.kind, 'Red herring')}</select><select data-f="planted" aria-label="Scene where it is planted">${sceneOptions(r.planted)}</select><select data-f="revealed" aria-label="Scene where it pays off">${sceneOptions(r.revealed)}</select>${x('clues', i)}${warn}</div>`
     })
     .join('')
   const qs = c.questions
@@ -2644,7 +2700,7 @@ function renderCaseForm(): void {
     sec('questions', 'Open questions', 'Question', '', qs) +
     sec('timeline', 'Timeline', 'Event', '<div class="colh r-tl"><span>When</span><span>What</span><span>Scene</span></div>', tl) +
     `<div class="csec"><div class="sh"><h3>On the story timeline</h3><button data-tlcase>+ Timeline event</button></div><div id="casetl" class="mentions"></div></div>` +
-    `<div class="csec"><h3>Notes</h3><div class="cgrid" data-sec=""><label class="full">${ta('notes', c.notes, 8)}</label></div></div>`
+    `<div class="csec"><h3>Notes</h3><div class="cgrid" data-sec=""><label class="full">${ta('notes', c.notes, 8, 'Notes')}</label></div></div>`
   renderCaseEvents()
 }
 function caseChanged(): void {
@@ -3301,9 +3357,41 @@ $('#vwrite').onclick = (): void => (closeSecond(), setMode('write'), projectChan
 $('#vboth').onclick = (): void => (closeSecond(), setMode('both'), projectChanged())
 $('#vpages').onclick = (): void => (closeSecond(), setMode('pages'), projectChanged())
 $('#bbinder').onclick = (): void => (setBinder(!P().view.binder), projectChanged())
+/** The button each panel was opened from with the keyboard, to go back to. */
+const openedFrom = new Map<string, HTMLElement>()
 const panel = (id: string, on: boolean): void => {
-  $('#' + id).classList.toggle('open', on)
+  const p = $('#' + id)
+  const was = p.classList.contains('open')
+  const at = document.activeElement as HTMLElement | null
+  const inside = p.contains(at)
+  p.classList.toggle('open', on)
+  // The panels come last on the page. For someone using the keyboard, go into
+  // the one just opened, and back to the button when it closes.
+  if (on && !was && at?.matches('button:focus-visible')) {
+    openedFrom.set(id, at)
+    p.querySelector<HTMLElement>('.hd2 button')?.focus()
+  } else if (!on && was) {
+    if (inside) openedFrom.get(id)?.focus()
+    openedFrom.delete(id)
+  }
 }
+/** F6 and Shift+F6, as in other Windows programs: on to the next part of the window. */
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'F6' || e.ctrlKey || e.altKey || e.metaKey || document.querySelector('dialog[open]')) return
+  e.preventDefault()
+  const stops: { area: HTMLElement; at: HTMLElement | null }[] = [
+    { area: $('#bar'), at: $('#bbinder') },
+    { area: $('.binder'), at: document.querySelector<HTMLElement>('#tree .row.cur') ?? document.querySelector<HTMLElement>('#tree .row') },
+    { area: $('.writer'), at: document.querySelector<HTMLElement>('#ed .ProseMirror[contenteditable=true]') },
+    { area: $('.writer2'), at: document.querySelector<HTMLElement>('#ed2 .ProseMirror') },
+    { area: $('.desk'), at: $('#lsingle') },
+    { area: $('#plan'), at: document.querySelector<HTMLElement>('#plan button') },
+    ...$$('.setup.open').map((p) => ({ area: p, at: p.querySelector<HTMLElement>('button, input, select') }))
+  ].filter((s) => s.at?.checkVisibility({ visibilityProperty: true }))
+  if (!stops.length) return
+  const i = stops.findIndex((s) => s.area.contains(document.activeElement))
+  stops[i < 0 ? 0 : (i + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].at!.focus()
+})
 const closePanels = (): void => {
   ;['setup', 'filep', 'casep', 'tlp', 'snapp', 'msp', 'aip', 'serp', 'boxp', 'goalp'].forEach((p) => panel(p, false))
   if (!refPinned()) panel('refp', false)
@@ -3696,15 +3784,10 @@ $('#msgo').onclick = (): void => void exportManuscript()
 /* ---------- Claude Desktop ---------- */
 
 async function connectClaude(): Promise<void> {
-  const r = await api.connectClaude().catch((e) => void fail('Couldn’t prepare the Claude Desktop extension')(e))
-  if (!r) return
-  if (r.ok)
-    return void ask(
-      'Claude Desktop should now show “Galleywright” with an Install button. Install it, then start a chat in Claude Desktop and ask about your book, for example “Read chapter 2 and add margin comments on continuity.”\n\nClaude works on the book you last opened here. Every scene it changes gets a snapshot first (Book → Snapshots), and its changes appear here as you write.',
-      'OK'
-    )
+  const file = await api.saveClaudeExtension().catch((e) => (fail('Couldn’t save the Claude Desktop extension')(e), null))
+  if (!file) return
   await ask(
-    `Claude Desktop didn’t open the extension (${r.message}). If Claude Desktop is installed, open its Settings → Extensions → Advanced settings → Install Extension…, and choose this file:\n\n${r.file}\n\nThe folder with the file is open now.`,
+    `The extension is saved as:\n\n${file}\n\nTo add it, open Claude Desktop, then Settings → Extensions → Advanced settings → Install extension…, and choose that file. If an earlier Galleywright extension is there, this one replaces it.\n\nThen start a chat and ask about your book, for example “Read chapter 2 and add margin comments on continuity.” Claude works on the book you last opened here. Every scene it changes gets a snapshot first (Book → Snapshots), and its changes appear here as you write.`,
     'OK'
   )
 }
@@ -4565,7 +4648,7 @@ function syncPdfOptions(): void {
   $('#xpdftw').hidden = !o.large
   $('#xpdfn').textContent =
     (o.pdfx
-      ? 'PDF/X-1a:2001 in gray only, for a black and white interior. Galleywright checks the file, but ask the print shop to preflight it too.'
+      ? 'Experimental: no print shop has checked a file made this way yet. It is PDF/X-1a:2001 in gray only, for a black and white interior. Ask the print shop to preflight it before you order, or send the ordinary PDF.'
       : 'The PDF is page for page as the preview shows it, in pure black, with every font embedded.') +
     (o.large ? ' Large print sets the whole book again: ragged right, no hyphens, and nothing smaller than the text. The book itself stays as it is.' : '')
 }
@@ -5272,7 +5355,7 @@ if (api.testMode) (window as unknown as Record<string, unknown>).__galleyTest = 
   compareSnap,
   restoreSnap,
   exportManuscript,
-  connectClaude: () => api.connectClaude(),
+  saveClaudeExtension: () => api.saveClaudeExtension(),
   series: () => series,
   startSeries: (title: string) => startSeries(title),
   joinSeries,

@@ -66,10 +66,10 @@
  <aside class="binder" aria-label="Chapters and scenes">
   <button class="goal" id="bgoal" title="Writing goals"><b id="gwords">0</b><small id="gsub">words</small><span class="bar"><i id="gbar"></i></span><small id="gpace" hidden></small></button>
   <h3>Manuscript</h3>
-  <ul id="tree"></ul>
+  <ul id="tree" role="tree" aria-label="Chapters and scenes"></ul>
   <div class="badd"><button id="addpart" title="Start a part of the book, such as Part One, at the open chapter">+ Part</button><button id="addch">+ Chapter</button><button id="addsc">+ Scene</button></div>
   <div class="badd"><select id="addmatter" aria-label="Add front or back matter"></select></div>
-  <p class="note">Drag chapters and scenes to reorder them. Drop a scene on a chapter to move it to the end of that chapter.</p>
+  <p class="note">Drag chapters and scenes to reorder them. Drop a scene on a chapter to move it to the end of that chapter. With the keyboard: Alt+Shift+Up or Down.</p>
   <div class="ghead"><h3>Glossary</h3><button id="addlist" title="Add a list, such as Factions or Supernatural terms">+ List</button></div>
   <input id="gsearch" type="search" placeholder="Find a name" aria-label="Find in glossary">
   <ul id="gloss"></ul>
@@ -169,7 +169,7 @@
   <div class="xrange" id="xrange" hidden><label class="f v"><span>From</span><select id="xfrom"></select></label><label class="f v"><span>To</span><select id="xto"></select></label></div>
   <p class="note" id="xwhat"></p>
   <div class="badd"><button id="xpdf" class="pri">PDF</button><button id="xdocx">Word (.docx)</button><button id="xtxt">Plain text</button><button id="xepub">Ebook (.epub)</button></div>
-  <label class="f v"><span>PDF for</span><select id="xpdfk"><option value="">Reading, KDP and most printers</option><option value="x">A print shop: PDF/X-1a, black and white</option></select></label>
+  <label class="f v"><span>PDF for</span><select id="xpdfk"><option value="">Reading, KDP and most printers</option><option value="x">A print shop: PDF/X-1a, black and white (experimental)</option></select></label>
   <label class="f v"><span>PDF edition</span><select id="xpdfe"><option value="0">As set up</option><option value="16">Large print, 16 pt</option><option value="18">Large print, 18 pt</option></select></label>
   <label class="f v" id="xpdftw" hidden><span>Large print page size</span><select id="xpdft"></select></label>
   <p class="note" id="xpdfn"></p>
