@@ -333,6 +333,21 @@ describe('the stdio server', () => {
     expect(bad.result.isError).toBe(true)
     p.kill()
   })
+  it.skipIf(!existsSync(server))('names an argument a tool doesn’t know, and changes nothing', async () => {
+    const { p, call, init } = session(process.execPath, [server], { GALLEY_BOOK: dir })
+    await init('claude-ai')
+    const tools = (await call('tools/list', {})).result.tools as { name: string; inputSchema: { properties?: object; additionalProperties?: unknown } }[]
+    for (const t of tools) expect([t.name, t.inputSchema.additionalProperties]).toEqual([t.name, t.name === 'list_books' ? undefined : false])
+    const run = async (name: string, args: object): Promise<{ isError?: boolean; content: { text: string }[] }> => (await call('tools/call', { name, arguments: args, _meta: { progressToken: 1 } })).result
+    expect((await run('create_case', { title: 'Arc' })).isError).toBeFalsy()
+    const bad = await run('update_case', { case: 'Arc', notes: 'x', made_up_field: 'y' })
+    expect(bad.isError).toBe(true)
+    expect(bad.content[0].text).toMatch(/Unknown field “made_up_field”.*Nothing was changed.*append_notes/)
+    expect(Object.values((await readProjectFolder(dir)).cases)[0].notes).toBe('')
+    expect((await run('update_case', { case: 'Arc', add: { suspect: [{ name: 'Nowak' }] } })).content[0].text).toContain('Unknown field “suspect”')
+    expect((await run('list_books', { random_string: 'x' })).isError).toBeFalsy()
+    p.kill()
+  })
   it.skipIf(!existsSync(server))('takes --book, names the assistant after its app, and quits when the app closes the pipe', async () => {
     const { p, call, init, exited } = session(process.execPath, [server, '--book', dir], { GALLEY_BOOK: '' })
     await init('gemini-cli-mcp-client')

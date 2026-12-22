@@ -82,9 +82,18 @@ describe('case files', () => {
     expect(c.evidence).toEqual([])
     expect(c.suspects).toHaveLength(1)
     expect(await B.trashList({})).toContain('evidence of “Key Bridge”')
-    await B.restoreFromTrash({ item: 'Ledger' })
+    expect(await B.restoreFromTrash({ item: 'Ledger' })).toContain('Added at the end of the evidence list of “Key Bridge”')
     expect(Object.values((await read()).cases)[0].evidence).toEqual([row])
     expect(trash()).toEqual([])
+  })
+  it('refuse row fields that would not be saved', async () => {
+    await B.createCase({ title: 'Key Bridge', add: { suspects: [{ name: 'Nowak' }] } })
+    const before = (await read()).cases
+    const id = Object.values(before)[0].suspects[0].id
+    await expect(B.updateCase({ case: 'Key Bridge', add: { suspects: [{ name: 'Tanner', age: '40' }] } })).rejects.toThrow(/Unknown field “age”.*name, motive, alibi, status\./)
+    await expect(B.updateCase({ case: 'Key Bridge', update: [{ row: id, fields: { status: 'guilty' } }] })).rejects.toThrow(/one of: suspect, cleared, culprit/)
+    await expect(B.updateCase({ case: 'Key Bridge', add: { timeline: [{ when: 1942 }] } })).rejects.toThrow(/must be text/)
+    expect((await read()).cases).toEqual(before)
   })
   it('read without blank fields', async () => {
     await B.createCase({ title: 'Key Bridge', add: { evidence: [{ item: 'Ledger', scene: '1.1' }], timeline: [{ when: 'Tuesday', what: 'Found' }] } })
@@ -161,6 +170,41 @@ describe('the trash', () => {
     expect(after.cases[c.id]).toMatchObject({ series: true, questions: [{ id: 'q1' }] })
     expect(readdirSync(path.join(sdir, 'research'))).toContain(ids.hawk + '.json')
     expect(trash(sdir)).toEqual([])
+  })
+})
+
+describe('a series shared by two books', () => {
+  it('gets back what one book trashed, unharmed, from the other', async () => {
+    const two = path.join(path.dirname(dir), 'Two.galley')
+    const sdir = path.join(path.dirname(dir), 'S.series')
+    await createSeriesFolder(sdir, 'S')
+    const list = (await read()).project.glossaries[0]
+    const d2 = newProject('Two')
+    d2.project.glossaries[0] = { ...list }
+    await createProjectFolder(two, d2)
+    for (const [i, book] of [dir, two].entries()) {
+      const o = await readProjectFolder(book)
+      o.project.series = { path: relPath(book, sdir), number: i + 1 }
+      o.project.glossaries.find((g) => g.id === list.id)!.series = true
+      await writeProject(book, o.project)
+    }
+    // The case was the first book's own and then shared, which leaves an old copy in that book's trash.
+    await B.createCase({ title: 'Arc', notes: 'Old.' })
+    const c = Object.values((await read()).cases)[0]
+    await writeCase(dir, { ...c, notes: 'First.', series: true })
+    process.env.GALLEY_BOOK = path.dirname(dir)
+    for (const book of ['Book', 'Two']) await B.createEvent({ book, title: 'Met', scenes: ['1.1'], cases: ['Arc'], entries: ['Hawk'] })
+    const before = [await read(), await readProjectFolder(two)]
+
+    await B.moveToTrash({ book: 'Two', kind: 'entry', item: 'Hawk' })
+    await B.moveToTrash({ book: 'Two', kind: 'case', item: 'Arc' })
+    expect(await B.listTimeline({ book: 'Book' })).not.toMatch(/Arc|Hawk/)
+    expect((await B.trashList({ book: 'Book' })).match(/^- /gm)).toHaveLength(2)
+    for (const item of ['Hawk', 'case-' + c.id]) await B.restoreFromTrash({ book: 'Book', item })
+    const after = [await read(), await readProjectFolder(two)]
+    for (const i of [0, 1]) for (const k of ['entries', 'cases', 'events'] as const) expect(after[i][k]).toEqual(before[i][k])
+    expect(after[1].cases[c.id].notes).toBe('First.')
+    for (const book of ['Book', 'Two']) expect(await B.listTimeline({ book })).toMatch(/cases: Arc.*with: Hawk/)
   })
 })
 
