@@ -164,8 +164,8 @@ export function makeServer(): McpServer {
     'update_chapter',
     {
       title: 'Change a chapter’s heading',
-      description: 'Change a chapter’s title, its time and place line (slug) or its running head (the words at the top of its printed pages; empty = the chapter title). Fields left out stay as they are. Does not touch the text. numbered: true has the app number the chapter, and takes a number typed in the title (“Chapter 8”) out of it; that changes how the chapter opening prints, so ask the writer first.',
-      inputSchema: { chapter: chapterRef, title: z.string().optional(), slug: z.string().optional().describe('Time and place line, e.g. "Foggy Bottom · Tuesday · 11:42 p.m."; empty to clear.'), head: z.string().optional().describe('Running head; empty for the default.'), numbered: z.boolean().optional().describe('Whether the app gives the chapter a number.'), book },
+      description: 'Change a chapter’s title, its time and place line (slug) or its running head (the words at the top of its printed pages; empty = the chapter title). Fields left out stay as they are. Does not touch the text. numbered switches the chapter between numbered and unnumbered, like the Numbered box in the app: true has the app number the chapter, and takes a number typed in the title (“Chapter 8”) out of it; that changes how the chapter opening prints, so ask the writer first.',
+      inputSchema: { chapter: chapterRef, title: z.string().optional(), slug: z.string().optional().describe('Time and place line, e.g. "Foggy Bottom · Tuesday · 11:42 p.m."; empty to clear.'), head: z.string().optional().describe('Running head; empty for the default.'), numbered: z.boolean().optional().describe('true = numbered by the app, false = unnumbered. With no title, a numbered chapter is called “Chapter 8” wherever its title shows.'), book },
       annotations: WR
     },
     run(B.updateChapter)
@@ -325,7 +325,7 @@ export function makeServer(): McpServer {
     'list_timeline',
     {
       title: 'Story timeline',
-      description: 'Events in the order they happen in the story (not reading order), then the events that have no date in a list of their own, with their scenes, cases and glossary entries. Use it to check continuity: alibis, travel times, what a character could know when.',
+      description: 'Events in the order they happen in the story (not reading order), then the events that have no date in a list of their own, with their scenes, cases, glossary entries and full notes. Use it to check continuity: alibis, travel times, what a character could know when.',
       inputSchema: { case: z.string().optional().describe('Only events of this case.'), entry: z.string().optional().describe('Only events involving this glossary entry.'), book },
       annotations: RO
     },

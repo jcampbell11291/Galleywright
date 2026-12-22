@@ -80,7 +80,7 @@ describe('notes', () => {
     const aboutAt = blocks.findIndex((b) => b.tagName === 'H1' && b.dataset.matter === 'about')
     expect(notesAt).toBeGreaterThan(0)
     expect(notesAt).toBeLessThan(aboutAt)
-    expect(blocks.slice(notesAt + 1, aboutAt).map((b) => b.textContent)).toEqual([`Chapter 1: ${d.project.binder[1].title}`, '1 Folger Library, MS V.a.89.', '2 She had seen the real one in 2019.', 'Chapter 2: The Bridge Toll', '1 Interview tape 4, 11:42 p.m.'])
+    expect(blocks.slice(notesAt + 1, aboutAt).map((b) => b.textContent)).toEqual(['Chapter 1', '1 Folger Library, MS V.a.89.', '2 She had seen the real one in 2019.', 'Chapter 2: The Bridge Toll', '1 Interview tape 4, 11:42 p.m.'])
     const lines = blocks.filter((b) => b.classList.contains('toce')).map((b) => b.dataset.ch)
     expect(lines.indexOf(NOTES_ID)).toBe(lines.length - 2)
   })

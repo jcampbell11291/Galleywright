@@ -17,6 +17,8 @@ export interface PlanHost {
   binderChanged(): void
   openScene(id: string): void
   chapterName(ch: ChapterEntry): string
+  /** A chapter's title, unless it only repeats its number. */
+  ownTitle(ch: ChapterEntry): string
   /** Names for the point-of-view list: the glossary's characters. */
   povNames(): string[]
   esc(s: string): string
@@ -113,7 +115,7 @@ export function initPlan(host: PlanHost) {
             )
           })
           .join('')
-        return `<section class="pch" data-c="${esc(ch.id)}"><h3>${esc(host.chapterName(ch))}${ch.title.trim() && ch.kind === 'chapter' ? ` · ${esc(ch.title.trim())}` : ''}</h3><div class="cards" data-c="${esc(ch.id)}">${cards}</div></section>`
+        return `<section class="pch" data-c="${esc(ch.id)}"><h3>${esc(host.chapterName(ch))}${host.ownTitle(ch) && ch.kind === 'chapter' ? ` · ${esc(host.ownTitle(ch))}` : ''}</h3><div class="cards" data-c="${esc(ch.id)}">${cards}</div></section>`
       })
       .join('')
   }
@@ -122,7 +124,7 @@ export function initPlan(host: PlanHost) {
     const rows = entries()
       .map((ch) => {
         if (isPart(ch)) return `<tr class="opart"><td colspan="7">${esc(host.chapterName(ch))}</td></tr>`
-        const head = `<tr class="och"><td colspan="7">${esc(host.chapterName(ch))}${ch.title.trim() && ch.kind === 'chapter' ? ` · ${esc(ch.title.trim())}` : ''}</td></tr>`
+        const head = `<tr class="och"><td colspan="7">${esc(host.chapterName(ch))}${host.ownTitle(ch) && ch.kind === 'chapter' ? ` · ${esc(host.ownTitle(ch))}` : ''}</td></tr>`
         return (
           head +
           ch.scenes
@@ -160,7 +162,7 @@ export function initPlan(host: PlanHost) {
     const n = new Map(cols.map((p) => [p.id, 0]))
     const rows = entries()
       .map((ch) => {
-        const name = `${esc(host.chapterName(ch))}${!isPart(ch) && ch.title.trim() && ch.kind === 'chapter' ? ` · ${esc(ch.title.trim())}` : ''}`
+        const name = `${esc(host.chapterName(ch))}${!isPart(ch) && host.ownTitle(ch) && ch.kind === 'chapter' ? ` · ${esc(host.ownTitle(ch))}` : ''}`
         const head = `<tr class="${isPart(ch) ? 'opart' : 'och'}"><td colspan="${cols.length + 2}"><span>${name}</span></td></tr>`
         if (isPart(ch)) return head
         return (

@@ -16,8 +16,9 @@ import { createProjectFolder, listSnapshots, readSnapshot, trashSnapshot, writeS
 const tmp = (): string => mkdtempSync(path.join(tmpdir(), 'galley-feat-'))
 
 describe('running heads', () => {
-  it('uses the chapter’s own head, then its title, then the book title', () => {
+  it('uses the chapter’s own head, then its title, then its number, then the book title', () => {
     expect(chapterHead({ title: '', head: '' }, 'Chain of Custody')).toBe('Chain of Custody')
+    expect(chapterHead({ title: '', head: '' }, 'Chain of Custody', 'Chapter 8')).toBe('Chapter 8')
     expect(chapterHead({ title: 'The Raid', head: '' }, 'Chain of Custody')).toBe('The Raid')
     expect(chapterHead({ title: 'A Very Long Chapter Title', head: 'Long Title' }, 'X')).toBe('Long Title')
   })
@@ -35,14 +36,14 @@ describe('running heads', () => {
     p.project.binder[0].head = 'Short'
     expect(migrateProject(JSON.parse(JSON.stringify(p.project))).binder[0].head).toBe('Short')
   })
-  it('puts the book title in the Word header of an untitled chapter', async () => {
+  it('puts the number in the Word header of an untitled chapter', async () => {
     const d = newProject('Chain of Custody', 'J. Campbell')
     d.project.binder[0].title = ''
     d.scenes[d.project.binder[0].scenes[0].id].doc = markupToDoc('Words.')
     const bytes = await buildDocx({ blocks: bookBlocks(d).blocks, settings: d.project.settings, title: d.project.title, author: d.project.author })
     const z = await JSZip.loadAsync(bytes)
     const heads = await Promise.all(Object.keys(z.files).filter((n) => /header\d+\.xml$/.test(n)).map((n) => z.file(n)!.async('string')))
-    expect(heads.some((h) => h.includes('Chain of Custody'))).toBe(true)
+    expect(heads.some((h) => h.includes('Chapter 1'))).toBe(true)
   })
 })
 

@@ -86,7 +86,7 @@ import { AI_APPS, configFor, type AiApp, type AiConnection, type AiOptions } fro
 import { loadFont } from './fonts'
 import { clearImages, getImage, setImage } from '../../layout/images'
 import { parseImportFile } from '../../core/import'
-import { MATTER, isPart, matterIndex, matterInfo, numbering, partEnd, partName, partsOf, setNumbered, typedNumber, type MatterKind } from '../../core/model'
+import { MATTER, defaultTitle, dropRepeats, ownTitle, isPart, matterIndex, matterInfo, numbering, partEnd, partName, partsOf, setNumbered, typedNumber, type MatterKind } from '../../core/model'
 import { markupToDoc } from '../../editor/textops'
 import { isHistoryTransaction } from 'prosemirror-history'
 import { ME, readBrk } from '../../core/track'
@@ -1096,7 +1096,7 @@ function syncSceneHead(): void {
   if (document.activeElement !== cs) cs.value = ch.slug
   const chh = $<HTMLInputElement>('#chead')
   if (document.activeElement !== chh) chh.value = ch.head
-  chh.placeholder = `Running head: ${ch.title.trim() ? 'the chapter title' : `“${P().title}” (the book title)`}. Type to change it for this chapter.`
+  chh.placeholder = `Running head: ${own(ch) ? 'the chapter title' : ch.kind === 'chapter' ? `“${defaultTitle(numbers().get(ch.id)!, S())}”` : `“${P().title}” (the book title)`}. Type to change it for this chapter.`
   $<HTMLInputElement>('#cnum').checked = ch.kind === 'chapter'
   const mi = matterInfo(ch.matter)
   syncChapterImage()
@@ -1105,7 +1105,7 @@ function syncSceneHead(): void {
   const part = isPart(ch)
   chh.hidden = part
   $('.chead').classList.toggle('partp', part)
-  ct.placeholder = part ? 'Part name (optional)' : mi ? (mi.plain ? `${mi.label} (no title is printed)` : mi.label) : 'Chapter title'
+  ct.placeholder = part ? 'Part name (optional)' : mi ? (mi.plain ? `${mi.label} (no title is printed)` : mi.label) : ch.kind === 'chapter' ? titleShown(ch) : 'Chapter title'
   ct.hidden = mi?.kind === 'title'
   $('#mnote').hidden = !mi
   $('#mnote').textContent = mi ? (part && !S().partPage ? PART_QUIET : MATTER_NOTE[mi.kind]) : ''
@@ -1119,6 +1119,11 @@ function syncSceneHead(): void {
 }
 /** Every chapter's and part's number, by id. */
 const numbers = (): Map<string, number> => numbering(P().binder, S().partRestart)
+/** A chapter's title, unless it only repeats its number. */
+const own = (ch: ChapterEntry): string => ownTitle(ch, numbers().get(ch.id))
+/** A chapter's title, or "Chapter 8" for a numbered one without. Never saved, so it follows the chapter's place. */
+const titleShown = (ch: ChapterEntry): string =>
+  own(ch) || (ch.kind === 'chapter' ? `Chapter ${numbers().get(ch.id)}` : matterInfo(ch.matter)?.label || 'Untitled section')
 const PART_QUIET = 'Part: the chapters after it, up to the next part, belong to it. Part pages are turned off in Book setup, so nothing here is printed.'
 const MATTER_NOTE: Record<MatterKind, string> = {
   part: 'Part page: a right-hand page with the part’s number and name. Anything you type below appears under them, such as a quotation. The chapters after it, up to the next part, belong to it.',
@@ -1173,7 +1178,7 @@ $('#cnum').addEventListener('change', (e) => {
   if (!on || !typedNumber(ch.title)) return apply()
   const was = ch.title.trim()
   void structural('number chapter', apply)
-  toast(`The chapter is numbered now, so “${was}” ${ch.title.trim() ? `became “${ch.title.trim()}”` : 'was cleared from its title'}. Ctrl+Z undoes it.`, undoStruct)
+  toast(`The chapter is numbered now, so “${was}” ${ch.title.trim() ? `became “${ch.title.trim()}”` : 'now follows its place in the book'}. Ctrl+Z undoes it.`, undoStruct)
 })
 $('#stitle').addEventListener('input', (e) => {
   const sc = data?.scenes[cur.scene]
@@ -1213,6 +1218,7 @@ const plan = initPlan({
     view?.focus()
   },
   chapterName: (ch) => chapterName(ch),
+  ownTitle: own,
   povNames: characterNames,
   esc,
   toast: (t) => toast(t),
@@ -1242,6 +1248,7 @@ const chapterPlan = initChapterPlan({
   data: () => data,
   currentChapter: () => cur.chapter,
   chapterName: (ch) => chapterName(ch),
+  ownTitle: own,
   planChapters,
   layout: () => schedule(50),
   // A pinned Reference panel steps aside (and stays pinned for next time).
@@ -1667,9 +1674,9 @@ function renderTree(): void {
       if (part && open[part.id] === false) return ''
       const words = wordsIn(c)
       const isOpen = open[c.id] !== false
-      const num = c.kind === 'chapter' ? `${nums.get(c.id)}. ` : ''
+      const num = c.kind === 'chapter' && own(c) ? `${nums.get(c.id)}. ` : ''
       const mi = matterInfo(c.matter)
-      const name = (mi?.plain ? '' : c.title.trim()) || mi?.label || (c.kind === 'chapter' ? 'Untitled chapter' : 'Untitled section')
+      const name = mi?.plain ? mi.label : titleShown(c)
       return (
         `<li role="none"${part ? ' class="inpart"' : ''}><div class="row ch" role="treeitem" aria-level="${part ? 2 : 1}" aria-expanded="${isOpen}" draggable="true" data-c="${esc(c.id)}" tabindex="0"><button class="tw" data-tw="${esc(c.id)}" aria-label="${isOpen ? 'Hide' : 'Show'} scenes">${isOpen ? '▾' : '▸'}</button><span class="nm">${esc(num + name)}</span><span class="wc">${words.toLocaleString()}</span><button class="del" data-del-c="${esc(c.id)}" title="Delete chapter" aria-label="Delete chapter">×</button></div>` +
         (isOpen
@@ -1982,7 +1989,7 @@ function addChapter(): void {
 function addChapterNow(): void {
   if (!data) return
   const idx = P().binder.findIndex((c) => c.id === cur.chapter)
-  const ch = newChapter('New chapter', [])
+  const ch = newChapter('', [])
   ch.scenes.push(addSceneFile())
   P().binder.splice(idx + 1, 0, ch)
   afterBinderChange()
@@ -2103,7 +2110,7 @@ async function deleteChapterNow(cid: string): Promise<boolean> {
   const ok = await ask(
     isPart(ch)
       ? `Remove ${chapterName(ch)}? Its chapters stay in the book.${words ? ` The text on its page (${words.toLocaleString()} words) moves to the book’s trash folder.` : ''}`
-      : `Delete “${ch.title || 'this chapter'}” and its ${ch.scenes.length === 1 ? 'scene' : ch.scenes.length + ' scenes'}${words ? ` (${words.toLocaleString()} words)` : ''}? The scene files move to the book’s trash folder.`,
+      : `Delete “${titleShown(ch)}” and its ${ch.scenes.length === 1 ? 'scene' : ch.scenes.length + ' scenes'}${words ? ` (${words.toLocaleString()} words)` : ''}? The scene files move to the book’s trash folder.`,
     isPart(ch) ? 'Remove' : 'Delete'
   )
   if (ok === null) return false
@@ -2115,7 +2122,7 @@ async function deleteChapterNow(cid: string): Promise<boolean> {
     delete data.scenes[s.id]
   }
   if (!P().binder.length) {
-    const c = newChapter('Chapter title', [])
+    const c = newChapter('', [])
     c.scenes.push(addSceneFile())
     P().binder.push(c)
   }
@@ -2519,7 +2526,7 @@ function renderMentions(): void {
     .map((f) => {
       const si = f.chapter.scenes.findIndex((s) => s.id === f.scene)
       const num = f.chapter.kind === 'chapter' ? nums.get(f.chapter.id) : 0
-      const where = isPart(f.chapter) ? chapterName(f.chapter) : `${num ? num + '. ' : ''}${f.chapter.title || 'Untitled'} · scene ${si + 1}`
+      const where = isPart(f.chapter) ? chapterName(f.chapter) : `${num && own(f.chapter) ? num + '. ' : ''}${titleShown(f.chapter)} · scene ${si + 1}`
       return `<button data-goto="${esc(f.scene)}">${esc(where)}<span>${f.count}×</span></button>`
     })
     .join('')
@@ -2586,7 +2593,7 @@ function sceneOptions(sel: string): string {
     if (isPart(c)) continue
     const num = c.kind === 'chapter' ? nums.get(c.id) : 0
     c.scenes.forEach((s, si) => {
-      const label = `${num ? num + '.' + (si + 1) : '·' + (si + 1)} ${c.title || 'Untitled'} – ${sceneLabel(data!.scenes[s.id], si)}`
+      const label = `${num ? num + '.' + (si + 1) : '·' + (si + 1)} ${titleShown(c)} – ${sceneLabel(data!.scenes[s.id], si)}`
       opts.push(`<option value="${esc(s.id)}"${s.id === sel ? ' selected' : ''}>${esc(label.slice(0, 70))}</option>`)
     })
   }
@@ -2828,7 +2835,7 @@ function sceneLong(id: string): string {
   if (!ch) return 'Deleted scene'
   const i = ch.scenes.findIndex((s) => s.id === id)
   const num = ch.kind === 'chapter' && numbers().get(ch.id)
-  return `${num ? `${sceneRef(id)} ` : ''}${ch.title || 'Untitled'} – ${sceneLabel(data!.scenes[id], i)}`
+  return `${num ? `${sceneRef(id)} ` : ''}${titleShown(ch)} – ${sceneLabel(data!.scenes[id], i)}`
 }
 const fmtDay = (d: string): string => {
   const [y, m, dd] = d.split('-').map(Number)
@@ -4194,7 +4201,7 @@ function load(o: OpenedProject): void {
       dirtyProject = true
     }
   if (!P().binder.length) {
-    const c = newChapter('Chapter title', [])
+    const c = newChapter('', [])
     c.scenes.push(addSceneFile())
     P().binder.push(c)
     dirtyProject = true
@@ -4318,6 +4325,7 @@ async function importDraft(): Promise<void> {
   if (!data) {
     const d = newProject(safeName(f.name.replace(/\.[^.]+$/, '')))
     d.project.binder = r.chapters
+    dropRepeats(r.chapters, false, r.chapters)
     d.scenes = Object.fromEntries(r.scenes!.map((s) => [s.id, s]))
     const o = await api.createProject(d).catch(fail('Couldn’t create the book'))
     if (o) load(o)
@@ -4335,6 +4343,7 @@ async function importDraft(): Promise<void> {
     let at = P().binder.length
     while (at > 0 && matterInfo(P().binder[at - 1].matter)?.side === 'back') at--
     P().binder.splice(at, 0, ...chapters)
+    dropRepeats(P().binder, S().partRestart, chapters)
     afterBinderChange()
     openScene(chapters[0].scenes[0].id, 0)
   })
@@ -4638,7 +4647,7 @@ function chapterName(ch: ChapterEntry): string {
   const part = S().partRestart ? partsOf(P().binder).get(ch.id) : undefined
   return ch.kind === 'chapter' ? `${part ? `Part ${nums.get(part.id)}, ` : ''}Chapter ${nums.get(ch.id)}` : ch.title.trim() || matterInfo(ch.matter)?.label || 'Untitled section'
 }
-const chapterLong = (ch: ChapterEntry): string => (ch.kind === 'chapter' && ch.title.trim() ? `${chapterName(ch)}, “${ch.title.trim()}”` : chapterName(ch))
+const chapterLong = (ch: ChapterEntry): string => (ch.kind === 'chapter' && own(ch) ? `${chapterName(ch)}, “${own(ch)}”` : chapterName(ch))
 function exportScope(): ExportScope {
   const kind = $<HTMLSelectElement>('#xscope').value
   const whole = WHOLE_BOOK

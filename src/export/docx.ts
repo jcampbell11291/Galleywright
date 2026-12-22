@@ -1,7 +1,7 @@
 // Word export: hand-built WordprocessingML, one section per chapter, ported
 // from the v1 page. Reads the same block list as the page preview.
 import JSZip from 'jszip'
-import { chapterLabel, headText, matterInfo, type BookSettings, type MatterKind } from '../core/model'
+import { defaultTitle, openingLabel, headText, matterInfo, type BookSettings, type MatterKind } from '../core/model'
 import { getImage, ratio } from '../layout/images'
 
 type Fmt = { b?: 1; i?: 1; u?: 1; s?: 1; sc?: 1; caps?: 1; sz?: number; spacing?: number; sup?: 1; fn?: string }
@@ -199,10 +199,17 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
   let toc: string[] = []
   const flushToc = (): void => {
     if (!toc.length) return
-    const begin = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \\o "1-1" \\h \\z </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+    const begin = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \\o "1-1" \\f \\h \\z </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>'
     toc.forEach((t, i) => cur.paras.push(para('TOC1', (i === 0 ? begin : '') + run(t) + (i === toc.length - 1 ? '<w:r><w:fldChar w:fldCharType="end"/></w:r>' : ''))))
     toc = []
   }
+  // An untitled chapter is "Chapter 8" in Word's contents and navigation pane. Where its page says
+  // only "8", a hidden entry carries the name instead, if the book has a contents page to list it.
+  const inToc = blocks.some((b) => b.classList.contains('toce'))
+  const untitled = (num: number, shown: string): { ppr: string; tc: string } =>
+    inToc && shown !== defaultTitle(num, S)
+      ? { ppr: '', tc: `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TC "${defaultTitle(num, S)}" \\l 1 </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>` }
+      : { ppr: '<w:outlineLvl w:val="0"/>', tc: '' }
   const sinkTw = Math.round((S.h - S.mt - S.mb) * 72 * (S.sink / 100) * 20)
   for (const b of blocks) {
     const t = b.tagName
@@ -267,14 +274,16 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
             return v
           }
           if (num) {
-            cur.paras.push(para('ChapterNumber', run(String(num)), before() + (titleText ? '' : '<w:outlineLvl w:val="0"/>')))
+            const u = titleText ? { ppr: '', tc: '' } : untitled(num, String(num))
+            cur.paras.push(para('ChapterNumber', u.tc + run(String(num)), before() + u.ppr))
             cur.paras.push(para('ChapterRule', ''))
           }
           if (titleText) cur.paras.push(para('ChapterTitleModern', run(titleText, { caps: 1, spacing: Math.round(S.size * 1.2 * 0.24 * 20) }), before() + (matter === 'toc' ? '<w:outlineLvl w:val="9"/>' : '')))
           if (slug) cur.paras.push(para('ChapterSlug', run(slug, { sc: 1 }), before()))
         } else {
-          const lab = num ? chapterLabel(num, S.chLabel) : ''
-          cur.paras.push(para('ChapterLabel', lab ? run(lab, { sc: 1 }) : '', `<w:spacing w:before="${sinkTw}" w:after="${Math.round(line * 0.6)}"/>`))
+          const lab = num ? openingLabel(num, S.chLabel, titleText) : ''
+          const u = titleText ? { ppr: '', tc: '' } : untitled(num, lab)
+          cur.paras.push(para('ChapterLabel', u.tc + (lab ? run(lab, { sc: 1 }) : ''), `<w:spacing w:before="${sinkTw}" w:after="${Math.round(line * 0.6)}"/>${u.ppr}`))
           if (titleText) cur.paras.push(para('ChapterTitle', run(titleText), matter === 'toc' ? '<w:outlineLvl w:val="9"/>' : ''))
           if (slug) cur.paras.push(para('ChapterSlug', run(slug, { sc: 1 }), '<w:jc w:val="center"/>'))
         }
