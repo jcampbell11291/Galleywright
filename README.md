@@ -182,6 +182,12 @@ anyway**.
   Claude reads in your chats. Every scene Claude changes gets a snapshot of the
   earlier text first, and its changes appear in the open app as they happen
   (Ctrl+Z undoes them). The extension never deletes anything.
+  Claude calls scenes by chapter and scene number: 8.4 is Chapter 8, scene 4,
+  however many parts or front matter pages come before it. Parts are P1, P2…,
+  front matter F1…, back matter B1… and other unnumbered sections U1….
+- **Numbered chapters**: if a chapter's title is a number typed by hand
+  ("Chapter 8"), ticking *Numbered* takes it out of the title so it doesn't
+  print twice.
 - **Other AI apps** (optional): Gemini CLI, LM Studio (local models), VS Code,
   Cursor, Codex CLI and other apps that support MCP can use the same tools.
   Book → *Connect other AI apps…* shows the setup for each, and adds itself to

@@ -11,6 +11,10 @@ import { BOOK_PLAN, newPlan, planWords, type PlanDoc } from '../core/planning'
 import { readPlans, writeAtomic, writePlan } from '../main/store'
 import {
   isPart,
+  chapterRefs,
+  partsOf,
+  setNumbered,
+  typedNumber,
   matterInfo,
   matterIndex,
   numbering,
@@ -182,26 +186,41 @@ async function load(book?: string): Promise<Loaded> {
   return { dir, project: o.project, scenes: o.scenes, entries: o.entries, cases: o.cases, events: o.events || {}, series: o.series ?? null }
 }
 
-/** Position-based reference for each scene, like "3.2" (third chapter in the book, second scene). */
+/** Reference for a scene, like "3.2" (Chapter 3, scene 2) or "F1.1" (see chapterRefs). */
 const refOf = (b: ChapterEntry[], sid: string): string => {
-  for (let c = 0; c < b.length; c++) {
-    const s = b[c].scenes.findIndex((x) => x.id === sid)
-    if (s >= 0) return `${c + 1}.${s + 1}`
-  }
-  return sid
+  const ch = b.find((c) => c.scenes.some((x) => x.id === sid))
+  return ch ? `${chRef(b, ch)}.${ch.scenes.findIndex((x) => x.id === sid) + 1}` : sid
 }
+const chRef = (b: ChapterEntry[], ch: ChapterEntry): string => chapterRefs(b).get(ch.id) ?? ch.id
 
 function chapterName(d: ProjectData, ch: ChapterEntry): string {
-  const n = numbering(d.project.binder, d.project.settings.partRestart).get(ch.id) ?? 0
-  if (isPart(ch)) return partName(n, ch.title, 'num')
-  const label = ch.kind === 'chapter' ? chapterLabel(n, 'num') : matterInfo(ch.matter)?.label ?? 'Unnumbered section'
-  return ch.title.trim() ? `${label}: ${ch.title.trim()}` : label
+  const { binder, settings } = d.project
+  const nums = numbering(binder, settings.partRestart)
+  const n = nums.get(ch.id) ?? 0
+  const title = ch.title.trim()
+  if (isPart(ch)) return partName(n, title, 'num')
+  if (ch.kind !== 'chapter' && !ch.matter && typedNumber(title)) return title
+  // Where numbers restart in each part, "Chapter 1" alone could be any of them.
+  const part = ch.kind === 'chapter' && settings.partRestart ? partsOf(binder).get(ch.id) : undefined
+  const label = ch.kind === 'chapter' ? `${part ? `Part ${nums.get(part.id)}, ` : ''}${chapterLabel(n, 'num')}` : matterInfo(ch.matter)?.label ?? 'Unnumbered section'
+  return title && title !== label ? `${label}: ${title}` : label
 }
+
+/** Where a scene is, in words, so that a wrong target shows: "Chapter 8, scene 4 (A new death) [8.4]". */
+function sceneName(d: ProjectData, scene: SceneFile): string {
+  const b = d.project.binder
+  const ch = b.find((c) => c.scenes.some((x) => x.id === scene.id))
+  if (!ch) return `scene ${scene.id}`
+  return `${chapterName(d, ch)}, scene ${ch.scenes.findIndex((x) => x.id === scene.id) + 1}${scene.title.trim() ? ` (${scene.title.trim()})` : ''} [${refOf(b, scene.id)}]`
+}
+
+const REFS = 'chapters go by number (8), parts are P1, P2…, front matter F1…, back matter B1…, other unnumbered sections U1…'
 
 function findChapter(d: ProjectData, ref: string): ChapterEntry {
   const r = String(ref).trim()
-  const ch = /^\d+$/.test(r) ? d.project.binder[+r - 1] : d.project.binder.find((c) => c.id === r)
-  if (!ch) throw new Error(`No chapter “${ref}”. Use the chapter's position in get_outline (1, 2, 3…) or its id.`)
+  const refs = chapterRefs(d.project.binder)
+  const ch = d.project.binder.find((c) => c.id === r || refs.get(c.id) === r.toUpperCase())
+  if (!ch) throw new Error(`No chapter “${ref}”. Use its reference in get_outline (${REFS}) or its id.`)
   return ch
 }
 
@@ -209,19 +228,42 @@ function findScene(d: ProjectData, ref: string): { ch: ChapterEntry; scene: Scen
   const r = String(ref).trim()
   let ch: ChapterEntry | undefined
   let index = -1
-  const m = /^(\d+)\.(\d+)$/.exec(r)
+  const m = /^([PFBU]?\d+)\.(\d+)$/i.exec(r)
   if (m) {
-    ch = d.project.binder[+m[1] - 1]
+    const refs = chapterRefs(d.project.binder)
+    ch = d.project.binder.find((c) => refs.get(c.id) === m[1].toUpperCase())
     index = +m[2] - 1
-    if (!ch || !ch.scenes[index]) ch = undefined
+    if (!ch?.scenes[index]) ch = undefined
   } else if (ID_RE.test(r)) {
     ch = d.project.binder.find((c) => c.scenes.some((s) => s.id === r))
     index = ch ? ch.scenes.findIndex((s) => s.id === r) : -1
   }
-  if (!ch) throw new Error(`No scene “${ref}”. Use a reference from get_outline, such as 2.1 (chapter 2 in the outline, scene 1), or a scene id.`)
+  if (!ch) throw new Error(`No scene “${ref}”. Use a reference from get_outline, such as 2.1 (Chapter 2, scene 1), or a scene id.`)
   const scene = d.scenes[ch.scenes[index].id]
   if (!scene) throw new Error(`Scene ${ref}’s file couldn’t be read, so it is left alone.`)
   return { ch, scene, index }
+}
+
+/** Where the back matter at the end of the book starts. */
+function bodyEnd(b: ChapterEntry[]): number {
+  let i = b.length
+  while (i > 0 && matterInfo(b[i - 1].matter)?.side === 'back') i--
+  return i
+}
+
+/** Where in the binder something goes that is put after a chapter, or first (0). `moving` is taken out of the binder first. */
+function placeAfter(d: ProjectData, after: number | string, moving?: ChapterEntry): number {
+  const rest = d.project.binder.filter((c) => c !== moving)
+  if (String(after).trim() !== '0') {
+    const to = findChapter(d, String(after))
+    if (to === moving) throw new Error('That is the chapter being moved. Give the one it should follow.')
+    return rest.indexOf(to) + 1
+  }
+  const side = matterInfo(moving?.matter)?.side
+  if (side === 'front' || side === 'back') return 0
+  // A part goes before everything but the front matter; a chapter goes before the first chapter, inside its part.
+  const i = rest.findIndex((c) => (side ? matterInfo(c.matter)?.side !== 'front' : !c.matter))
+  return i < 0 ? bodyEnd(rest) : i
 }
 
 export async function outline(book?: string): Promise<string> {
@@ -232,21 +274,28 @@ export async function outline(book?: string): Promise<string> {
   const bp = plans[BOOK_PLAN]
   if (bp?.summary.trim() || planWords(bp)) lines.push(`Book plan: ${bp!.summary.trim() || '(no summary)'}${planWords(bp) ? ` · planning document ${planWords(bp)} words (read_plan book)` : ''}`, '')
   let total = 0
-  p.binder.forEach((ch, ci) => {
+  const refs = chapterRefs(p.binder)
+  p.binder.forEach((ch) => {
+    const at = refs.get(ch.id)!
     const words = ch.scenes.reduce((a, s) => a + sceneWords(d.scenes[s.id]), 0)
     total += words
-    lines.push(`## ${ci + 1}. ${chapterName(d, ch)}${ch.slug ? ` (${ch.slug})` : ''} · ${words.toLocaleString('en-US')} words · id ${ch.id}`)
+    lines.push(`## ${at}. ${chapterName(d, ch)}${ch.slug ? ` (${ch.slug})` : ''} · ${words.toLocaleString('en-US')} words · id ${ch.id}`)
     const pl = plans[ch.id]
-    if (pl?.summary.trim() || planWords(pl)) lines.push(`  Plan: ${pl!.summary.trim().replace(/\s*\n\s*/g, ' ') || '(no summary)'}${planWords(pl) ? ` · planning document ${planWords(pl)} words (read_plan ${ci + 1})` : ''}`)
+    if (pl?.summary.trim() || planWords(pl)) lines.push(`  Plan: ${pl!.summary.trim().replace(/\s*\n\s*/g, ' ') || '(no summary)'}${planWords(pl) ? ` · planning document ${planWords(pl)} words (read_plan ${at})` : ''}`)
     ch.scenes.forEach((ref, si) => {
       const s = d.scenes[ref.id]
+      // A part's page usually says nothing under its name.
+      if (isPart(ch) && s && !sceneWords(s) && !s.comments.length) return
       const c = s?.comments.length ? ` · ${s.comments.length} comment${s.comments.length === 1 ? '' : 's'}` : ''
       const lab = s?.label ? p.labels?.find((l) => l.id === s.label)?.name : ''
       const plan = [s?.pov ? `POV ${s.pov}` : '', lab ? `label ${lab}` : ''].filter(Boolean).join(' · ')
-      lines.push(`- [${ci + 1}.${si + 1}] ${s ? sceneLabel(s, si) : 'Unreadable scene'} · ${sceneWords(s).toLocaleString('en-US')} words · ${s?.status || ''}${plan ? ' · ' + plan : ''}${c} · id ${ref.id}`)
+      lines.push(`- [${at}.${si + 1}] ${s ? sceneLabel(s, si) : 'Unreadable scene'} · ${sceneWords(s).toLocaleString('en-US')} words · ${s?.status || ''}${plan ? ' · ' + plan : ''}${c} · id ${ref.id}`)
       if (s?.synopsis) lines.push(`  Synopsis: ${s.synopsis.replace(/\s*\n\s*/g, ' ')}`)
     })
   })
+  const byHand = p.binder.filter((c) => c.kind === 'unnumbered' && !c.matter && typedNumber(c.title))
+  if (byHand.length)
+    lines.push('', `${byHand.length === 1 ? 'One chapter has its number' : `${byHand.length} chapters have their numbers`} typed in the title instead of counted by the app. References follow the typed numbers. If the writer wants the app to number them, update_chapter with numbered: true does it and takes the typed number out of the title.`)
   if (p.labels?.length) lines.push('', `Scene labels: ${p.labels.map((l) => l.name).join(', ')}.`)
   lines.push('', `Total: ${total.toLocaleString('en-US')} words${p.target ? ` of a ${p.target.toLocaleString('en-US')}-word goal` : ''}.`)
   const goal = goalLine(p.goals, p.target, total)
@@ -407,7 +456,7 @@ export async function replaceInScene(a: { scene: string; find: string; replace: 
   scene.doc = r.doc
   await saveScene(d.dir, scene)
   lastWrote.set(wroteKey(d.dir, scene.id), docToMarkup(scene.doc))
-  return `Changed ${r.count} place${r.count === 1 ? '' : 's'} in scene ${refOf(d.project.binder, scene.id)}. ${kept(took)}${tracking ? TRACKED : ''}`
+  return `Changed ${r.count} place${r.count === 1 ? '' : 's'} in ${sceneName(d, scene)}. ${kept(took)}${tracking ? TRACKED : ''}`
 }
 
 export async function writeSceneTool(a: { scene: string; text: string; title?: string; book?: string }): Promise<string> {
@@ -428,7 +477,7 @@ export async function writeSceneTool(a: { scene: string; text: string; title?: s
   await saveScene(d.dir, scene)
   lastWrote.set(wroteKey(d.dir, scene.id), docToMarkup(scene.doc))
   const lost = loose.length ? ` The words these margin comments by the writer were on are gone; the comments are kept: ${loose.map((c) => c.text || '(empty)').join('; ')}.` : ''
-  return `Rewrote scene ${refOf(d.project.binder, scene.id)} (${sceneWords(scene)} words). ${kept(took)}${tracking ? TRACKED : ''}${lost}`
+  return `Rewrote ${sceneName(d, scene)}, now ${sceneWords(scene)} words. ${kept(took)}${tracking ? TRACKED : ''}${lost}`
 }
 
 /** Planning details of a scene: synopsis, point of view, status and label. The text is not touched. */
@@ -462,7 +511,7 @@ export async function updateSceneInfo(a: { scene: string; synopsis?: string; pov
     }
   }
   await saveScene(d.dir, scene)
-  return `Updated the planning details of scene ${refOf(d.project.binder, scene.id)}.`
+  return `Updated the planning details of ${sceneName(d, scene)}.`
 }
 
 const NOT_IN_PART = 'That is a part’s page, which takes no scenes. Use one of the chapters after it.'
@@ -479,22 +528,23 @@ export async function createScene(a: { chapter: string; text?: string; title?: s
   ch.scenes.splice(at, 0, { id: s.id })
   d.project.updated = now()
   await writeProject(d.dir, d.project)
-  return `Added scene ${refOf(d.project.binder, s.id)} (id ${s.id}).`
+  return `Added ${sceneName(d, s)} (id ${s.id}).`
 }
 
-export async function createChapter(a: { title?: string; slug?: string; text?: string; summary?: string; after?: number; book?: string }): Promise<string> {
+export async function createChapter(a: { title?: string; slug?: string; text?: string; summary?: string; after?: number | string; book?: string }): Promise<string> {
   const d = await load(a.book)
+  const at = a.after === undefined ? bodyEnd(d.project.binder) : placeAfter(d, a.after)
   const s = newScene('', a.text ? markupToDoc(a.text) : undefined)
   if (!a.text?.trim()) s.status = 'outline'
   await writeScene(d.dir, s)
   const ch = newChapter(a.title || '', [s])
   ch.slug = a.slug || ''
-  const at = typeof a.after === 'number' ? Math.max(0, Math.min(d.project.binder.length, a.after)) : d.project.binder.length
   d.project.binder.splice(at, 0, ch)
   d.project.updated = now()
   if (a.summary?.trim()) await writePlan(d.dir, { ...newPlan(ch.id), summary: a.summary.trim() })
   await writeProject(d.dir, d.project)
-  return `Added chapter ${at + 1} (id ${ch.id}) with scene ${at + 1}.1.`
+  const ref = chRef(d.project.binder, ch)
+  return `Added ${chapterName(d, ch)} as chapter ${ref} (id ${ch.id}), with scene ${ref}.1.${at < d.project.binder.length - 1 ? ' Chapter numbers after it may have changed; run get_outline again.' : ''}`
 }
 
 export async function addComment(a: { scene: string; quote: string; comment: string; book?: string }): Promise<string> {
@@ -505,7 +555,7 @@ export async function addComment(a: { scene: string; quote: string; comment: str
   scene.doc = markComment(scene.doc, a.quote, id)
   scene.comments.push({ id, text: a.comment.trim(), author: 'claude', agent, created: now() })
   await saveScene(d.dir, scene)
-  return `Added a margin comment in scene ${refOf(d.project.binder, scene.id)}.`
+  return `Added a margin comment in ${sceneName(d, scene)}.`
 }
 
 export async function snapshot(a: { scene: string; name?: string; book?: string }): Promise<string> {
@@ -513,7 +563,7 @@ export async function snapshot(a: { scene: string; name?: string; book?: string 
   const { scene } = findScene(d, a.scene)
   const snap = newSnapshot(scene, a.name || `Snapshot by ${agent}`, 'claude', agent)
   await writeSnapshot(d.dir, snap)
-  return `Saved a snapshot of scene ${refOf(d.project.binder, scene.id)}.`
+  return `Saved a snapshot of ${sceneName(d, scene)}.`
 }
 
 export async function snapshots(a: { scene: string; book?: string }): Promise<string> {
@@ -791,7 +841,7 @@ export { readScene }
 
 /* ---------- plans ---------- */
 
-/** "book" for the book's plan, otherwise a chapter by position or id. */
+/** "book" for the book's plan, otherwise a chapter by reference or id. */
 function planTarget(d: ProjectData, ref: string): { id: string; name: string } {
   if (/^\s*(book|whole book|the book)\s*$/i.test(ref)) return { id: BOOK_PLAN, name: 'the whole book' }
   const ch = findChapter(d, ref)
@@ -842,8 +892,8 @@ export async function writePlanTool(a: { chapter: string; summary?: string; text
 
 /* ---------- chapters, front and back matter, order ---------- */
 
-/** Change a chapter's title, time-and-place line or running head. Fields left out stay. */
-export async function updateChapter(a: { chapter: string; title?: string; slug?: string; head?: string; book?: string }): Promise<string> {
+/** Change a chapter's title, time-and-place line, running head, or whether it is numbered. Fields left out stay. */
+export async function updateChapter(a: { chapter: string; title?: string; slug?: string; head?: string; numbered?: boolean; book?: string }): Promise<string> {
   const d = await load(a.book)
   const ch = findChapter(d, a.chapter)
   const done: string[] = []
@@ -859,10 +909,15 @@ export async function updateChapter(a: { chapter: string; title?: string; slug?:
     ch.head = a.head.trim()
     done.push('running head')
   }
-  if (!done.length) throw new Error('Give a title, slug or head to change.')
+  if (typeof a.numbered === 'boolean') {
+    if (ch.matter) throw new Error(`${chapterName(d, ch)} is ${isPart(ch) ? 'a part, which has its own number' : 'front or back matter, which has no chapter number'}.`)
+    setNumbered(ch, a.numbered)
+    done.push('numbering')
+  }
+  if (!done.length) throw new Error('Give a title, slug, head or numbered to change.')
   d.project.updated = now()
   await writeProject(d.dir, d.project)
-  return `Changed the ${done.join(', ')} of ${chapterName(d, ch)}.`
+  return `Changed the ${done.join(', ')} of ${chapterName(d, ch)} [${chRef(d.project.binder, ch)}].`
 }
 
 export const MATTER_KINDS = MATTER.map((m) => m.kind) as [MatterKind, ...MatterKind[]]
@@ -877,7 +932,7 @@ export async function addMatter(a: { kind: string; text?: string; title?: string
   const mi = matterInfo(a.kind as MatterKind)
   if (!mi) throw new Error(`Kind must be one of: ${MATTER_KINDS.join(', ')}.`)
   const has = d.project.binder.findIndex((c) => c.matter === mi.kind)
-  if (has >= 0 && (mi.kind === 'title' || mi.kind === 'toc' || mi.kind === 'copyright')) throw new Error(`The book already has a ${mi.label.toLowerCase()} (section ${has + 1}).`)
+  if (has >= 0 && (mi.kind === 'title' || mi.kind === 'toc' || mi.kind === 'copyright')) throw new Error(`The book already has a ${mi.label.toLowerCase()} (${chRef(d.project.binder, d.project.binder[has])}).`)
   if ((mi.kind === 'title' || mi.kind === 'toc') && a.text?.trim()) throw new Error(`The ${mi.label.toLowerCase()} is made from the book itself, so it takes no text.`)
   const info = { title: d.project.title, author: d.project.author }
   const text = a.text?.trim() ? a.text : mi.text(info, new Date().getFullYear())
@@ -890,7 +945,8 @@ export async function addMatter(a: { kind: string; text?: string; title?: string
   d.project.binder.splice(at, 0, ch)
   d.project.updated = now()
   await writeProject(d.dir, d.project)
-  return `Added the ${mi.label.toLowerCase()} as section ${at + 1} (scene ${at + 1}.1, id ${s.id})${a.text?.trim() || !text ? '' : ', with starter text to replace'}. Chapter references after it have moved up by one.`
+  const ref = chRef(d.project.binder, ch)
+  return `Added the ${mi.label.toLowerCase()} as ${ref} (scene ${ref}.1, id ${s.id})${a.text?.trim() || !text ? '' : ', with starter text to replace'}. Chapter numbers are unchanged; other ${ref[0]} references may have moved.`
 }
 
 /** Start a part ("Part Two: The Body") before a chapter. The chapters after it, up to the next part, belong to it. */
@@ -907,20 +963,22 @@ export async function addPart(a: { before: string; title?: string; text?: string
   d.project.updated = now()
   await writeProject(d.dir, d.project)
   const n = partEnd(b, at) - at - 1
-  return `Added ${chapterName(d, ch)} at position ${at + 1}, with ${n} chapter${n === 1 ? '' : 's'} in it. Positions after it have moved up by one: run get_outline again.`
+  return `Added ${chapterName(d, ch)} as ${chRef(b, ch)}, with ${n} chapter${n === 1 ? '' : 's'} in it. Chapter and scene references are unchanged; parts after it move up by one.`
 }
 
 /** Move a chapter (or front or back matter) to another place in the book. */
-export async function moveChapter(a: { chapter: string; after: number; book?: string }): Promise<string> {
+export async function moveChapter(a: { chapter: string; after: number | string; book?: string }): Promise<string> {
   const d = await load(a.book)
   const ch = findChapter(d, a.chapter)
   const b = d.project.binder
+  const was = chapterName(d, ch)
+  const at = placeAfter(d, a.after, ch)
   b.splice(b.indexOf(ch), 1)
-  const at = Math.max(0, Math.min(b.length, Math.trunc(a.after)))
   b.splice(at, 0, ch)
   d.project.updated = now()
   await writeProject(d.dir, d.project)
-  return `Moved ${chapterName(d, ch)} to position ${at + 1}. Run get_outline again: chapter numbers and scene references may have changed.`
+  const before = b[at - 1]
+  return `Moved ${was} ${before ? `after ${chapterName(d, before)}` : 'to the start of the book'}. It is now ${chapterName(d, ch)} [${chRef(b, ch)}]. ${ch.matter ? 'Chapter and scene references are unchanged.' : 'Run get_outline again: chapter numbers and scene references may have changed.'}`
 }
 
 /** Move a scene within its chapter or into another chapter. A chapter left with no scenes stays, empty. */
@@ -936,7 +994,7 @@ export async function moveScene(a: { scene: string; chapter?: string; after?: nu
   d.project.updated = now()
   await writeProject(d.dir, d.project)
   const left = ch !== to && !ch.scenes.length ? ` ${chapterName(d, ch)} now has no scenes; the writer can remove it in the app.` : ''
-  return `Moved the scene to ${refOf(d.project.binder, scene.id)}.${left} Other scene references may have changed; run get_outline again.`
+  return `Moved the scene: it is now ${sceneName(d, scene)}.${left} Other scene references may have changed; run get_outline again.`
 }
 
 /* ---------- planning labels ---------- */
@@ -963,14 +1021,15 @@ export async function plotGrid(a: { book?: string }): Promise<string> {
   const cols = d.project.plotlines ?? []
   if (!cols.length) return 'This book’s plot grid has no plotlines yet. Add one with create_plotline.'
   const lines = [`# Plot grid of ${d.project.title}`, `Plotlines: ${cols.map((p) => p.name).join(', ')}.`, '']
-  d.project.binder.forEach((ch, ci) => {
+  const refs = chapterRefs(d.project.binder)
+  d.project.binder.forEach((ch) => {
     if (isPart(ch)) return void lines.push(`## ${chapterName(d, ch)}`)
     ch.scenes.forEach((r, si) => {
       const s = d.scenes[r.id]
       if (!s) return
       const has = cols.filter((p) => s.plots?.[p.id])
       if (!has.length && ch.matter) return
-      lines.push(`- [${ci + 1}.${si + 1}] ${sceneLabel(s, si)}${has.length ? '' : ': nothing noted'}`, ...has.map((p) => `  - ${p.name}: ${s.plots![p.id].replace(/\s*\n\s*/g, ' ')}`))
+      lines.push(`- [${refs.get(ch.id)}.${si + 1}] ${sceneLabel(s, si)}${has.length ? '' : ': nothing noted'}`, ...has.map((p) => `  - ${p.name}: ${s.plots![p.id].replace(/\s*\n\s*/g, ' ')}`))
     })
   })
   return lines.join('\n')
