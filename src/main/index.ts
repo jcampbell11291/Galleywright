@@ -459,6 +459,7 @@ function buildMenu(): void {
         { label: 'Write', accelerator: 'CmdOrCtrl+1', click: send('view-write') },
         { label: 'Write and pages', accelerator: 'CmdOrCtrl+2', click: send('view-both') },
         { label: 'Pages', accelerator: 'CmdOrCtrl+3', click: send('view-pages') },
+        { label: 'Two scenes side by side', accelerator: 'CmdOrCtrl+Shift+2', click: send('split-view') },
         { label: 'Plan: structure, cards and outline', accelerator: 'CmdOrCtrl+4', click: send('view-plan') },
         { label: 'Chapter plan beside the text', accelerator: 'CmdOrCtrl+Shift+4', click: send('chapter-plan') },
         { label: 'Pin sidebar', accelerator: 'CmdOrCtrl+\\', click: send('toggle-binder') },

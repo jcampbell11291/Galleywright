@@ -54,6 +54,12 @@ anyway**.
   number, and whether chapter numbers start again in each part. The File panel
   can export one part. Headings like "Part Two" in a draft you import become
   parts when a chapter follows them.
+- **Two scenes side by side** (*Side by side* in the top bar, Ctrl+Shift+2, or
+  Shift+click a scene in the sidebar): another scene, or the same one at
+  another place, opens in a second pane where the pages were. Both can be
+  edited; undo and the formatting buttons work in whichever you typed in last.
+  Comments, notes and the scene's details are in the first pane; ⇄ swaps the
+  two. In a narrow window the panes stack.
 - **Track changes** (*Track* in the toolbar, Ctrl+Shift+E, per book): new
   words are marked and deleted ones stay, struck out, until you accept or
   reject them. Paragraph breaks, page breaks and pictures added or removed are
