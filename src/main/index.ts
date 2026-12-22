@@ -193,6 +193,25 @@ function classify(rel: string, inSeries: boolean): { kind: ExternalChange['kind'
   return null
 }
 
+/**
+ * A file that is gone. If an assistant moved an entry, case or event to the
+ * trash, the window takes it out too, or a later save would bring it back. A
+ * file that is only missing (a sync client mid-download, a drive unplugged) or
+ * that moved between the book and its series is left as the window has it.
+ */
+async function checkTrashed(dir: string, rel: string, what: { kind: ExternalChange['kind']; id: string }, sdir?: string): Promise<void> {
+  const { kind, id } = what
+  if (kind !== 'entry' && kind !== 'case' && kind !== 'event') return
+  const there = (f: string): Promise<boolean> => fs.access(f).then(() => true, () => false)
+  const series = (await readBookProject(dir).catch(() => null))?.sdir
+  for (const root of [dir, series]) if (root && (await there(path.join(root, rel)))) return
+  const prefix = kind === 'entry' ? '' : kind + '-'
+  if (!(await there(path.join(sdir || dir, 'trash', `${prefix}${id}.json`)))) return
+  // If it is put back just as it was, that is news, not this app's own save.
+  ownWrites.delete(path.resolve(sdir || dir, rel))
+  if (projectDir === dir) win?.webContents.send('external', { kind: 'trashed', id, what: kind } satisfies ExternalChange)
+}
+
 /** `root` is the open book's folder, or its series folder when `sdir` is set. */
 async function checkChange(dir: string, rel: string, sdir?: string): Promise<void> {
   const what = classify(rel, !!sdir)
@@ -203,7 +222,7 @@ async function checkChange(dir: string, rel: string, sdir?: string): Promise<voi
   try {
     text = await fs.readFile(file, 'utf8')
   } catch {
-    return // moved to trash or not there yet
+    return checkTrashed(dir, rel, what, sdir)
   }
   if (isOwnWrite(file, text)) return
   let change: ExternalChange
