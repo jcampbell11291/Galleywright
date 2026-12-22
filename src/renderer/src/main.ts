@@ -94,7 +94,7 @@ import { initSpeak, speakPlugin } from './speak'
 import { initPlan } from './plan'
 import { initChapterPlan } from './chplan'
 import { loadPlans, onPlans, planFromOutside, plansDirty, savePlans, summaryOf } from './plans'
-import { blankDoc, ghostKey, ghostPlugin } from '../../editor/ghost'
+import { blankDoc, ghostKey, ghostPlugin, scenePlugin } from '../../editor/ghost'
 import type { NotePlace } from '../../layout/blocks'
 import { STATUSES, type SceneStatus } from '../../core/model'
 
@@ -128,17 +128,18 @@ const pPlugin = proofPlugin()
 const fPlugin = findPlugin()
 /** What an empty scene shows, greyed, until it is written: its plan, or for a chapter's first scene the chapter's. */
 const spPlugin = speakPlugin()
-const ghPlugin = ghostPlugin(() => {
-  const sc = data && cur.scene ? data.scenes[cur.scene] : undefined
-  if (!sc || sc.unreadable || chapterView) return ''
+const ghPlugin = ghostPlugin((id) => {
+  const sc = data?.scenes[id]
+  if (!sc || sc.unreadable) return ''
   if (sc.synopsis?.trim()) return sc.synopsis.trim()
-  const ch = chapterOf(cur.chapter)
+  const ch = chapterOfScene(id)
   return ch && ch.scenes[0]?.id === sc.id ? summaryOf(ch.id) : ''
 })
 const refreshGhost = (): void => {
   if (view && cur.scene) view.dispatch(view.state.tr.setMeta(ghostKey, 1).setMeta('addToHistory', false))
+  if (view2 && second && second !== cur.scene) view2.dispatch(view2.state.tr.setMeta(ghostKey, 1).setMeta('addToHistory', false))
 }
-const proofer = new Proofer(new ProofWorker() as never, () => (cur.scene ? view : null))
+const proofer = new Proofer(new ProofWorker() as never, () => pane()?.v ?? null)
 proofer.onError = (m) => console.warn('Spell check:', m)
 proofer.enabled = localStorage.getItem('galley:proof') !== 'off'
 proofer.swearLimit = () => (data ? S().swear : 0)
@@ -304,8 +305,8 @@ async function structural(label: string, fn: () => void | boolean | Promise<void
 function setSceneDoc(id: string, json: DocJSON, opts: { history: boolean; external?: boolean }): void {
   const sc = data?.scenes[id]
   if (!sc || sc.unreadable) return
-  const live = id === cur.scene && view
-  const st = live ? view!.state : states.get(id)
+  const live = paneOf(id)
+  const st = live ? live.state : states.get(id)
   if (!st) {
     sc.doc = json
     if (!opts.external) dirtyScenes.add(id)
@@ -325,7 +326,7 @@ function setSceneDoc(id: string, json: DocJSON, opts: { history: boolean; extern
   if (opts.history) closeHistory(tr)
   else tr.setMeta('addToHistory', false)
   if (opts.external) tr.setMeta('external', true)
-  if (live) return void view!.dispatch(tr)
+  if (live) return void live.dispatch(tr)
   const next = st.apply(tr)
   noteHistory(id, st, next, tr)
   states.set(id, next)
@@ -450,37 +451,39 @@ function redoStruct(): void {
   syncToolbar()
 }
 const top = (a: number[] | undefined): number => (a && a.length ? a[a.length - 1] : 0)
-const canUndoText = (): boolean => !!(view && cur.scene && undoDepth(view.state) > 0)
-const canRedoText = (): boolean => !!(view && cur.scene && redoDepth(view.state) > 0)
+const canUndoText = (): boolean => undoDepth(pane()?.v.state ?? EditorState.create({ schema })) > 0
+const canRedoText = (): boolean => redoDepth(pane()?.v.state ?? EditorState.create({ schema })) > 0
 const canUndo = (): boolean => canUndoText() || structUndo.length > 0
 const canRedo = (): boolean => canRedoText() || structRedo.length > 0
 
 function undoAny(): void {
   if (!data) return
   const s = structUndo[structUndo.length - 1]
-  if (s && (!canUndoText() || s.at >= top(textUndoAt.get(cur.scene)))) return undoStruct()
+  if (s && (!canUndoText() || s.at >= top(textUndoAt.get(pane()!.id)))) return undoStruct()
   if (!canUndoText()) return
+  const { v } = pane()!
   historyOp = 'undo'
   try {
-    undo(view!.state, view!.dispatch)
+    undo(v.state, v.dispatch)
   } finally {
     historyOp = ''
   }
-  view!.focus()
+  v.focus()
 }
 function redoAny(): void {
   if (!data) return
   const s = structRedo[structRedo.length - 1]
   // The most recently undone thing is the oldest at the top of the redo stacks.
-  if (s && (!canRedoText() || s.at <= top(textRedoAt.get(cur.scene)))) return redoStruct()
+  if (s && (!canRedoText() || s.at <= top(textRedoAt.get(pane()!.id)))) return redoStruct()
   if (!canRedoText()) return
+  const { v } = pane()!
   historyOp = 'redo'
   try {
-    redo(view!.state, view!.dispatch)
+    redo(v.state, v.dispatch)
   } finally {
     historyOp = ''
   }
-  view!.focus()
+  v.focus()
 }
 const inField = (el: EventTarget | null): boolean => {
   const e = el as HTMLElement | null
@@ -660,62 +663,157 @@ function applyVars(): void {
 /* ---------- editor ---------- */
 
 // A contents page is made from the chapter list, so its scene takes no text.
-const locked = (): boolean => !!(data && cur.scene && (data.scenes[cur.scene]?.unreadable || chapterOfScene(cur.scene)?.matter === 'toc'))
+const locked = (id = cur.scene): boolean => !!(data && id && (data.scenes[id]?.unreadable || chapterOfScene(id)?.matter === 'toc'))
 
 /** Who new changes are tracked as, or null when they aren't tracked. */
 const tracker = (): string | null => (P().track ? ME : null)
 /** Undo, a step the app itself takes, and changes made elsewhere go in as they are. */
 const untracked = (tr: Transaction): boolean => isHistoryTransaction(tr) || !!tr.getMeta('notrack') || !!tr.getMeta('external') || tr.getMeta('addToHistory') === false
-function mountEditor(): void {
-  view = new EditorView($('#ed'), {
+/** A transaction in one of the two panes. The other one follows if it shows the same scene. */
+function dispatchIn(v: EditorView, tr: Transaction): void {
+  const main = v === view
+  const id = main ? cur.scene : second
+  // A scene whose file couldn't be read is shown locked: nothing may change it.
+  if (tr.docChanged && locked(id)) return
+  const prev = v.state
+  if (tr.docChanged && !untracked(tr)) tr = trackTransaction(prev, tr, data ? tracker() : null)
+  const next = prev.apply(tr)
+  v.updateState(next)
+  if (!id || !data) return
+  states.set(id, next)
+  if (view2 && second === cur.scene) (main ? view2 : view)?.updateState(next)
+  noteHistory(id, prev, next, tr)
+  if (tr.docChanged) {
+    const sc = data.scenes[id]
+    sc.doc = next.doc.toJSON() as DocJSON
+    // A planned scene's first words make it a first draft.
+    if (sc.status === 'outline' && blankDoc(prev) && !blankDoc(next) && !tr.getMeta('external') && !historyOp) {
+      sc.status = 'draft'
+      if (id === cur.scene) syncSceneInfo(sc)
+      renderTree()
+      if (plan.isOpen()) plan.render()
+    }
+    // A change Claude made is already on disk; anything else needs saving.
+    if (!tr.getMeta('external')) {
+      sc.updated = new Date().toISOString()
+      dirtyScenes.add(id)
+      scheduleSave()
+    }
+    schedule()
+    proofer.schedule()
+  }
+  syncToolbar()
+  if (tr.docChanged) wordsFoot()
+  if (id !== cur.scene) return
+  followCaret()
+  if (main && (tr.docChanged || tr.selectionSet)) typewriter()
+  if (tr.docChanged) {
+    scheduleRail()
+    if (findOpen()) findLater()
+  }
+  if (tr.selectionSet) activateFromCursor()
+}
+function makePane(at: HTMLElement, label: string, scene: () => string): EditorView {
+  const v: EditorView = new EditorView(at, {
     state: EditorState.create({ schema }),
-    editable: () => !locked(),
-    attributes: { spellcheck: 'false', lang: 'en', 'aria-label': 'Scene text' },
+    editable: () => !locked(scene()),
+    attributes: { spellcheck: 'false', lang: 'en', 'aria-label': label },
     // The text goes out, and comes in, as it reads now: without tracked changes in it.
     transformCopied: plainSlice,
     transformPasted: plainSlice,
-    dispatchTransaction(tr) {
-      if (!view) return
-      // A scene whose file couldn't be read is shown locked: nothing may change it.
-      if (tr.docChanged && locked()) return
-      const prev = view.state
-      if (tr.docChanged && !untracked(tr)) tr = trackTransaction(prev, tr, data ? tracker() : null)
-      const next = prev.apply(tr)
-      view.updateState(next)
-      if (!cur.scene || !data) return
-      states.set(cur.scene, next)
-      noteHistory(cur.scene, prev, next, tr)
-      if (tr.docChanged) {
-        const sc = data.scenes[cur.scene]
-        sc.doc = next.doc.toJSON() as DocJSON
-        // A planned scene's first words make it a first draft.
-        if (sc.status === 'outline' && blankDoc(prev) && !blankDoc(next) && !tr.getMeta('external') && !historyOp) {
-          sc.status = 'draft'
-          syncSceneInfo(sc)
-          renderTree()
-          if (plan.isOpen()) plan.render()
-        }
-        // A change Claude made is already on disk; anything else needs saving.
-        if (!tr.getMeta('external')) {
-          sc.updated = new Date().toISOString()
-          dirtyScenes.add(cur.scene)
-          scheduleSave()
-        }
-        schedule()
-        proofer.schedule()
-      }
-      syncToolbar()
-      followCaret()
-      if (tr.docChanged || tr.selectionSet) typewriter()
-      if (tr.docChanged) {
-        wordsFoot()
-        scheduleRail()
-        if (findOpen()) findLater()
-      }
-      if (tr.selectionSet) activateFromCursor()
-    }
+    dispatchTransaction: (tr) => dispatchIn(v, tr)
   })
+  return v
 }
+function mountEditor(): void {
+  view = makePane($('#ed'), 'Scene text', () => cur.scene)
+}
+
+/* ---------- split view: another scene beside this one ---------- */
+
+// The second pane holds only a scene's text. The scene's details, comments and
+// everything else in the app belong to the first; Swap brings a scene over.
+let view2: EditorView | null = null
+/** The scene in the second pane, or ''. */
+let second = ''
+let inSecond = false
+/** The pane the cursor was in last: undo and the formatting buttons work there. */
+const pane = (): { v: EditorView; id: string } | null => (inSecond && view2 && second ? { v: view2, id: second } : view && cur.scene ? { v: view, id: cur.scene } : null)
+/** The pane showing a scene, if one is. */
+const paneOf = (id: string): EditorView | null => (id && id === cur.scene ? view : id && id === second ? view2 : null)
+function setPane(second: boolean): void {
+  if (inSecond === second) return
+  inSecond = second
+  syncToolbar()
+  proofer.schedule(50)
+}
+$('#ed').addEventListener('focusin', () => setPane(false))
+$('#ed2').addEventListener('focusin', () => setPane(true))
+
+function stateFor(id: string): EditorState {
+  let st = states.get(id)
+  if (!st) states.set(id, (st = makeState(data!.scenes[id].doc, [scenePlugin(id), gPlugin, pPlugin, fPlugin, ghPlugin, spPlugin])))
+  return st
+}
+function openSecond(id: string): void {
+  if (!data?.scenes[id]) return
+  view2 ??= makePane($('#ed2'), 'Scene text, second pane', () => second)
+  if (second !== id) $('.writer2').scrollTop = 0
+  second = id
+  app.classList.add('split')
+  syncSecond()
+  if (glossaryKey.getState(view2.state)?.matcher !== matcher) view2.dispatch(view2.state.tr.setMeta(glossaryKey, matcher))
+  requestAnimationFrame(scale)
+}
+function closeSecond(): void {
+  if (!second) return
+  second = ''
+  inSecond = false
+  app.classList.remove('split')
+  view2?.updateState(EditorState.create({ schema }))
+  syncToolbar()
+  requestAnimationFrame(scale)
+}
+function toggleSecond(): void {
+  if (second) return closeSecond()
+  if (!data) return
+  // The page view gives way: the panes take its room.
+  if (app.classList.contains('pages')) setMode('both')
+  const order = bookSceneOrder()
+  const at = order.indexOf(cur.scene)
+  openSecond(order[at + 1] ?? order[at - 1] ?? cur.scene)
+}
+function swapPanes(): void {
+  if (!second || !view2) return
+  const there = second
+  const here = cur.scene
+  const was = inSecond
+  second = ''
+  openScene(there)
+  openSecond(here)
+  if (was) view?.focus()
+}
+/** Bring the second pane back in step after scenes were added, renamed, moved, deleted or changed elsewhere. */
+function syncSecond(): void {
+  if (!second || !view2) return
+  if (!data?.scenes[second] || !chapterOfScene(second)) return closeSecond()
+  const st = stateFor(second)
+  if (view2.state !== st) view2.updateState(st)
+  const sel = $<HTMLSelectElement>('#sec2')
+  if (document.activeElement !== sel) sel.innerHTML = sceneOptions(second).replace(/^<option value="">—<\/option>/, '')
+}
+$('#sec2').addEventListener('change', (e) => openSecond((e.target as HTMLSelectElement).value))
+$('#swap2').onclick = swapPanes
+$('#close2').onclick = closeSecond
+$('#bsplit').onclick = toggleSecond
+/** Tools that need the scene's details or comments: bring the scene over to the first pane, cursor and all. */
+const FIRST_PANE = new Set(['isplit', 'icom', 'iimg', 'inote', 'bread', 'bsnap'])
+function toFirst(): void {
+  if (!inSecond || !second) return
+  swapPanes()
+  toast('This scene moved to the first pane, where that works.')
+}
+$('#bar').addEventListener('click', (e) => FIRST_PANE.has((e.target as HTMLElement).closest('button')?.id || '') && toFirst(), true)
 
 /* ---------- margin comments ---------- */
 
@@ -870,9 +968,11 @@ $('#icom').onclick = userComment
 /* ---------- quiet writing ---------- */
 
 // The bar and footer fade while you type and come back when the mouse moves.
-$('#ed').addEventListener('keydown', (e) => {
+const goQuiet = (e: KeyboardEvent): void => {
   if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key.length === 1 || e.key === 'Enter' || e.key === 'Backspace')) document.body.classList.add('quiet')
-})
+}
+$('#ed').addEventListener('keydown', goQuiet)
+$('#ed2').addEventListener('keydown', goQuiet)
 let lastMouse = [0, 0]
 document.addEventListener('mousemove', (e) => {
   if (Math.abs(e.clientX - lastMouse[0]) + Math.abs(e.clientY - lastMouse[1]) > 6) document.body.classList.remove('quiet')
@@ -931,12 +1031,8 @@ function openScene(sceneId: string, block?: number): void {
   if (cur.scene && view) states.set(cur.scene, view.state)
   cur = { chapter: ch.id, scene: sceneId }
   if (chapterView) setChapterView('')
-  let st = states.get(sceneId)
-  if (!st) {
-    st = makeState(data.scenes[sceneId].doc, [gPlugin, pPlugin, fPlugin, ghPlugin, spPlugin])
-    states.set(sceneId, st)
-  }
-  view.updateState(st)
+  view.updateState(stateFor(sceneId))
+  inSecond = false
   if (glossaryKey.getState(view.state)?.matcher !== matcher) view.dispatch(view.state.tr.setMeta(glossaryKey, matcher))
   syncSceneHead()
   if (chapterPlan.isOpen()) chapterPlan.render()
@@ -1166,9 +1262,10 @@ for (const id of ['#ctitle', '#cslug', '#chead', '#stitle', '#spov']) {
 /* ---------- toolbar ---------- */
 
 const run = (cmd: (s: EditorState, d?: EditorView['dispatch']) => boolean): void => {
-  if (!view) return
-  cmd(view.state, view.dispatch)
-  view.focus()
+  const v = pane()?.v
+  if (!v) return
+  cmd(v.state, v.dispatch)
+  v.focus()
 }
 $('.tools').addEventListener('mousedown', (e) => {
   if ((e.target as HTMLElement).closest('button')) e.preventDefault()
@@ -1420,14 +1517,17 @@ const speak = initSpeak({
   toast: (m) => toast(m),
   esc
 })
-const thesaurus = initThesaurus({ view: () => view, locked, toast: (m) => toast(m), esc })
+const thesaurus = initThesaurus({ view: () => pane()?.v ?? null, locked: () => locked(pane()?.id), toast: (m) => toast(m), esc })
 $('#bthes').onclick = (): void => thesaurus.open()
 // A right click puts the cursor where it lands, so the menu's Thesaurus is for that word.
-$('#ed').addEventListener('contextmenu', (e) => {
-  const at = view?.posAtCoords({ left: e.clientX, top: e.clientY })
-  if (!view || !at || (at.pos >= view.state.selection.from && at.pos <= view.state.selection.to)) return
-  view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(at.pos))))
-})
+const cursorHere = (which: () => EditorView | null) => (e: MouseEvent): void => {
+  const v = which()
+  const at = v?.posAtCoords({ left: e.clientX, top: e.clientY })
+  if (!v || !at || (at.pos >= v.state.selection.from && at.pos <= v.state.selection.to)) return
+  v.dispatch(v.state.tr.setSelection(TextSelection.near(v.state.doc.resolve(at.pos))))
+}
+$('#ed').addEventListener('contextmenu', cursorHere(() => view))
+$('#ed2').addEventListener('contextmenu', cursorHere(() => view2))
 const review = initReview({
   data: () => data,
   open: () => {
@@ -1451,7 +1551,7 @@ const review = initReview({
 })
 function syncToolbar(): void {
   if (!view) return
-  const st = view.state
+  const st = (pane()?.v ?? view).state
   $<HTMLSelectElement>('#blk').value = blockKind(st)
   for (const b of $$('.tools [data-mark]')) b.classList.toggle('on', markActive(st, schema.marks[b.dataset.mark!]))
   const node = st.selection.$from.parent
@@ -1462,7 +1562,6 @@ function syncToolbar(): void {
   review.sync()
   $<HTMLButtonElement>('#bundo').disabled = !canUndo()
   $<HTMLButtonElement>('#bredo').disabled = !canRedo()
-  void st
 }
 
 /* ---------- binder ---------- */
@@ -1514,6 +1613,7 @@ function renderTree(): void {
     })
     .join('')
   treeCur()
+  syncSecond()
 }
 function treeCur(): void {
   $$('#tree .row.cur').forEach((r) => r.classList.remove('cur'))
@@ -1536,6 +1636,7 @@ $('#tree').addEventListener('click', (e) => {
   const r = t.closest('.row') as HTMLElement | null
   if (!r) return
   if (app.classList.contains('pages')) setMode('both')
+  if (r.dataset.s && e.shiftKey) return openSecond(r.dataset.s)
   if (r.dataset.s) openScene(r.dataset.s, 0)
   // A part has only its page's text, so it opens to write in, not to read.
   else if (r.classList.contains('part')) openScene(chapterOf(r.dataset.c!)!.scenes[0].id, 0)
@@ -1937,6 +2038,7 @@ const entriesIn = (list: string): GlossaryEntry[] =>
 function refreshMatcher(): void {
   matcher = makeMatcher(data ? Object.values(data.entries) : [])
   if (view && cur.scene) view.dispatch(view.state.tr.setMeta(glossaryKey, matcher))
+  if (view2 && second && second !== cur.scene) view2.dispatch(view2.state.tr.setMeta(glossaryKey, matcher))
   if (data) proofer.setWords(bookWords(data))
 }
 let matcherT = 0
@@ -2164,11 +2266,12 @@ async function addFromSelection(): Promise<void> {
   // Use the selected text only while the editor has focus. Otherwise an old
   // selection left in the editor would reopen the same entry every time.
   const ws = window.getSelection()
+  const v = pane()?.v
   const inChv = !!chapterView && !!ws && ws.rangeCount > 0 && $('#chv').contains(ws.anchorNode)
   const sel = inChv
     ? ws!.toString().trim()
-    : view && view.hasFocus()
-      ? view.state.doc.textBetween(view.state.selection.from, view.state.selection.to, ' ').trim()
+    : v?.hasFocus()
+      ? v.state.doc.textBetween(v.state.selection.from, v.state.selection.to, ' ').trim()
       : ''
   const name = sel.length <= 80 ? sel : ''
   const existing = name && matcher.byName.get(name)
@@ -3064,6 +3167,7 @@ function openProofMenu(issue: Issue, at: DOMRect): void {
 pmenu.addEventListener('mousedown', (e) => e.preventDefault())
 pmenu.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest('button')
+  const view = pane()?.v
   if (!b || !pIssue || !view) return
   const is = pIssue
   closeProofMenu()
@@ -3083,13 +3187,16 @@ pmenu.addEventListener('click', (e) => {
   }
   view.focus()
 })
-$('#ed').addEventListener('click', (e) => {
+const proofClick = (e: MouseEvent): void => {
+  const view = pane()?.v
   const el = (e.target as HTMLElement).closest('.pf')
   if (!el || !view || e.ctrlKey || e.metaKey || !view.state.selection.empty) return closeProofMenu()
   const pos = view.posAtCoords({ left: e.clientX, top: e.clientY })
   const issue = pos ? issueAt(view.state, pos.pos) : null
   if (issue) openProofMenu(issue, el.getBoundingClientRect())
-})
+}
+$('#ed').addEventListener('click', proofClick)
+$('#ed2').addEventListener('click', proofClick)
 document.addEventListener('mousedown', (e) => {
   if (!pmenu.hidden && !pmenu.contains(e.target as Node) && !(e.target as HTMLElement).closest?.('.pf')) closeProofMenu()
 })
@@ -3119,9 +3226,9 @@ function setBinder(on: boolean): void {
   requestAnimationFrame(scale)
   if (findOpen()) requestAnimationFrame(placeFind)
 }
-$('#vwrite').onclick = (): void => (setMode('write'), projectChanged())
-$('#vboth').onclick = (): void => (setMode('both'), projectChanged())
-$('#vpages').onclick = (): void => (setMode('pages'), projectChanged())
+$('#vwrite').onclick = (): void => (closeSecond(), setMode('write'), projectChanged())
+$('#vboth').onclick = (): void => (closeSecond(), setMode('both'), projectChanged())
+$('#vpages').onclick = (): void => (closeSecond(), setMode('pages'), projectChanged())
 $('#bbinder').onclick = (): void => (setBinder(!P().view.binder), projectChanged())
 const panel = (id: string, on: boolean): void => {
   $('#' + id).classList.toggle('open', on)
@@ -3626,6 +3733,7 @@ async function onExternal(c: ExternalChange): Promise<void> {
         d.scenes[c.id] = c.value
         states.delete(c.id)
         if (sc && cur.scene === c.id) openScene(c.id)
+        syncSecond()
         renderTree()
         return
       }
@@ -3834,6 +3942,7 @@ function load(o: OpenedProject): void {
   for (const c of o.project.binder) for (const r of c.scenes) if (!data.scenes[r.id]) data.scenes[r.id] = unreadableScene(r.id, unreadable[r.id] || 'missing file')
   bookPath = o.path
   speak.stop()
+  closeSecond()
   states.clear()
   clearImages()
   for (const im of o.images || []) setImage(im.name, im.data)
@@ -4043,7 +4152,8 @@ function findOpen(): boolean {
 const bookSceneOrder = (): string[] => P().binder.flatMap((c) => c.scenes.map((s) => s.id))
 
 function sceneNode(id: string): PMNode | null {
-  if (id === cur.scene && view) return view.state.doc
+  const v = paneOf(id)
+  if (v) return v.state.doc
   const sc = data!.scenes[id]
   if (!sc || sc.unreadable) return null
   const st = states.get(id)
@@ -4875,6 +4985,7 @@ async function copyFromBook(): Promise<void> {
 api.onMenu((a: MenuAction) => {
   const needBook = !['new', 'open', 'import', 'about', 'toggle-theme', 'restore'].includes(a)
   if (needBook && !data) return
+  if (['add-comment', 'add-note', 'read-aloud', 'snapshot', 'snapshots'].includes(a)) toFirst()
   switch (a) {
     case 'new':
       return void newBook()
@@ -4890,6 +5001,8 @@ api.onMenu((a: MenuAction) => {
       return void saveAll()
     case 'snapshot':
       return void takeSnapshot('')
+    case 'split-view':
+      return toggleSecond()
     case 'track':
       return review.toggle()
     case 'snapshots':
@@ -4928,11 +5041,11 @@ api.onMenu((a: MenuAction) => {
     case 'setup':
       return void $('#bsetup').click()
     case 'view-write':
-      return (setMode('write'), projectChanged())
+      return (closeSecond(), setMode('write'), projectChanged())
     case 'view-both':
-      return (setMode('both'), projectChanged())
+      return (closeSecond(), setMode('both'), projectChanged())
     case 'view-pages':
-      return (setMode('pages'), projectChanged())
+      return (closeSecond(), setMode('pages'), projectChanged())
     case 'view-plan':
       return togglePlan()
     case 'chapter-plan':
@@ -5009,6 +5122,7 @@ if (api.testMode) (window as unknown as Record<string, unknown>).__galleyTest = 
   insertPicture,
   setImageAttrs,
   openScene,
+  openSecond,
   undo: undoAny,
   redo: redoAny,
   takeSnapshot,

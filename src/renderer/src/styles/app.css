@@ -190,8 +190,8 @@ body.cplanon .app,body.cplanon .foot,body.cplanon .plan{margin-right:min(420px,1
 .cpled .ProseMirror p.ol{counter-increment:ol}
 .cpled .ProseMirror p.ol::before{content:counter(ol) ".";position:absolute;left:0;width:1.2em;text-align:right}
 /* A scene that has a plan but no words yet shows its plan, greyed, where the text will go */
-#ed .ProseMirror p.ghost::before{content:attr(data-ghost);color:var(--mute);font-style:italic;pointer-events:none;position:absolute;left:0;right:0;top:0;text-indent:0;text-align:left;white-space:pre-wrap}
-#ed .ProseMirror p.ghost{position:relative}
+:is(#ed,#ed2) .ProseMirror p.ghost::before{content:attr(data-ghost);color:var(--mute);font-style:italic;pointer-events:none;position:absolute;left:0;right:0;top:0;text-indent:0;text-align:left;white-space:pre-wrap}
+:is(#ed,#ed2) .ProseMirror p.ghost{position:relative}
 @media(max-width:900px){body.cplanon .app,body.cplanon .foot,body.cplanon .plan{margin-right:0}.setup.cplan{box-shadow:-8px 0 30px rgba(0,0,0,.14)}}
 /* ---------- end of Plan view ---------- */
 .row .tw{width:20px;min-width:20px;min-height:20px;padding:0;border-radius:4px;color:var(--mute)}
@@ -223,30 +223,30 @@ body.cplanon .app,body.cplanon .foot,body.cplanon .plan{margin-right:min(420px,1
 #sname{white-space:nowrap;font-weight:600;margin-right:6px}
 .tick{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mute);white-space:nowrap;cursor:pointer}
 .tick input{width:16px;height:16px;accent-color:var(--acc)}
-:is(#ed,#chv) .ProseMirror{color:var(--ink);caret-color:var(--acc);font-family:var(--font),Georgia,serif;font-size:var(--fs);line-height:var(--lh);outline:none;min-height:50vh;hyphens:auto;white-space:pre-wrap;word-wrap:break-word}
-:is(#ed,#chv) .ProseMirror p{margin:0;text-indent:var(--ind);text-align:var(--align)}
-:is(#ed,#chv) .ProseMirror :is(h2,hr,blockquote,.epi,.attr)+p,:is(#ed,#chv) .ProseMirror>p:first-child{text-indent:0}
-:is(#ed,#chv) .ProseMirror h2{font-size:1.1em;font-weight:400;font-style:italic;text-align:center;margin:1.2em 0 .6em}
-:is(#ed,#chv) .ProseMirror blockquote{margin:.6em 1.6em;font-size:.94em;text-align:var(--align)}
-:is(#ed,#chv) .ProseMirror .epi{font-style:italic;margin:0 2.2em 0 0;text-indent:0;text-align:left}
-:is(#ed,#chv) .ProseMirror .attr{text-align:right;margin:0 2.2em var(--lh);text-indent:0;font-variant:small-caps}
-:is(#ed,#chv) .ProseMirror .attr::before{content:"— "}
-:is(#ed,#chv) .ProseMirror hr.pb{border:0;border-top:1px dashed var(--acc);height:0;margin:1.4em 0;overflow:visible;text-align:center}
-:is(#ed,#chv) .ProseMirror hr.pb::before{content:"Page break";font:12px var(--ui);color:var(--acc);background:var(--paper);padding:0 6px;position:relative;top:-.8em}
-:is(#ed,#chv) .ProseMirror hr.ProseMirror-selectednode{outline:2px solid var(--acc)}
-:is(#ed,#chv) .ProseMirror p.verse{text-indent:0;text-align:left;padding-left:2em;margin:0 0 .6em}
-:is(#ed,#chv) .ProseMirror p.letter{margin:0 1.6em;text-align:left}
-:is(#ed,#chv) .ProseMirror p:is(.ul,.ol){text-indent:0;text-align:left;padding-left:1.8em;position:relative}
-:is(#ed,#chv) .ProseMirror p.ul::before{content:"•";position:absolute;left:.6em}
-:is(#ed,#chv) .ProseMirror > :not(.ol){counter-reset:ol}
-:is(#ed,#chv) .ProseMirror p.ol{counter-increment:ol}
-:is(#ed,#chv) .ProseMirror p.ol::before{content:counter(ol) ".";position:absolute;left:0;width:1.3em;text-align:right}
+:is(#ed,#ed2,#chv) .ProseMirror{color:var(--ink);caret-color:var(--acc);font-family:var(--font),Georgia,serif;font-size:var(--fs);line-height:var(--lh);outline:none;min-height:50vh;hyphens:auto;white-space:pre-wrap;word-wrap:break-word}
+:is(#ed,#ed2,#chv) .ProseMirror p{margin:0;text-indent:var(--ind);text-align:var(--align)}
+:is(#ed,#ed2,#chv) .ProseMirror :is(h2,hr,blockquote,.epi,.attr)+p,:is(#ed,#ed2,#chv) .ProseMirror>p:first-child{text-indent:0}
+:is(#ed,#ed2,#chv) .ProseMirror h2{font-size:1.1em;font-weight:400;font-style:italic;text-align:center;margin:1.2em 0 .6em}
+:is(#ed,#ed2,#chv) .ProseMirror blockquote{margin:.6em 1.6em;font-size:.94em;text-align:var(--align)}
+:is(#ed,#ed2,#chv) .ProseMirror .epi{font-style:italic;margin:0 2.2em 0 0;text-indent:0;text-align:left}
+:is(#ed,#ed2,#chv) .ProseMirror .attr{text-align:right;margin:0 2.2em var(--lh);text-indent:0;font-variant:small-caps}
+:is(#ed,#ed2,#chv) .ProseMirror .attr::before{content:"— "}
+:is(#ed,#ed2,#chv) .ProseMirror hr.pb{border:0;border-top:1px dashed var(--acc);height:0;margin:1.4em 0;overflow:visible;text-align:center}
+:is(#ed,#ed2,#chv) .ProseMirror hr.pb::before{content:"Page break";font:12px var(--ui);color:var(--acc);background:var(--paper);padding:0 6px;position:relative;top:-.8em}
+:is(#ed,#ed2,#chv) .ProseMirror hr.ProseMirror-selectednode{outline:2px solid var(--acc)}
+:is(#ed,#ed2,#chv) .ProseMirror p.verse{text-indent:0;text-align:left;padding-left:2em;margin:0 0 .6em}
+:is(#ed,#ed2,#chv) .ProseMirror p.letter{margin:0 1.6em;text-align:left}
+:is(#ed,#ed2,#chv) .ProseMirror p:is(.ul,.ol){text-indent:0;text-align:left;padding-left:1.8em;position:relative}
+:is(#ed,#ed2,#chv) .ProseMirror p.ul::before{content:"•";position:absolute;left:.6em}
+:is(#ed,#ed2,#chv) .ProseMirror > :not(.ol){counter-reset:ol}
+:is(#ed,#ed2,#chv) .ProseMirror p.ol{counter-increment:ol}
+:is(#ed,#ed2,#chv) .ProseMirror p.ol::before{content:counter(ol) ".";position:absolute;left:0;width:1.3em;text-align:right}
 /* A note in the editor: numbered through the scene; click it to edit the words in the note bar. */
-#ed .ProseMirror{counter-reset:fn}
-#ed .ProseMirror sup.fn{counter-increment:fn;cursor:pointer;color:var(--acc);font-family:var(--ui);font-weight:600;padding:0 .15em;border-radius:3px}
-#ed .ProseMirror sup.fn::after{content:counter(fn)}
-#ed .ProseMirror sup.fn.empty{background:var(--pink)}
-#ed .ProseMirror sup.fn.ProseMirror-selectednode{outline:2px solid var(--acc);outline-offset:1px}
+:is(#ed,#ed2) .ProseMirror{counter-reset:fn}
+:is(#ed,#ed2) .ProseMirror sup.fn{counter-increment:fn;cursor:pointer;color:var(--acc);font-family:var(--ui);font-weight:600;padding:0 .15em;border-radius:3px}
+:is(#ed,#ed2) .ProseMirror sup.fn::after{content:counter(fn)}
+:is(#ed,#ed2) .ProseMirror sup.fn.empty{background:var(--pink)}
+:is(#ed,#ed2) .ProseMirror sup.fn.ProseMirror-selectednode{outline:2px solid var(--acc);outline-offset:1px}
 .trkbar{position:sticky;top:6px;z-index:4;display:flex;gap:6px;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 4px 14px rgba(0,0,0,.1);padding:4px 6px 4px 12px;margin:-40px -20px 18px;font-size:13px}
 .trkbar[hidden]{display:none}
 .trkbar #trkwhat{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -254,16 +254,16 @@ body.cplanon .app,body.cplanon .foot,body.cplanon .plan{margin-right:min(420px,1
 .trkbar button,.trkbar select{min-height:28px;min-width:0;padding:0 7px;font-size:13px}
 .trkbar select{width:62px}
 /* Tracked changes in the text: the writer's own, and an assistant's */
-#ed{--tme:light-dark(#1f6f54,#7fc7a8);--tai:light-dark(#5a48a8,#b3a5f0)}
-#ed ins.tc{color:var(--tme);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
-#ed del.tc{color:var(--tme);text-decoration:line-through;opacity:.65}
-#ed ins.tc.ai,#ed del.tc.ai{color:var(--tai)}
-#ed [data-brk]{--tc:var(--tme)}
-#ed [data-brk][data-by=ai]{--tc:var(--tai)}
-#ed :is(p,h2,blockquote)[data-brk]::before{content:'¶';color:var(--tc);font-style:normal;font-weight:400;margin-right:.25em}
-#ed :is(p,h2,blockquote)[data-brk=del]::before{text-decoration:line-through;opacity:.65}
-#ed :is(figure,hr)[data-brk]{outline:2px solid var(--tc);outline-offset:3px}
-#ed :is(figure,hr)[data-brk=del]{outline-style:dashed;opacity:.5}
+:is(#ed,#ed2){--tme:light-dark(#1f6f54,#7fc7a8);--tai:light-dark(#5a48a8,#b3a5f0)}
+:is(#ed,#ed2) ins.tc{color:var(--tme);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+:is(#ed,#ed2) del.tc{color:var(--tme);text-decoration:line-through;opacity:.65}
+:is(#ed,#ed2) ins.tc.ai,:is(#ed,#ed2) del.tc.ai{color:var(--tai)}
+:is(#ed,#ed2) [data-brk]{--tc:var(--tme)}
+:is(#ed,#ed2) [data-brk][data-by=ai]{--tc:var(--tai)}
+:is(#ed,#ed2) :is(p,h2,blockquote)[data-brk]::before{content:'¶';color:var(--tc);font-style:normal;font-weight:400;margin-right:.25em}
+:is(#ed,#ed2) :is(p,h2,blockquote)[data-brk=del]::before{text-decoration:line-through;opacity:.65}
+:is(#ed,#ed2) :is(figure,hr)[data-brk]{outline:2px solid var(--tc);outline-offset:3px}
+:is(#ed,#ed2) :is(figure,hr)[data-brk=del]{outline-style:dashed;opacity:.5}
 .spkbar{position:fixed;left:50%;transform:translateX(-50%);bottom:40px;z-index:18;display:flex;gap:4px;align-items:center;max-width:calc(100% - 24px);background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.16);padding:5px 6px}
 .spkbar[hidden]{display:none}
 .spkbar button{min-width:34px;min-height:30px;padding:0 8px}
@@ -275,19 +275,19 @@ body.cplanon .app,body.cplanon .foot,body.cplanon .plan{margin-right:min(420px,1
 .notebar textarea{flex:1;font:14px/1.4 var(--ui);min-height:3.2em;resize:vertical;border:1px solid var(--line);border-radius:6px;padding:4px 6px;background:var(--paper);color:var(--ink)}
 .notebar .nside{display:flex;flex-direction:column;gap:4px;align-items:stretch}
 .notebar .nlab{color:var(--mute);font-size:12px}
-:is(#ed,#chv) .ProseMirror p:is(.msgin,.msgout){text-indent:0;text-align:left;font-family:"Instrument Sans",system-ui,sans-serif;font-size:.85em;line-height:1.35;border:1px solid currentColor;border-radius:.9em;padding:.3em .75em;width:fit-content;min-width:3em;max-width:72%;margin:.4em 0}
-:is(#ed,#chv) .ProseMirror p.msgout{margin-left:auto;background:var(--line);border-color:var(--line)}
-:is(#ed,#chv) .ProseMirror figure.img{margin:1em auto;text-align:center;text-indent:0}
-:is(#ed,#chv) .ProseMirror figure.img img{display:block;width:100%;height:auto;max-height:60vh;object-fit:contain;background:var(--line)}
-:is(#ed,#chv) .ProseMirror figure.img figcaption{font-size:.85em;font-style:italic;margin-top:.4em}
-:is(#ed,#chv) .ProseMirror figure.img .imiss{font-size:13px;color:var(--mute)}
-:is(#ed,#chv) .ProseMirror figure.ProseMirror-selectednode{outline:2px solid var(--acc);outline-offset:4px}
+:is(#ed,#ed2,#chv) .ProseMirror p:is(.msgin,.msgout){text-indent:0;text-align:left;font-family:"Instrument Sans",system-ui,sans-serif;font-size:.85em;line-height:1.35;border:1px solid currentColor;border-radius:.9em;padding:.3em .75em;width:fit-content;min-width:3em;max-width:72%;margin:.4em 0}
+:is(#ed,#ed2,#chv) .ProseMirror p.msgout{margin-left:auto;background:var(--line);border-color:var(--line)}
+:is(#ed,#ed2,#chv) .ProseMirror figure.img{margin:1em auto;text-align:center;text-indent:0}
+:is(#ed,#ed2,#chv) .ProseMirror figure.img img{display:block;width:100%;height:auto;max-height:60vh;object-fit:contain;background:var(--line)}
+:is(#ed,#ed2,#chv) .ProseMirror figure.img figcaption{font-size:.85em;font-style:italic;margin-top:.4em}
+:is(#ed,#ed2,#chv) .ProseMirror figure.img .imiss{font-size:13px;color:var(--mute)}
+:is(#ed,#ed2,#chv) .ProseMirror figure.ProseMirror-selectednode{outline:2px solid var(--acc);outline-offset:4px}
 .imgbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--mute);padding:6px 0}
 .imgbar[hidden]{display:none}
 .imgbar input[type=text]{flex:1;min-width:10em}
-:is(#ed,#chv) .ProseMirror .al-l{text-align:left;text-indent:0}
-:is(#ed,#chv) .ProseMirror .al-c{text-align:center;text-indent:0}
-:is(#ed,#chv) .ProseMirror .al-r{text-align:right;text-indent:0}
+:is(#ed,#ed2,#chv) .ProseMirror .al-l{text-align:left;text-indent:0}
+:is(#ed,#ed2,#chv) .ProseMirror .al-c{text-align:center;text-indent:0}
+:is(#ed,#ed2,#chv) .ProseMirror .al-r{text-align:right;text-indent:0}
 .ProseMirror-gapcursor{display:none;pointer-events:none;position:absolute}
 .ProseMirror-gapcursor:after{content:"";display:block;position:absolute;top:-2px;width:20px;border-top:1px solid var(--ink);animation:ProseMirror-cursor-blink 1.1s steps(2,start) infinite}
 @keyframes ProseMirror-cursor-blink{to{visibility:hidden}}
@@ -355,7 +355,7 @@ dialog menu{display:flex;justify-content:flex-end;gap:8px;padding:0;margin:16px 
 .row .add,.row .ren{min-width:26px;min-height:26px;padding:0;color:var(--mute);display:none}
 .row:hover .add,.row:hover .ren,.row:focus-within .add,.row:focus-within .ren{display:inline-block}
 .row .sum{color:var(--mute);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45%}
-:is(#ed,#chv) .ProseMirror .gl{text-decoration:underline dotted var(--acc);text-decoration-thickness:1.5px;text-underline-offset:3px}
+:is(#ed,#ed2,#chv) .ProseMirror .gl{text-decoration:underline dotted var(--acc);text-decoration-thickness:1.5px;text-underline-offset:3px}
 .f.v{grid-template-columns:1fr;gap:4px}
 .f.v span{color:var(--mute);font-size:13px}
 .f.v input,.f.v select{width:100%}
@@ -399,6 +399,17 @@ textarea{width:100%;font:15px/1.45 var(--ui);color:inherit;background:var(--bg);
 }
 @media(prefers-reduced-motion:reduce){.setup{transition:none}}
 /* Fixed columns, so hiding one panel never shifts the others into its track. */
+.writer2{display:none}
+.app.split{grid-template-columns:260px minmax(0,1fr) minmax(0,1fr)}
+.app.split.nobinder{grid-template-columns:0 minmax(0,1fr) minmax(0,1fr)}
+.app.split .desk{display:none}
+.app.split .writer2{display:block;grid-column:3;grid-row:1;background:var(--desk);padding:0 16px 40vh;border-left:1px solid var(--line)}
+.bar2{position:sticky;top:0;z-index:4;display:flex;gap:6px;align-items:center;padding:8px 0;background:var(--desk)}
+.bar2 select{flex:1;min-width:0}
+@media(max-width:900px){
+ .app.split,.app.split.nobinder{grid-template-columns:0 minmax(0,1fr) 0;grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
+ .app.split .writer2{grid-column:2;grid-row:2;border-left:0;border-top:1px solid var(--line)}
+}
 .app>.binder{grid-column:1;grid-row:1}.app>.writer{grid-column:2;grid-row:1}.app>.desk{grid-column:3;grid-row:1}
 .topbar,.foot{flex:none}
 .wwrap{display:flex;justify-content:center;gap:18px;align-items:flex-start}
@@ -414,7 +425,7 @@ textarea{width:100%;font:15px/1.45 var(--ui);color:inherit;background:var(--bg);
 .ccard .acts{display:flex;justify-content:flex-end;gap:4px;margin-top:4px}
 .ccard .acts button{min-height:26px;font-size:12px;padding:0 8px}
 .ccard.orphan{position:static;margin-top:8px;opacity:.8}
-:is(#ed,#chv) .ProseMirror .cm{background:color-mix(in srgb,var(--acc) 14%,transparent);border-bottom:1.5px solid color-mix(in srgb,var(--acc) 55%,transparent)}
+:is(#ed,#ed2,#chv) .ProseMirror .cm{background:color-mix(in srgb,var(--acc) 14%,transparent);border-bottom:1.5px solid color-mix(in srgb,var(--acc) 55%,transparent)}
 @media(max-width:1100px){.rail{width:190px}}
 .rail{width:clamp(150px,28%,250px)}
 .wwrap .sheet{padding-left:min(calc(var(--mo) * 1in),6%);padding-right:min(calc(var(--mo) * 1in),6%)}
