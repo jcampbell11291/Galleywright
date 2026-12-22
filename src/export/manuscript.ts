@@ -113,6 +113,9 @@ export async function buildManuscript({ blocks, title, author, words, info, end 
       const head: string[] = []
       if (num) head.push(`Chapter ${num}`)
       if (name) head.push(name)
+      // The chapter's time and place line is part of the text, so it goes in too.
+      const slug = (b.dataset.slug || '').trim()
+      if (slug) head.push(slug)
       if (!head.length) continue
       // A new page, the heading about a third of the way down: six blank
       // double-spaced lines (two inches) below the top margin. Blank lines

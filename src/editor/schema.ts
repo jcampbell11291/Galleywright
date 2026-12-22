@@ -14,7 +14,8 @@ export type ParaStyle = 'p' | 'epi' | 'attr' | 'verse' | 'letter' | 'ul' | 'ol' 
 export const PARA_STYLES: ParaStyle[] = ['p', 'epi', 'attr', 'verse', 'letter', 'ul', 'ol', 'msgin', 'msgout']
 export type BlockAlign = '' | 'l' | 'c' | 'r'
 
-const alignAttr = { default: '' as BlockAlign }
+// `validate` makes a file whose attribute has the wrong type go through readDoc's repair, not into the page.
+const alignAttr = { default: '' as BlockAlign, validate: 'string' }
 const readAlign = (el: HTMLElement): BlockAlign =>
   el.classList.contains('al-l') ? 'l' : el.classList.contains('al-c') ? 'c' : el.classList.contains('al-r') ? 'r' : ''
 const classes = (...c: (string | false | null | undefined)[]): Record<string, string> => {
@@ -29,7 +30,7 @@ export const schema = new Schema({
     paragraph: {
       group: 'block',
       content: 'inline*',
-      attrs: { style: { default: 'p' as ParaStyle }, align: alignAttr },
+      attrs: { style: { default: 'p' as ParaStyle, validate: 'string' }, align: alignAttr },
       parseDOM: [
         {
           tag: 'p',
@@ -71,7 +72,7 @@ export const schema = new Schema({
       atom: true,
       selectable: true,
       draggable: true,
-      attrs: { src: { default: '' }, size: { default: 100 }, page: { default: false }, caption: { default: '' } },
+      attrs: { src: { default: '', validate: 'string' }, size: { default: 100, validate: 'number' }, page: { default: false, validate: 'boolean' }, caption: { default: '', validate: 'string' } },
       parseDOM: [
         {
           tag: 'figure.img[data-img]',
@@ -129,7 +130,7 @@ export const schema = new Schema({
       group: 'inline',
       atom: true,
       selectable: true,
-      attrs: { text: { default: '' } },
+      attrs: { text: { default: '', validate: 'string' } },
       parseDOM: [{ tag: 'sup.fn', getAttrs: (el) => ({ text: (el as HTMLElement).dataset.t ?? '' }) }],
       toDOM: (n): DOMOutputSpec => ['sup', { class: 'fn' + (n.attrs.text.trim() ? '' : ' empty'), 'data-t': n.attrs.text, title: n.attrs.text || 'Empty note' }]
     },
@@ -163,7 +164,7 @@ export const schema = new Schema({
       toDOM: (): DOMOutputSpec => ['s', 0]
     },
     comment: {
-      attrs: { id: {} },
+      attrs: { id: { validate: 'string' } },
       inclusive: false,
       excludes: '',
       parseDOM: [{ tag: 'span.cm[data-c]', getAttrs: (el) => ({ id: (el as HTMLElement).dataset.c }) }],

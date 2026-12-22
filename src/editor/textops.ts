@@ -302,6 +302,31 @@ export function markComment(json: DocJSON, quote: string, id: string): DocJSON {
   return state.apply(state.tr.addMark(h.from, h.to, schema.marks.comment.create({ id }))).doc.toJSON() as DocJSON
 }
 
+/**
+ * Put margin comments back on their words after a scene is rewritten. A comment
+ * whose words appear more than once stays on the same one, counted from the
+ * start. Returns the new text and the ids of the comments that found a place.
+ */
+export function moveComments(from: DocJSON, to: DocJSON): { doc: DocJSON; kept: Set<string> } {
+  const old = readDoc(from).doc
+  const kept = new Set<string>()
+  let state = EditorState.create({ schema, doc: readDoc(to).doc })
+  for (const [id, quote] of commentQuotes(from)) {
+    const words = escText(quote)
+    const hits = findAll(state.doc, words)
+    if (!hits.length) continue
+    let nth = 0
+    for (const h of findAll(old, words)) {
+      if (old.rangeHasMark(h.from, h.to, schema.marks.comment.create({ id }))) break
+      nth++
+    }
+    const h = hits[Math.min(nth, hits.length - 1)]
+    state = state.apply(state.tr.addMark(h.from, h.to, schema.marks.comment.create({ id })))
+    kept.add(id)
+  }
+  return { doc: state.doc.toJSON() as DocJSON, kept }
+}
+
 /** The words each comment is anchored on, by comment id. */
 export function commentQuotes(json: DocJSON): Map<string, string> {
   const out = new Map<string, string>()

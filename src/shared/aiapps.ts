@@ -39,8 +39,8 @@ export function serverEntry(c: AiConnection, o: AiOptions = {}, node = false): {
   return node ? { command: 'node', args: [c.script, ...extra] } : { command: c.command, args: [...c.args, ...extra] }
 }
 
-/** Quote one word for PowerShell or a POSIX shell, only if it needs it. */
-const shellWord = (s: string): string => (/^[\w@%+=:,./\\-]+$/.test(s) ? s : `"${s.replace(/(["`$])/g, '`$1')}"`)
+/** Quote one word for PowerShell, only if it needs it. PowerShell takes curly double quotes for plain ones, so they are escaped too. */
+const shellWord = (s: string): string => (/^[\w@%+=:,./\\-]+$/.test(s) ? s : `"${s.replace(/(["“”„`$])/g, '`$1')}"`)
 
 /** Setup for one app: what to do, where, and the text to paste. */
 export function configFor(app: AiApp, c: AiConnection, o: AiOptions = {}): { how: string; text: string } {

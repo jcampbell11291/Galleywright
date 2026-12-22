@@ -1,10 +1,10 @@
 // Spelling and grammar, checked on this computer by Harper (Apache-2.0,
 // github.com/automattic/harper). Runs in a worker so typing never waits on it.
 import { LocalLinter, SuggestionKind } from 'harper.js'
-import { binaryInlined } from 'harper.js/binaryInlined'
+import { binary } from 'harper.js/binary'
 import type { ProofIn, ProofLint, ProofOut } from '../../editor/proof'
 
-const linter = new LocalLinter({ binary: binaryInlined })
+const linter = new LocalLinter({ binary })
 // Rules that misfire on fiction: long sentences are a style choice, numbers are
 // spelled out, and dialogue running across paragraphs leaves quotes open on purpose.
 // AvoidCurses flags every swear word; Galleywright's own check (swearIssues in

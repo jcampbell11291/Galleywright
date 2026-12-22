@@ -186,7 +186,8 @@ export class Proofer {
 
   /** Words the checker should accept: glossary names and the book's own dictionary. */
   setWords(words: string[]): void {
-    this.cache.clear()
+    // A new cache, so results still on their way from before these words can't land in it (see run).
+    this.cache = new Map()
     this.worker.postMessage({ type: 'words', words: [...new Set(words.filter(Boolean))] })
   }
 
@@ -232,9 +233,11 @@ export class Proofer {
     this.running = true
     try {
       const doc = v.state.doc
+      const cache = this.cache
       const need = [...new Set(textBlocks(doc).map((b) => b.text))].filter((t) => !this.cache.has(t))
       if (need.length) {
         const res = await this.request(need)
+        if (this.cache !== cache) return this.schedule(10)
         for (const r of res) this.cache.set(r.key, r.lints)
         if (this.cache.size > 5000) this.cache = new Map([...this.cache].slice(-2500))
       }

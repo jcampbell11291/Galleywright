@@ -1003,16 +1003,32 @@ export function docText(doc: DocJSON, sep = '\n'): string {
 
 export const countWords = (text: string): number => (text.match(/\S+/g) || []).length
 
+/**
+ * Each text's word count and first words. The sidebar and footer ask for every
+ * scene's after each keystroke, and only the scene typed in has changed: an
+ * edit always makes a new document rather than changing the old one.
+ */
+const facts = new WeakMap<DocJSON, { words: number; start: string }>()
+function docFacts(doc: DocJSON): { words: number; start: string } {
+  let f = facts.get(doc)
+  if (!f) {
+    const t = docText(doc, ' ')
+    const all = t.match(/\S+/g) || []
+    facts.set(doc, (f = { words: all.length, start: all.slice(0, 6).join(' ') }))
+  }
+  return f
+}
+
 export function sceneWords(scene: SceneFile | undefined): number {
-  return scene && !scene.unreadable ? countWords(docText(scene.doc, ' ')) : 0
+  return scene && !scene.unreadable ? docFacts(scene.doc).words : 0
 }
 
 export function sceneLabel(scene: SceneFile | undefined, index: number): string {
   if (!scene) return 'Missing scene'
   if (scene.unreadable) return 'Unreadable scene file'
   if (scene.title.trim()) return scene.title.trim()
-  const t = docText(scene.doc, ' ').trim()
-  return t ? t.split(/\s+/).slice(0, 6).join(' ') + '…' : `Scene ${index + 1}`
+  const t = docFacts(scene.doc).start
+  return t ? t + '…' : `Scene ${index + 1}`
 }
 
 const ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ')
@@ -1062,22 +1078,59 @@ export function headText(k: HeadSource, chapterHeadText: string, S: Pick<BookSet
 }
 
 /**
+ * Bring `want` up to date with changes made since: a field that is the same in
+ * `want` and `was` wasn't part of the step between them, so it takes its value
+ * in `now`. Rows are matched by id; `except` names fields to leave as wanted.
+ */
+export function keepLater<T extends { id: string }>(want: T[], was: T[], now: T[], except: (keyof T)[] = []): T[] {
+  return want.map((w) => {
+    const o = was.find((x) => x.id === w.id)
+    const n = now.find((x) => x.id === w.id)
+    if (!o || !n) return w
+    const out = { ...w }
+    for (const k of new Set([...Object.keys(w), ...Object.keys(o), ...Object.keys(n)]) as Set<keyof T>) {
+      if (except.includes(k) || JSON.stringify(w[k]) !== JSON.stringify(o[k])) continue
+      if (n[k] === undefined) delete out[k]
+      else out[k] = n[k]
+    }
+    return out
+  })
+}
+
+/**
  * Fold changes another program (Claude, through the MCP server) made to
  * project.json into this window's copy, when this window has unsaved changes
  * of its own: chapters, scenes and glossary lists that are new on disk are
  * added; nothing of ours is removed or reordered.
  */
-export function mergeProject(ours: ProjectFile, theirs: ProjectFile): ProjectFile {
+export function mergeProject(ours: ProjectFile, theirs: ProjectFile, base?: ProjectFile): ProjectFile {
   const out: ProjectFile = JSON.parse(JSON.stringify(ours))
-  const have = new Set(out.binder.flatMap((c) => c.scenes.map((s) => s.id)))
+  // With the file as it was before either changed it: what we didn't touch
+  // follows theirs, and what we deleted isn't put back.
+  if (base) {
+    if (JSON.stringify(ours.binder) === JSON.stringify(base.binder)) out.binder = JSON.parse(JSON.stringify(theirs.binder))
+    else out.binder = keepLater(out.binder, base.binder, theirs.binder, ['scenes'])
+    out.glossaries = keepLater(out.glossaries, base.glossaries, theirs.glossaries)
+    if (out.labels) out.labels = keepLater(out.labels, base.labels ?? [], theirs.labels ?? [])
+  }
+  const gone = {
+    chapters: new Set(base?.binder.map((c) => c.id)),
+    scenes: new Set(base?.binder.flatMap((c) => c.scenes.map((s) => s.id))),
+    lists: new Set(base?.glossaries.map((g) => g.id)),
+    labels: new Set(base?.labels?.map((l) => l.id)),
+    words: new Set(base?.dictionary)
+  }
+  const have = new Set([...out.binder.flatMap((c) => c.scenes.map((s) => s.id)), ...gone.scenes])
   theirs.binder.forEach((tc, ti) => {
     let oc = out.binder.find((c) => c.id === tc.id)
     if (!oc) {
+      if (gone.chapters.has(tc.id)) return
       const scenes = tc.scenes.filter((s) => !have.has(s.id))
       if (!scenes.length) return
       oc = { ...JSON.parse(JSON.stringify(tc)), scenes: [] } as ChapterEntry
       // Put a new chapter after the chapter it follows on disk.
-      const prev = ti > 0 ? out.binder.findIndex((c) => c.id === theirs.binder[ti - 1].id) : -1
+      let prev = -1
+      for (let i = ti - 1; i >= 0 && prev < 0; i--) prev = out.binder.findIndex((c) => c.id === theirs.binder[i].id)
       out.binder.splice(prev + 1, 0, oc)
     }
     tc.scenes.forEach((ts, si) => {
@@ -1087,19 +1140,23 @@ export function mergeProject(ours: ProjectFile, theirs: ProjectFile): ProjectFil
       have.add(ts.id)
     })
   })
-  for (const g of theirs.glossaries) if (!out.glossaries.some((x) => x.id === g.id)) out.glossaries.push({ ...g })
-  for (const l of theirs.labels ?? []) if (!(out.labels ??= []).some((x) => x.id === l.id)) out.labels.push({ ...l })
-  for (const w of theirs.dictionary) if (!out.dictionary.includes(w)) out.dictionary.push(w)
+  for (const g of theirs.glossaries) if (!gone.lists.has(g.id) && !out.glossaries.some((x) => x.id === g.id)) out.glossaries.push({ ...g })
+  for (const l of theirs.labels ?? []) if (!gone.labels.has(l.id) && !(out.labels ??= []).some((x) => x.id === l.id)) out.labels.push({ ...l })
+  for (const w of theirs.dictionary) if (!gone.words.has(w) && !out.dictionary.includes(w)) out.dictionary.push(w)
   return out
 }
 
 /** File-name-safe version of a title. */
-export const safeName = (t: string): string =>
-  (t || 'Untitled')
-    .replace(/[\\/:*?"<>|]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 80) || 'Untitled'
+export const safeName = (t: string): string => {
+  const n =
+    (t || 'Untitled')
+      .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80) || 'Untitled'
+  // Windows keeps these names for devices, whatever ending they get.
+  return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(n) ? '_' + n : n
+}
 
 /** Words the spell check should accept for this book: glossary names and aliases, and its own dictionary. */
 export function bookWords(data: ProjectData): string[] {
