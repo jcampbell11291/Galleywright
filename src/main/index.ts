@@ -333,7 +333,6 @@ function createWindow(): void {
     if (/^https:\/\//.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
-  win.webContents.session.setSpellCheckerLanguages(['en-US'])
   win.webContents.on('context-menu', (_e, params) => {
     const items: MenuItemConstructorOptions[] = []
     for (const s of params.dictionarySuggestions.slice(0, 6)) {
@@ -1072,6 +1071,9 @@ else {
     if (!process.windowsStore) app.setAppUserModelId('io.github.jcampbell11291.galleywright')
     serveRenderer()
     useTrustFile(path.join(app.getPath('userData'), 'trusted-network-folders.json'))
+    // Harper checks spelling on this computer. Chromium's own checker would
+    // download a dictionary from Google, even with it turned off for the window.
+    session.defaultSession.setSpellCheckerEnabled(false)
     // The app needs no camera, microphone, location or notifications: refuse every request.
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false))
     session.defaultSession.setPermissionCheckHandler(() => false)
