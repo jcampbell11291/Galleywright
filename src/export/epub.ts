@@ -6,7 +6,7 @@
 // book's trim, margins and running heads don't apply here. The chosen
 // typeface is named in the stylesheet but not embedded.
 import JSZip from 'jszip'
-import { chapterLabel, matterInfo, type BookSettings, type MatterKind } from '../core/model'
+import { openingLabel, matterInfo, type BookSettings, type MatterKind } from '../core/model'
 import { getImage } from '../layout/images'
 
 export interface EpubInput {
@@ -138,7 +138,7 @@ export function epubChapters(blocks: HTMLElement[], S: BookSettings, used: Set<s
       const num = b.dataset.num ? +b.dataset.num : 0
       const title = (b.textContent || '').trim()
       const slug = (b.dataset.slug || '').trim()
-      const label = num ? (S.opening === 'modern' ? String(num) : chapterLabel(num, S.chLabel) || String(num)) : ''
+      const label = num ? (S.opening === 'modern' ? String(num) : openingLabel(num, S.chLabel, title) || String(num)) : ''
       const m = matterInfo(b.dataset.matter as MatterKind)
       // The ebook's own contents page (nav.xhtml) stands in for a contents page in the book.
       skip = m?.kind === 'toc'

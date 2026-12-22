@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { chapterRefs, newChapter, newProject, newScene, setNumbered, typedNumber, type ChapterEntry, type MatterKind, type ProjectData } from '../../src/core/model'
+import { chapterRefs, newChapter, newProject, newScene, ownTitle, setNumbered, typedNumber, type ChapterEntry, type MatterKind, type ProjectData } from '../../src/core/model'
 import { markupToDoc } from '../../src/editor/textops'
 import { createProjectFolder, readProjectFolder, writeProject } from '../../src/main/store'
 import * as B from '../../src/mcp/book'
@@ -139,7 +139,10 @@ describe.each([['numbered by the app', false], ['numbered by hand', true]])('a b
     await B.addPart({ before: '1' })
     await B.addPart({ before: '9' })
     await B.addMatter({ kind: 'acknowledgments' })
-    expect(await B.createChapter({ title: 'Last' })).toContain('as chapter 10')
+    const made = await B.createChapter({ title: 'Last' })
+    expect(made).toContain('with scene 10.1.')
+    expect(made).not.toContain('may have changed')
+    expect(made.includes('It prints as Chapter 1 until')).toBe(hand)
     await B.createChapter({ title: 'In', after: 8 })
     await B.createChapter({ title: 'First of part 2', after: 'P2' })
     const b = (await readProjectFolder(dir)).project.binder
@@ -168,5 +171,69 @@ describe('numbering chapters', () => {
     await B.addPart({ before: '5' })
     await allRight()
     expect(await B.readSceneTool('8.4')).toContain('[8.4] Part 2, Chapter 4, scene 4')
+  })
+  it('converts one chapter at a time, in any order, and back', async () => {
+    await make(true)
+    await B.addPart({ before: '1' })
+    expect(await B.updateChapter({ chapter: '8', numbered: true })).toBe('Changed the numbering of chapter 8. It prints as Chapter 1 until the other chapters are numbered too.')
+    await allRight()
+    for (const c of ['3', '9', '1', '5', '2', '7', '4']) {
+      await B.updateChapter({ chapter: c, numbered: true })
+      await allRight()
+    }
+    expect(await B.updateChapter({ chapter: '6', numbered: true })).toBe('Changed the numbering of Chapter 6 [6].')
+    await allRight()
+    const o = await B.outline()
+    expect(o).toMatch(/## 8\. Chapter 8 · /)
+    expect(o).not.toContain('typed in the title')
+    await B.updateChapter({ chapter: '6', title: 'Interlude', numbered: false })
+    const b = (await readProjectFolder(dir)).project.binder
+    expect(b[6]).toMatchObject({ kind: 'unnumbered', title: 'Interlude' })
+  })
+})
+
+describe('timeline notes', () => {
+  it('are saved and shown in full, and never cut without a word', async () => {
+    await make(false)
+    const notes = `SECRET: ${'the lot moved again. '.repeat(100)}\nWhitlock recommended Tanner. END`
+    await B.createEvent({ title: 'Swap', notes })
+    const saved = Object.values((await readProjectFolder(dir)).events)[0]
+    expect(saved.notes).toBe(notes)
+    expect(await B.listTimeline({})).toContain('\n  Whitlock recommended Tanner. END')
+    await expect(B.updateEvent({ event: saved.id, append_notes: 'x'.repeat(20000) })).rejects.toThrow(/Nothing was changed/)
+    expect(Object.values((await readProjectFolder(dir)).events)[0].notes).toBe(notes)
+  })
+})
+
+describe('titles that repeat the label', () => {
+  it('are said once, and longer titles keep every word', async () => {
+    await make(false, (d) => void d.project.binder.splice(3))
+    await B.addMatter({ kind: 'acknowledgments' })
+    await B.addMatter({ kind: 'about' })
+    expect(await B.createChapter({ title: 'Chapter 4' })).toMatch(/^Added Chapter 4 \[4\] \(id \w+\), with scene 4\.1\.$/)
+    expect(await B.createChapter({ title: 'Chapter 5: The Tape' })).toContain('Added Chapter 5: Chapter 5: The Tape [5]')
+    const b = (await readProjectFolder(dir)).project.binder
+    expect(b.slice(3).map((c) => c.title)).toEqual(['', 'Chapter 5: The Tape', 'Acknowledgments', 'About the Author'])
+    const o = await B.outline()
+    expect(o).toMatch(/## B1\. Acknowledgments · /)
+    expect(o).toMatch(/## B2\. About the author · /)
+    // Titled by hand to match its place, it shows once; moved, the title no longer matches and shows.
+    expect(ownTitle({ title: 'Chapter Four', kind: 'chapter' }, 4)).toBe('')
+    expect(ownTitle({ title: 'Chapter Four', kind: 'chapter' }, 5)).toBe('Chapter Four')
+    expect(ownTitle({ title: 'Chapter 4', kind: 'unnumbered' }, undefined)).toBe('Chapter 4')
+  })
+  it('counts a part and draws the plot grid the same way, back matter or not', async () => {
+    await make(false, (d) => void d.project.binder.splice(4))
+    await B.createPlotline({ name: 'Case' })
+    await B.addMatter({ kind: 'acknowledgments' })
+    // As 0.4.1 left it: two chapters after the back matter.
+    const o = await readProjectFolder(dir)
+    const p = o.project
+    p.binder.push(...p.binder.splice(2, 2))
+    await writeProject(dir, p)
+    expect(await B.addPart({ before: '1' })).toContain('with 2 chapters in it')
+    const g = await B.plotGrid({})
+    expect(g.indexOf('[2.4]')).toBeLessThan(g.indexOf('## Not in a part'))
+    expect(g.indexOf('## Not in a part')).toBeLessThan(g.indexOf('[3.1]'))
   })
 })

@@ -3,7 +3,7 @@
 // contents page and one look.
 
 import { matterInfo, partLabel, type ChapterEntry, type MatterKind, type ProjectData } from '../core/model'
-import { bookBlocks, tocLabel, type NotePlace } from './blocks'
+import { bookBlocks, type NotePlace } from './blocks'
 
 export interface BoxOptions {
   title: string
@@ -80,7 +80,7 @@ export function boxBlocks(books: ProjectData[], o: BoxOptions, doc: Document = d
       const t = doc.createElement('span')
       t.className = 'tt'
       const name = (h.textContent || '').trim()
-      t.textContent = h.dataset.matter === 'part' ? [h.dataset.label, name].filter(Boolean).join(': ') : tocLabel(name, +(h.dataset.num || 0))
+      t.textContent = h.dataset.matter === 'part' ? [h.dataset.label, name].filter(Boolean).join(': ') : h.dataset.toc || name || 'Untitled section'
       const n = doc.createElement('span')
       n.className = 'tp'
       p.append(t, n)

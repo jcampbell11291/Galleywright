@@ -10,6 +10,9 @@ import vm from 'node:vm'
 import { BOOK_PLAN, newPlan, planWords, type PlanDoc } from '../core/planning'
 import { readPlans, writeAtomic, writePlan } from '../main/store'
 import {
+  EVENT_NOTES_MAX,
+  dropRepeats,
+  ownTitle,
   isPart,
   chapterRefs,
   partsOf,
@@ -197,13 +200,13 @@ function chapterName(d: ProjectData, ch: ChapterEntry): string {
   const { binder, settings } = d.project
   const nums = numbering(binder, settings.partRestart)
   const n = nums.get(ch.id) ?? 0
-  const title = ch.title.trim()
+  const title = ownTitle(ch, n)
   if (isPart(ch)) return partName(n, title, 'num')
   if (ch.kind !== 'chapter' && !ch.matter && typedNumber(title)) return title
   // Where numbers restart in each part, "Chapter 1" alone could be any of them.
   const part = ch.kind === 'chapter' && settings.partRestart ? partsOf(binder).get(ch.id) : undefined
   const label = ch.kind === 'chapter' ? `${part ? `Part ${nums.get(part.id)}, ` : ''}${chapterLabel(n, 'num')}` : matterInfo(ch.matter)?.label ?? 'Unnumbered section'
-  return title && title !== label ? `${label}: ${title}` : label
+  return title && title.toLowerCase() !== label.toLowerCase() ? `${label}: ${title}` : label
 }
 
 /** Where a scene is, in words, so that a wrong target shows: "Chapter 8, scene 4 (A new death) [8.4]". */
@@ -212,6 +215,14 @@ function sceneName(d: ProjectData, scene: SceneFile): string {
   const ch = b.find((c) => c.scenes.some((x) => x.id === scene.id))
   if (!ch) return `scene ${scene.id}`
   return `${chapterName(d, ch)}, scene ${ch.scenes.findIndex((x) => x.id === scene.id) + 1}${scene.title.trim() ? ` (${scene.title.trim()})` : ''} [${refOf(b, scene.id)}]`
+}
+
+/** In a book whose chapter numbers were typed as titles, the app counts only the chapters it numbers, so one of those may print another number. */
+function printsAs(d: ProjectData, ch: ChapterEntry): string {
+  const { binder, settings } = d.project
+  const n = numbering(binder, settings.partRestart).get(ch.id)
+  const byHand = binder.some((c) => c.kind === 'unnumbered' && !c.matter && typedNumber(c.title))
+  return byHand && String(n) !== chRef(binder, ch) ? ` It prints as Chapter ${n} until the other chapters are numbered too.` : ''
 }
 
 const REFS = 'chapters go by number (8), parts are P1, P2…, front matter F1…, back matter B1…, other unnumbered sections U1…'
@@ -540,11 +551,12 @@ export async function createChapter(a: { title?: string; slug?: string; text?: s
   const ch = newChapter(a.title || '', [s])
   ch.slug = a.slug || ''
   d.project.binder.splice(at, 0, ch)
+  dropRepeats(d.project.binder, d.project.settings.partRestart, [ch])
   d.project.updated = now()
   if (a.summary?.trim()) await writePlan(d.dir, { ...newPlan(ch.id), summary: a.summary.trim() })
   await writeProject(d.dir, d.project)
   const ref = chRef(d.project.binder, ch)
-  return `Added ${chapterName(d, ch)} as chapter ${ref} (id ${ch.id}), with scene ${ref}.1.${at < d.project.binder.length - 1 ? ' Chapter numbers after it may have changed; run get_outline again.' : ''}`
+  return `Added ${chapterName(d, ch)} [${ref}] (id ${ch.id}), with scene ${ref}.1.${printsAs(d, ch)}${d.project.binder.slice(at + 1).some((c) => !c.matter) ? ' Chapter numbers after it may have changed; run get_outline again.' : ''}`
 }
 
 export async function addComment(a: { scene: string; quote: string; comment: string; book?: string }): Promise<string> {
@@ -749,7 +761,7 @@ function eventLine(d: ProjectData, e: TimelineEvent): string {
     `id ${e.id}`
   ]
     .filter(Boolean)
-    .join(' · ') + (e.notes ? `\n  ${e.notes.replace(/\n+/g, ' ').slice(0, 300)}` : '')
+    .join(' · ') + (e.notes ? `\n  ${e.notes.trim().replace(/\s*\n\s*/g, '\n  ')}` : '')
 }
 
 export async function listTimeline(a: { case?: string; entry?: string; book?: string }): Promise<string> {
@@ -807,6 +819,7 @@ function applyEvent(d: ProjectData, e: TimelineEvent, a: EventChanges): Timeline
     raw.time = cleanTime(a.time)
   }
   if (a.append_notes) raw.notes = (e.notes ? e.notes.replace(/\s+$/, '') + '\n\n' : '') + a.append_notes
+  if (String(raw.notes ?? '').length > EVENT_NOTES_MAX) throw new Error(`An event’s notes can be ${EVENT_NOTES_MAX.toLocaleString('en-US')} characters long; these would be ${String(raw.notes).length.toLocaleString('en-US')}. Nothing was changed.`)
   if (Array.isArray(a.scenes)) raw.scenes = a.scenes.map((r) => findScene(d, r).scene.id)
   if (Array.isArray(a.cases)) raw.cases = a.cases.map((r) => findCase(d, r).id)
   if (Array.isArray(a.entries)) raw.entries = a.entries.map((r) => findEntry(d, r).id)
@@ -914,10 +927,13 @@ export async function updateChapter(a: { chapter: string; title?: string; slug?:
     setNumbered(ch, a.numbered)
     done.push('numbering')
   }
+  dropRepeats(d.project.binder, d.project.settings.partRestart, [ch])
   if (!done.length) throw new Error('Give a title, slug, head or numbered to change.')
   d.project.updated = now()
   await writeProject(d.dir, d.project)
-  return `Changed the ${done.join(', ')} of ${chapterName(d, ch)} [${chRef(d.project.binder, ch)}].`
+  const ref = chRef(d.project.binder, ch)
+  const early = a.numbered ? printsAs(d, ch) : ''
+  return `Changed the ${done.join(', ')} of ${early ? `chapter ${ref}` : `${chapterName(d, ch)} [${ref}]`}.${early}`
 }
 
 export const MATTER_KINDS = MATTER.map((m) => m.kind) as [MatterKind, ...MatterKind[]]
@@ -1022,8 +1038,18 @@ export async function plotGrid(a: { book?: string }): Promise<string> {
   if (!cols.length) return 'This book’s plot grid has no plotlines yet. Add one with create_plotline.'
   const lines = [`# Plot grid of ${d.project.title}`, `Plotlines: ${cols.map((p) => p.name).join(', ')}.`, '']
   const refs = chapterRefs(d.project.binder)
+  const parts = partsOf(d.project.binder)
+  let under = false
   d.project.binder.forEach((ch) => {
-    if (isPart(ch)) return void lines.push(`## ${chapterName(d, ch)}`)
+    if (isPart(ch)) {
+      under = true
+      return void lines.push(`## ${chapterName(d, ch)}`)
+    }
+    // The back matter ends a part, so a chapter after it is in none.
+    if (under && !ch.matter && !parts.has(ch.id)) {
+      under = false
+      lines.push('## Not in a part')
+    }
     ch.scenes.forEach((r, si) => {
       const s = d.scenes[r.id]
       if (!s) return

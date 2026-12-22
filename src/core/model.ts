@@ -224,6 +224,21 @@ export function typedNumber(title: string): { n: number; rest: string } | null {
   for (let n = 1; n < 100; n++) if (w === numberWords(n) || w === roman(n).toLowerCase()) return { n, rest: (m[2] || '').trim() }
   return null
 }
+/**
+ * A chapter's title to show beside its number `n`: '' where the title is only that
+ * number again ("Chapter 4" on Chapter 4), which would print twice. "Chapter 4: The
+ * tape" is a title, and stays whole.
+ */
+export function ownTitle(ch: Pick<ChapterEntry, 'title' | 'kind'>, n: number | undefined): string {
+  const t = ch.title.trim()
+  const typed = ch.kind === 'chapter' && n ? typedNumber(t) : null
+  return typed && typed.n === n && !typed.rest ? '' : t
+}
+/** Clear new chapters' titles that only repeat their number, so the number follows the chapter when it moves. */
+export function dropRepeats(binder: ChapterEntry[], restart: boolean, fresh: ChapterEntry[]): void {
+  const nums = numbering(binder, restart)
+  for (const c of fresh) c.title = ownTitle(c, nums.get(c.id))
+}
 /** Give a chapter a number, or take it away. A number typed in its title goes, or it would print twice. */
 export function setNumbered(ch: ChapterEntry, on: boolean): void {
   if (ch.matter) return
@@ -697,7 +712,7 @@ export function newScene(title = '', doc: DocJSON = emptyDoc()): SceneFile {
   return { schema: SCHEMA, id: newId(), title, status: 'draft', doc, comments: [], updated: now() }
 }
 
-export function newChapter(title = 'New chapter', scenes: SceneFile[] = []): ChapterEntry {
+export function newChapter(title = '', scenes: SceneFile[] = []): ChapterEntry {
   return { id: newId(), kind: 'chapter', title, slug: '', head: '', scenes: scenes.map((s) => ({ id: s.id })) }
 }
 
@@ -723,7 +738,7 @@ export function newProject(title = 'Untitled book', author = ''): ProjectData {
     goals: defaultGoals(),
     settings: { ...DEFAULT_SETTINGS },
     view: { ...DEFAULT_VIEW },
-    binder: [newChapter('Chapter title', [scene])],
+    binder: [newChapter('', [scene])],
     glossaries: defaultGlossaries(),
     labels: defaultLabels(),
     dictionary: [],
@@ -1090,9 +1105,11 @@ export function cleanTime(v: unknown): string {
 }
 
 /** Clean a timeline event read from disk: unknown fields dropped, missing ones filled. */
+/** The longest notes a timeline event keeps, in characters. */
+export const EVENT_NOTES_MAX = 20000
 export function migrateEvent(raw: unknown, id: string): TimelineEvent {
   const e = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-  const str = (v: unknown, max = 20000): string => (typeof v === 'string' ? v.slice(0, max) : '')
+  const str = (v: unknown, max = EVENT_NOTES_MAX): string => (typeof v === 'string' ? v.slice(0, max) : '')
   const ids = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && ID_RE.test(x)))] : [])
   return {
     schema: SCHEMA,
@@ -1236,12 +1253,24 @@ export function chapterLabel(n: number, style: BookSettings['chLabel']): string 
 }
 
 /**
- * What a chapter's running head says when a page header is set to show the
- * chapter: its own running head if one is set, else its title, else (for the
- * many books whose chapters are only numbered) the book's title.
+ * What a numbered chapter with no title of its own is called in print: "Chapter 8",
+ * or "Chapter Eight" in a book whose chapter openings spell their numbers.
+ * Worked out where it shows and never saved, so it follows the chapter's place.
  */
-export function chapterHead(ch: Pick<ChapterEntry, 'title' | 'head'>, bookTitle: string): string {
-  return (ch.head || '').trim() || ch.title.trim() || bookTitle.trim()
+export const defaultTitle = (n: number, S: Pick<BookSettings, 'opening' | 'chLabel'>): string =>
+  chapterLabel(n, S.opening === 'classic' && (S.chLabel === 'words' || S.chLabel === 'bare') ? 'words' : 'num')
+
+/** The label above a classic chapter opening. With no title either, the number shows whatever the setting, or the page would open with nothing. */
+export const openingLabel = (n: number, style: BookSettings['chLabel'], title: string): string =>
+  chapterLabel(n, style) || (title.trim() ? '' : chapterLabel(n, 'num'))
+
+/**
+ * What a chapter's running head says when a page header is set to show the
+ * chapter: its own running head if one is set, else its title, else its number
+ * (`numbered`, from defaultTitle), else, for an unnumbered section, the book's title.
+ */
+export function chapterHead(ch: Pick<ChapterEntry, 'title' | 'head'>, bookTitle: string, numbered = ''): string {
+  return (ch.head || '').trim() || ch.title.trim() || numbered || bookTitle.trim()
 }
 
 /** The text of a page header, given what that side is set to show. */

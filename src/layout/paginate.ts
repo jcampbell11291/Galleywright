@@ -2,7 +2,7 @@
 // "stage" element to decide where each page ends, so it must run in a browser
 // (the app window), and the same pages are sent to the PDF exporter as HTML.
 import { hyphenateSync } from 'hyphen/en-us'
-import { BLEED, chapterLabel, headText, matterInfo, type BookSettings, type MatterKind } from '../core/model'
+import { BLEED, openingLabel, headText, matterInfo, type BookSettings, type MatterKind } from '../core/model'
 import { getImage, ratio } from './images'
 
 export interface Page {
@@ -260,7 +260,7 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
       if (slug) div('slug', slug)
     } else {
       o.className = 'opener classic'
-      const lab = num ? chapterLabel(num, S.chLabel) : ''
+      const lab = num ? openingLabel(num, S.chLabel, t) : ''
       if (lab) div('cn', lab)
       if (t) div('ct', t)
       if (slug) div('slug', slug)

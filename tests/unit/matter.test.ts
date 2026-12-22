@@ -50,7 +50,7 @@ describe('front and back matter', () => {
     const d = book()
     const { blocks } = bookBlocks(d)
     const toc = blocks.filter((b) => b.classList.contains('toce')).map((b) => b.querySelector('.tt')!.textContent)
-    expect(toc).toEqual(['The Raid', 'Chapter Two', 'Acknowledgments', 'About the Author'])
+    expect(toc).toEqual(['The Raid', 'Chapter 2', 'Acknowledgments', 'About the Author'])
     const title = blocks.find((b) => b.dataset.matter === 'title')!
     expect(title.textContent).toBe('Chain of Custody')
     expect(title.dataset.author).toBe('J. Campbell')
@@ -62,7 +62,7 @@ describe('front and back matter', () => {
     const d = book()
     const z = await JSZip.loadAsync(await buildDocx({ blocks: bookBlocks(d).blocks, settings: d.project.settings, title: d.project.title, author: d.project.author }))
     const doc = await z.file('word/document.xml')!.async('string')
-    expect(doc).toContain('<w:instrText xml:space="preserve"> TOC \\o "1-1" \\h \\z </w:instrText>')
+    expect(doc).toContain('<w:instrText xml:space="preserve"> TOC \\o "1-1" \\f \\h \\z </w:instrText>')
     expect(doc).toContain('<w:pStyle w:val="BookTitle"/>')
     expect(doc).toContain('<w:pStyle w:val="Copyright"/>')
     expect(doc).toContain('<w:pStyle w:val="Dedication"/>')

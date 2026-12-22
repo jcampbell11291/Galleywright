@@ -16,7 +16,7 @@
 // there, so every book in the series sees the same ones.
 import { promises as fs, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { IMAGE_RE, sniffImage } from '../core/model'
+import { IMAGE_RE, numbering, sniffImage } from '../core/model'
 import {
   ID_RE,
   migrateCase,
@@ -233,7 +233,7 @@ export async function readProjectFolder(dir: string): Promise<OpenedProject> {
         scenes[ref.id] = migrateScene(s, ref.id)
       } catch (e) {
         unreadable[ref.id] = (e as Error).message
-        problems.push(`${ch.title || 'Untitled chapter'}: scene ${ref.id} could not be read (${(e as Error).message})`)
+        problems.push(`${ch.title.trim() || (ch.kind === 'chapter' ? `Chapter ${numbering(project.binder, project.settings.partRestart).get(ch.id)}` : 'Untitled section')}: scene ${ref.id} could not be read (${(e as Error).message})`)
       }
     }
   }
