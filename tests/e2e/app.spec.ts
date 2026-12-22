@@ -175,9 +175,22 @@ test('the Reference panel adds entries one after another and stays pinned beside
   await expect(page.locator('#ritems .ritem b')).toHaveText('The Ashgrove debt')
 
   // Ctrl+click on a name shows it in the panel and leaves the cursor in the text.
+  await page.evaluate(() => {
+    const w = window as any
+    w.__ev = []
+    const d = (e: any) => { const r = e.target.getBoundingClientRect?.(); return [Math.round(performance.now()), e.type, e.ctrlKey, e.button, e.clientX, e.clientY, String(e.target.className || e.target.id || e.target.nodeName), (e.target.textContent || '').slice(0, 30), e.target.dataset?.entry, r && [r.left, r.top, r.width, r.height].map(Math.round).join()] }
+    for (const t of ['pointerdown', 'mousedown', 'mouseup', 'click', 'contextmenu', 'dragstart', 'focusin', 'blur', 'keydown', 'keyup', 'scroll', 'resize']) window.addEventListener(t, (e) => w.__ev.push(d(e)), true)
+    window.addEventListener('error', (e) => w.__ev.push(['ERR', e.message, e.error?.stack]))
+    new MutationObserver((m) => w.__ev.push([Math.round(performance.now()), 'mut', m.length, String((m[0].target as any).className)])).observe(document.querySelector('#ed')!, { childList: true, subtree: true, attributes: true })
+  })
   await page.click('#ed .ProseMirror')
   await page.locator('#ed .ProseMirror .gl', { hasText: 'Nell' }).first().click({ modifiers: ['Control'] })
-  await expect(page.locator('#ename')).toHaveValue('Nell')
+  try {
+    await expect(page.locator('#ename')).toHaveValue('Nell')
+  } catch (e) {
+    console.log('DIAG', JSON.stringify(await page.evaluate(() => ({ ev: (window as any).__ev, w: [innerWidth, innerHeight, devicePixelRatio], body: document.body.className, ed: document.querySelector('#ed')!.innerHTML, ref: document.querySelector('#refp')!.className, entries: Object.values((window as any).__galleyTest.state().data.entries).map((x: any) => [x.id, x.name]) }))))
+    throw e
+  }
   expect(await page.evaluate(() => !!document.activeElement?.closest('.ProseMirror'))).toBe(true)
   // Other panels and Escape leave a pinned panel open.
   await page.keyboard.press('Escape')
