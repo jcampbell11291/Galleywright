@@ -1,6 +1,6 @@
 // Parts of the book: added in the sidebar, folded, dragged with their chapters,
 // removed without them, printed on a page of their own, and planned.
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -29,6 +29,15 @@ const T = (fn: string, ...args: unknown[]) =>
   page.evaluate(([f, a]) => (window as any).__galleyTest[f as string](...(a as unknown[])), [fn, args] as const)
 const order = async (): Promise<string[]> => (await T('state')).data.project.binder.map((c: any) => (c.matter === 'part' ? `[${c.title}]` : c.title))
 const row = (name: string) => page.locator('#tree .row.ch', { hasText: name })
+/**
+ * Drag one row onto another. The sidebar is redrawn a moment after each change, when the
+ * pages are laid out; Playwright gives up on a press whose row was replaced just before it,
+ * so have that redraw now.
+ */
+const drag = async (from: Locator, to: Locator, o: { targetPosition: { x: number; y: number } }): Promise<void> => {
+  await T('render')
+  await from.dragTo(to, o)
+}
 
 test('groups chapters into named parts', async () => {
   await page.click('#wnew')
@@ -90,13 +99,13 @@ test('folds, moves and removes a part', async () => {
   await row('Part One').locator('.tw').click()
   await expect(page.locator('#tree .row.ch')).toHaveCount(4)
   // The folded part goes after the other one, chapters and all.
-  await row('Part One').dragTo(row('Part Two'), { targetPosition: { x: 60, y: 30 } })
+  await drag(row('Part One'), row('Part Two'), { targetPosition: { x: 60, y: 30 } })
   await expect.poll(order).toEqual(['[]', 'Autopsy', 'Arrest', '[The Body]', 'Raid', 'Briefing'])
   await T('undo')
   await expect.poll(order).toEqual(['[The Body]', 'Raid', 'Briefing', '[]', 'Autopsy', 'Arrest'])
   await row('The Body').locator('.tw').click()
   // A chapter dropped on the top half of a part's row ends the part before it.
-  await row('Arrest').dragTo(row('Part Two'), { targetPosition: { x: 60, y: 4 } })
+  await drag(row('Arrest'), row('Part Two'), { targetPosition: { x: 60, y: 4 } })
   await expect.poll(order).toEqual(['[The Body]', 'Raid', 'Briefing', 'Arrest', '[]', 'Autopsy'])
   await row('The Body').hover()
   await row('The Body').locator('.del').click()
@@ -136,6 +145,37 @@ test('drags a scene to a place among a chapter’s scenes', async () => {
   }
   expect(await titles()).toEqual(['One', 'Two', 'Three'])
   const scene = (name: string) => page.locator('#tree .row.scn', { hasText: name })
-  await scene('Three').dragTo(scene('Two'), { targetPosition: { x: 60, y: 4 } })
+  await drag(scene('Three'), scene('Two'), { targetPosition: { x: 60, y: 4 } })
   await expect.poll(titles).toEqual(['One', 'Three', 'Two'])
+})
+
+test('a sidebar redraw between pressing and dropping loses neither the drag nor a click', async () => {
+  const names = (): Promise<string[]> => page.locator('#tree .row.scn .nm').allTextContents()
+  const at = async (name: string): Promise<{ x: number; y: number }> => {
+    // Asked for in one go: a redraw between finding the row and measuring it would leave nothing to measure.
+    const b = await page.locator('#tree .row.scn').evaluateAll((rows, n) => rows.find((r) => r.textContent!.includes(n))!.getBoundingClientRect().toJSON(), name)
+    return { x: b.x + 60, y: b.y + 4 }
+  }
+  expect((await names()).slice(0, 3)).toEqual(['One', 'Three', 'Two'])
+  const from = await at('Two')
+  const to = await at('Three')
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  // The pages were laid out again just then, as they are a moment after typing.
+  await T('render')
+  await page.mouse.move(from.x + 8, from.y - 8)
+  await page.mouse.move(to.x, to.y)
+  await T('render')
+  await page.mouse.move(to.x, to.y + 1)
+  await page.mouse.up()
+  await expect.poll(async () => (await names()).slice(0, 3)).toEqual(['One', 'Two', 'Three'])
+  const one = await at('One')
+  await page.mouse.move(one.x, one.y)
+  await page.mouse.down()
+  await T('render')
+  await page.mouse.up()
+  await expect(page.locator('#stitle')).toHaveValue('One')
+  // And the sidebar is up to date again afterwards.
+  await page.fill('#stitle', 'First')
+  await expect.poll(async () => (await names())[0]).toBe('First')
 })
