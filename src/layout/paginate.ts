@@ -477,6 +477,6 @@ export function bookVars(S: BookSettings): { style: Record<string, string>; clas
       '--orn': JSON.stringify(S.orn || ' '),
       '--dcn': String(S.dropcap === 'raised' ? 3 : +S.dropcap || 3)
     },
-    classes: { just: S.align === 'justify', lead: !!S.leadin }
+    classes: { just: S.align === 'justify', lead: !!S.leadin, tcaps: !!S.capsTitle }
   }
 }

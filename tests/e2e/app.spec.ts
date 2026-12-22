@@ -75,12 +75,29 @@ test('splits a scene at the cursor into a second file', async () => {
 test('imports a v1 book as a new .galley book', async () => {
   await T('importDraft')
   await expect(page.locator('#ctitle')).toHaveValue('Bad Debts')
+  // Shown as typed, as in the sidebar.
+  await expect(page.locator('#ctitle')).toHaveCSS('text-transform', 'none')
+  await expect(page.locator('#cslug')).toHaveCSS('font-variant-caps', 'normal')
   const book = path.join(dir, 'The Ledger of Harrow City.galley')
   const proj = JSON.parse(readFileSync(path.join(book, 'project.json'), 'utf8'))
   expect(proj.binder.map((c: { title: string }) => c.title)).toEqual(['Bad Debts', 'The Bridge Toll'])
   expect(proj.binder[0].scenes.length).toBe(2)
   await T('render')
   expect(await T('pages')).toBeGreaterThanOrEqual(3)
+  const printed = page.locator('#pages .opener .ct').first()
+  await expect(printed).toHaveCSS('text-transform', 'none')
+  const slug = page.locator('#pages .opener .slug').first()
+  if (await slug.count()) await expect(slug).toHaveCSS('font-variant-caps', 'normal')
+  // Book setup can put the capitals back on the page, not in the title box.
+  const caps = (on: boolean) => page.evaluate((v) => {
+    const b = document.querySelector<HTMLInputElement>('#s-capsTitle')!
+    if (b.checked !== v) b.click()
+  }, on)
+  await caps(true)
+  await expect(printed).toHaveCSS('text-transform', 'uppercase')
+  await expect(page.locator('#ctitle')).toHaveCSS('text-transform', 'none')
+  await caps(false)
+  await expect(printed).toHaveCSS('text-transform', 'none')
   await page.mouse.move(500, 300)
   await page.mouse.move(520, 330)
   await page.screenshot({ path: path.join(dir, 'app.png') })

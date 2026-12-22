@@ -21,9 +21,9 @@ anyway**.
 - **Live page preview** at common trim sizes (5 × 8 to 8.5 × 11) or a custom
   size, single pages or spreads, with real pagination: widows and orphans,
   hyphenation, headings kept with their text.
-- **Chapter openings**: modern (large numeral, spaced-caps title, a time and
-  place line, small-caps first line) or classic (centered label, drop cap or
-  raised cap).
+- **Chapter openings**: modern (large numeral, title, a time and place line,
+  small-caps first line) or classic (centered label, drop cap or raised cap).
+  Titles print as typed, or in capitals if you choose.
 - **Styles**: body text, section heading, block quote, epigraph and source,
   bold, italic, underline, small caps, alignment, page breaks, smart quotes.
 - **Special blocks** (the style list): verse (lines kept as typed), letter

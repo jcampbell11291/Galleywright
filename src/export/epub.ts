@@ -266,8 +266,8 @@ h1.ch.classic .cn{font-size:0.6em;font-variant:small-caps;letter-spacing:0.14em}
 h1.ch.classic .ct{font-size:1em}
 h1.ch.modern{text-align:left}
 h1.ch.modern .cn{font-size:2.2em;line-height:1}
-h1.ch.modern .ct{font-size:0.6em;letter-spacing:0.2em;text-transform:uppercase}
-p.slug{font-variant:small-caps;letter-spacing:0.1em;font-size:0.87em;margin-bottom:2em}
+h1.ch.modern .ct{font-size:0.6em}
+p.slug{font-size:0.87em;margin-bottom:2em}${S.capsTitle ? '\nh1.ch .ct{letter-spacing:0.2em;text-transform:uppercase}\np.slug{font-variant:small-caps;letter-spacing:0.1em}' : ''}
 h1.ch.classic + p.slug{text-align:center}
 h1.ch + p,h1.ch + p.slug + p{margin-top:2em}
 h2{font-size:1.1em;font-weight:normal;font-style:italic;text-align:center;margin:1.3em 0 0.65em}
