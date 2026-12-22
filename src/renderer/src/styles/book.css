@@ -84,6 +84,12 @@
 .page.imgpage .flow{display:flex;flex-direction:column;justify-content:center;height:100%}
 .page.imgpage .flow figure.img{margin:0 auto}
 .page.imgpage .flow figure.img img{max-height:calc((var(--h) - var(--mt) - var(--mb)) * 1in - var(--lh) * 2)}
+.page.fillpage .body{top:calc(var(--bleed,0) * -1in);bottom:calc(var(--bleed,0) * -1in)}
+.page.recto.fillpage .body{left:0;right:calc(var(--bleed,0) * -1in)}
+.page.verso.fillpage .body{right:0;left:calc(var(--bleed,0) * -1in)}
+.page.fillpage .flow,.page.fillpage .flow figure.img{display:block;height:100%;margin:0}
+.page.fillpage .flow figure.img img{width:100%;height:100%;max-height:none;aspect-ratio:auto!important;object-fit:cover}
+.page.fillpage figcaption{display:none}
 .opener .chimg{margin:0 auto calc(var(--lh) * 1);text-align:center}
 .opener .chimg img{display:block;width:100%;max-height:calc((var(--h) - var(--mt) - var(--mb)) * 1in * .3);height:auto;object-fit:contain}
 .opener.modern .chimg{text-align:left}
@@ -111,3 +117,16 @@ sup.fn{font-size:.62em;line-height:0;vertical-align:super;font-variant-numeric:l
 .page .fns .fnn,.flow p.fnote .fnn{position:absolute;left:0;width:1.1em;text-align:right;font-variant-numeric:lining-nums}
 .flow p.fnote{font-size:.88em;line-height:1.35;margin-bottom:.3em}
 .flow h2.notesh{font-style:normal;font-variant:small-caps;letter-spacing:.04em}
+
+/* On paper: plain black on nothing. The preview's off-black and cream would print as dots. */
+.print .page{color:#000;background:none}
+.print .page.fillpage{overflow:visible}
+.print .opener.modern .slug{color:#000}
+.print .flow p.toce::after{opacity:1;border-bottom-color:#808080}
+.print .page .fns::before{opacity:1}
+.pdfx .flow figure.img.missing img{background:#eee}
+/* Large print: nothing smaller than the text, and no small capitals. */
+.large .page :is(.hd,.ft,.fns),.large .flow :is(p.attr,p.epi,p.fnote,p.msgin,p.msgout,blockquote,figcaption),.large .opener .slug,.large .page.m-copyright .flow{font-size:1em}
+.large .flow p.fnote,.large .page .fns{line-height:inherit}
+.large .page *{font-variant-caps:normal!important}
+.large sup.fn{font-size:.8em}

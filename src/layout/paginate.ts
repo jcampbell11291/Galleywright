@@ -2,7 +2,7 @@
 // "stage" element to decide where each page ends, so it must run in a browser
 // (the app window), and the same pages are sent to the PDF exporter as HTML.
 import { hyphenateSync } from 'hyphen/en-us'
-import { chapterLabel, headText, matterInfo, type BookSettings, type MatterKind } from '../core/model'
+import { BLEED, chapterLabel, headText, matterInfo, type BookSettings, type MatterKind } from '../core/model'
 import { getImage, ratio } from './images'
 
 export interface Page {
@@ -352,6 +352,7 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
         // A full-page picture gets a page to itself, and the text goes on after it.
         if (pg.flow.childElementCount) newPage()
         pg.el.classList.add('imgpage')
+        if (el.classList.contains('fill')) pg.el.classList.add('fillpage')
         pg.flow.append(el)
         newPage()
       } else place(el, false)
@@ -424,6 +425,8 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
       p.blank = true
       continue
     }
+    // Nothing prints over a picture that fills the page.
+    if (p.el.classList.contains('fillpage')) continue
     // Title, copyright, dedication and epigraph pages carry no running head or page number.
     if (matterInfo(p.matter)?.plain) continue
     const k = recto ? S.headRecto : S.headVerso
@@ -454,6 +457,7 @@ export function bookVars(S: BookSettings): { style: Record<string, string>; clas
     style: {
       '--w': String(S.w),
       '--h': String(S.h),
+      '--bleed': S.bleed ? String(BLEED) : '0',
       '--mt': String(S.mt),
       '--mb': String(S.mb),
       '--mi': String(S.mi),

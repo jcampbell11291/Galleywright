@@ -220,6 +220,8 @@ body.cplanon .app,body.cplanon .foot,body.cplanon .plan{margin-right:min(420px,1
 .row.dragging{opacity:.4}
 .badd{display:flex;gap:6px;flex-wrap:wrap}
 .badd button{border:1px dashed var(--line);flex:1}
+.files .badd button{flex-basis:auto}
+.f[hidden]{display:none}
 .badd button.pri{border-style:solid}
 .badd select{flex:1;border:1px dashed var(--line)}
 .writer{background:var(--desk);padding:20px 16px 40vh}

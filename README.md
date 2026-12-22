@@ -54,6 +54,11 @@ anyway**.
   number, and whether chapter numbers start again in each part. The File panel
   can export one part. Headings like "Part Two" in a draft you import become
   parts when a chapter follows them.
+- **For printers**: a picture can fill its page to the edges, and *Bleed* in
+  Book setup adds the 0.125 in past the cut that KDP and IngramSpark ask for.
+  Book setup says so when the margins are too small for the page count. The
+  File panel can make a PDF/X-1a:2001 in black and white for a print shop, and
+  a large print edition at 16 or 18 points, without changing the book.
 - **Plot grid** (*Plan > Grid*): a row for each scene, a column for each
   plotline. Write what the scene does for each one and see where a plotline
   goes quiet. Columns have a colour, can be moved, and can start from your

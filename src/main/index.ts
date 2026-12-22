@@ -70,6 +70,7 @@ import {
   readPlans,
   writePlan
 } from './store'
+import { PdfXError, toPdfX, withPageBoxes } from '../export/pdfx'
 import { readThemes, themeFile, type Theme } from '../core/themes'
 import { isPlanId, migratePlan, type PlanDoc } from '../core/planning'
 
@@ -647,13 +648,18 @@ async function renderPdf(req: PdfRequest): Promise<Uint8Array> {
     await pw.loadURL(pageUrl('print.html'))
     await pw.webContents.executeJavaScript(`window.__galleyPrint(${JSON.stringify(req)})`)
     const pdf = await pw.webContents.printToPDF({
-      pageSize: { width: req.width, height: req.height },
+      pageSize: { width: req.width + (req.bleed || 0), height: req.height + 2 * (req.bleed || 0) },
       margins: { top: 0, bottom: 0, left: 0, right: 0 },
       printBackground: true,
       preferCSSPageSize: true,
       generateDocumentOutline: false
     })
-    return new Uint8Array(pdf)
+    const o = { title: req.title, width: req.width, height: req.height, bleed: req.bleed || 0 }
+    if (req.pdfx)
+      return await toPdfX(new Uint8Array(pdf), o).catch((e: Error) => {
+        throw e instanceof PdfXError ? new Error(`this can’t be made into PDF/X-1a: ${e.message}. An ordinary PDF will still work.`) : e
+      })
+    return req.bleed ? await withPageBoxes(new Uint8Array(pdf), o) : new Uint8Array(pdf)
   } finally {
     pw.destroy()
   }

@@ -76,7 +76,7 @@ export const schema = new Schema({
       atom: true,
       selectable: true,
       draggable: true,
-      attrs: { src: { default: '', validate: 'string' }, size: { default: 100, validate: 'number' }, page: { default: false, validate: 'boolean' }, caption: { default: '', validate: 'string' }, brk: brkAttr },
+      attrs: { src: { default: '', validate: 'string' }, size: { default: 100, validate: 'number' }, page: { default: false, validate: 'boolean' }, fill: { default: false, validate: 'boolean' }, caption: { default: '', validate: 'string' }, brk: brkAttr },
       parseDOM: [
         {
           tag: 'figure.img[data-img]',
@@ -87,6 +87,7 @@ export const schema = new Schema({
               src: e.dataset.img || '',
               size: Number.isFinite(size) ? Math.min(100, Math.max(10, size)) : 100,
               page: e.dataset.page === '1',
+              fill: e.dataset.fill === '1',
               caption: e.querySelector('figcaption')?.textContent || ''
             }
           }
@@ -109,10 +110,11 @@ export const schema = new Schema({
         return [
           'figure',
           {
-            class: 'img' + (n.attrs.page ? ' page' : '') + (info ? '' : ' missing'),
+            class: 'img' + (n.attrs.page ? (n.attrs.fill ? ' page fill' : ' page') : '') + (info ? '' : ' missing'),
             'data-img': n.attrs.src,
             'data-size': String(n.attrs.size),
             'data-page': n.attrs.page ? '1' : '0',
+            ...(n.attrs.page && n.attrs.fill ? { 'data-fill': '1' } : {}),
             style: `width:${n.attrs.page ? 100 : n.attrs.size}%`,
             ...brkOut(n)
           },
