@@ -1,6 +1,7 @@
 // The MCP server's book operations, scene markup, and the stdio server itself.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -100,6 +101,17 @@ describe('MCP book tools', () => {
     expect(o.project.binder).toHaveLength(3)
     expect(o.project.binder[1].scenes).toHaveLength(2)
     expect(docToMarkup(o.scenes[o.project.binder[1].scenes[0].id].doc)).toBe('New scene text.')
+  })
+
+  it('groups chapters under a part', async () => {
+    const before = JSON.stringify((await readProjectFolder(dir)).project)
+    expect(await B.addPart({ before: '2', title: 'The Body' })).toContain('Added Part 1: The Body at position 2, with 1 chapter in it')
+    expect(await B.outline()).toMatch(/## 2\. Part 1: The Body · 0 words/)
+    await expect(B.createScene({ chapter: '2', text: 'x' })).rejects.toThrow(/takes no scenes/)
+    await expect(B.moveScene({ scene: '1.1', chapter: '2' })).rejects.toThrow(/takes no scenes/)
+    await expect(B.moveScene({ scene: '2.1', chapter: '1' })).rejects.toThrow(/stays with the part/)
+    // Put the book back for the tests that follow.
+    await writeFile(path.join(dir, 'project.json'), before)
   })
 
   it('changes chapter headings, adds front and back matter where books have it, and moves chapters and scenes', async () => {
@@ -272,7 +284,7 @@ describe('the stdio server', () => {
     expect(r0.result.serverInfo.name).toBe('galleywright')
     expect(r0.result.instructions).toContain('get_outline')
     const tools = await call('tools/list', {})
-    expect(tools.result.tools.map((t: { name: string }) => t.name)).toEqual(expect.arrayContaining(['get_outline', 'read_scene', 'replace_in_scene', 'add_comment', 'update_case', 'read_plan', 'write_plan', 'update_scene_info', 'update_chapter', 'add_front_back_matter', 'move_chapter', 'move_scene', 'create_label', 'get_goals', 'update_series', 'list_timeline']))
+    expect(tools.result.tools.map((t: { name: string }) => t.name)).toEqual(expect.arrayContaining(['get_outline', 'read_scene', 'replace_in_scene', 'add_comment', 'update_case', 'read_plan', 'write_plan', 'update_scene_info', 'update_chapter', 'add_front_back_matter', 'add_part', 'move_chapter', 'move_scene', 'create_label', 'get_goals', 'update_series', 'list_timeline']))
     const r = await call('tools/call', { name: 'read_scene', arguments: { scene: '1.1' } })
     expect(r.result.content[0].text).toContain('Hawk ran.')
     const bad = await call('tools/call', { name: 'read_scene', arguments: { scene: '9.9' } })

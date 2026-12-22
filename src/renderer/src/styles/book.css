@@ -67,6 +67,14 @@
 .flow p.toce::after{content:"";order:1;flex:1 1 auto;border-bottom:1px dotted currentColor;opacity:.5;min-width:1em}
 .flow p.toce .tp{order:2;flex:none;font-variant-numeric:oldstyle-nums}
 
+.flow p.toce.part{margin-top:calc(var(--lh) * .5);font-variant:small-caps;letter-spacing:.04em}
+.flow p.toce.sub{padding-left:1.4em}
+/* A part's page: its number and name, with room under them for a quotation */
+.page.m-part .partpage{text-align:center;padding-top:calc((var(--h) - var(--mt) - var(--mb)) * 1in * .3);margin-bottom:calc(var(--lh) * 2)}
+.page.m-part .partpage .pn{font-variant:small-caps;letter-spacing:.14em;font-size:1.1em}
+.page.m-part .partpage .pn + .pt{margin-top:calc(var(--lh) * .75)}
+.page.m-part .partpage .pt{font-size:1.9em;line-height:1.2}
+
 /* Pictures */
 .flow figure.img{margin:calc(var(--lh) * .5) auto;text-indent:0;text-align:center}
 .flow figure.img img{display:block;width:100%;height:auto;max-height:calc((var(--h) - var(--mt) - var(--mb)) * 1in - var(--lh) * 3);object-fit:contain}

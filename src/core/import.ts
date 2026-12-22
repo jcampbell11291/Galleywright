@@ -9,6 +9,7 @@ import {
   newChapter,
   newProject,
   newScene,
+  sceneWords,
   type BookSettings,
   type ChapterEntry,
   type DocJSON,
@@ -40,6 +41,24 @@ export function fromText(t: string): string {
       return '<p>' + inl(s.replace(/\s*\n\s*/g, ' ')) + '</p>'
     })
     .join('')
+}
+
+const PART_NUM = '\\d{1,3}|[ivxl]{1,7}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve'
+const PART_HEAD = new RegExp(`^part\\s+(?:${PART_NUM})(?:\\s*[:.–—-]\\s*|\\s+|$)(.*)$`, 'i')
+/**
+ * "Part One" or "PART II: The Body" headings start parts of the book. Only
+ * when a chapter follows and there is no more than a quotation under the
+ * heading: a story told straight under "Part One" is a chapter like any other.
+ */
+function markParts(chapters: ChapterEntry[], scenes: SceneFile[]): void {
+  chapters.forEach((c, i) => {
+    const m = PART_HEAD.exec(c.title)
+    if (!m || i === chapters.length - 1 || c.scenes.length > 1) return
+    if (sceneWords(scenes.find((s) => s.id === c.scenes[0]?.id)) > 150) return
+    c.matter = 'part'
+    c.kind = 'unnumbered'
+    c.title = m[1].trim()
+  })
 }
 
 /** Split HTML into chapters (at h1) and scenes (at hr.sb). Text before the first h1 becomes an untitled, unnumbered section. */
@@ -84,6 +103,7 @@ export function htmlToBook(html: string): { chapters: ChapterEntry[]; scenes: Sc
     const el = n as HTMLElement
     if (el.tagName === 'H1') {
       flush()
+      el.querySelectorAll('br').forEach((b) => b.replaceWith(' '))
       ch = newChapter(el.textContent?.trim() || (el.dataset.untitled ? '' : 'Untitled chapter'))
       chapters.push(ch)
       continue
@@ -107,6 +127,7 @@ export function htmlToBook(html: string): { chapters: ChapterEntry[]; scenes: Sc
       c.scenes.push({ id: s.id })
     }
   }
+  markParts(chapters, scenes)
   return { chapters: chapters.filter((c) => c.kind === 'chapter' || c.scenes.length), scenes }
 }
 

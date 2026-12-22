@@ -111,6 +111,7 @@ export async function buildManuscript({ blocks, title, author, words, info, end 
       const num = b.dataset.num ? +b.dataset.num : 0
       const name = (b.textContent || '').trim()
       const head: string[] = []
+      if (b.dataset.label) head.push(b.dataset.label)
       if (num) head.push(`Chapter ${num}`)
       if (name) head.push(name)
       // The chapter's time and place line is part of the text, so it goes in too.

@@ -2,7 +2,7 @@
 // planned before they are written; the scenes as index cards on a corkboard;
 // or as rows in an outline table, with each scene's synopsis, point of view,
 // label and status. Cards can be dragged to reorder scenes. Nothing here is printed.
-import { LABEL_COLORS, STATUSES, newChapter, newId, sceneLabel, sceneWords, type ChapterEntry, type ProjectData, type SceneFile, type SceneStatus } from '../../core/model'
+import { LABEL_COLORS, STATUSES, isPart, newChapter, newId, numbering, sceneLabel, sceneWords, type ChapterEntry, type ProjectData, type SceneFile, type SceneStatus } from '../../core/model'
 import { parseOutline, planEmpty, planWords } from '../../core/planning'
 import { getPlan, setSummary, summaryOf } from './plans'
 
@@ -48,6 +48,8 @@ export function initPlan(host: PlanHost) {
   /** Chapters worth planning: leave out title, copyright, contents and the like; keep prologue and epilogue. */
   const STORY_MATTER = ['prologue', 'epilogue']
   const chapters = (): ChapterEntry[] => D().project.binder.filter((ch) => !ch.matter || STORY_MATTER.includes(ch.matter))
+  /** The same with the parts between them. */
+  const entries = (): ChapterEntry[] => D().project.binder.filter((ch) => isPart(ch) || !ch.matter || STORY_MATTER.includes(ch.matter))
   const labels = () => (D().project.labels ??= [])
   const labelOf = (s: SceneFile | undefined) => (s?.label ? labels().find((l) => l.id === s.label) : undefined)
   const matches = (s: SceneFile | undefined): boolean =>
@@ -93,8 +95,9 @@ export function initPlan(host: PlanHost) {
   }
 
   function renderCards(): string {
-    return chapters()
+    return entries()
       .map((ch) => {
+        if (isPart(ch)) return `<h2 class="ppart">${esc(host.chapterName(ch))}</h2>`
         const cards = ch.scenes
           .map((r, si) => {
             const s = D().scenes[r.id]
@@ -115,8 +118,9 @@ export function initPlan(host: PlanHost) {
   }
 
   function renderOutline(): string {
-    const rows = chapters()
+    const rows = entries()
       .map((ch) => {
+        if (isPart(ch)) return `<tr class="opart"><td colspan="7">${esc(host.chapterName(ch))}</td></tr>`
         const head = `<tr class="och"><td colspan="7">${esc(host.chapterName(ch))}${ch.title.trim() && ch.kind === 'chapter' ? ` · ${esc(ch.title.trim())}` : ''}</td></tr>`
         return (
           head +
@@ -235,7 +239,8 @@ export function initPlan(host: PlanHost) {
     if (t.id === 'plstruct') return setMode('structure')
     const cp = t.closest('[data-cplan]') as HTMLElement | null
     if (cp) return host.openChapterPlan(cp.dataset.cplan!)
-    if (t.id === 'staddch') return void addChapterAfter(chapters()[chapters().length - 1]?.id || '')
+    if (t.id === 'staddch') return void addChapterAfter(entries().at(-1)?.id || '')
+    if (t.id === 'staddpart') return void addPart()
     if (t.id === 'plcards') return setMode('cards')
     if (t.id === 'ploutline') return setMode('outline')
     if (t.id === 'plclose') return close()
@@ -374,8 +379,14 @@ export function initPlan(host: PlanHost) {
   }
 
   function renderStructure(): string {
-    const lines = chapters()
+    const nums = numbering(D().project.binder)
+    const lines = entries()
       .map((ch) => {
+        if (isPart(ch))
+          return (
+            `<div class="sline spart" data-c="${esc(ch.id)}"><span class="snum">Part ${nums.get(ch.id)}</span>` +
+            `<input class="stitle" data-k="title" value="${esc(ch.title)}" placeholder="Part name (optional)" aria-label="Part ${nums.get(ch.id)} name"></div>`
+          )
         const name = host.chapterName(ch)
         const words = ch.scenes.reduce((a, r) => a + sceneWords(D().scenes[r.id]), 0)
         const head =
@@ -406,7 +417,7 @@ export function initPlan(host: PlanHost) {
       `a scene’s plan shows greyed in the empty scene until you write over it. Nothing here is printed.<br>` +
       `<b>Enter</b> next chapter or scene · <b>Tab</b> on an empty chapter: make it a scene of the chapter above · <b>Shift+Tab</b> on a scene: start a new chapter there · ` +
       `<b>Backspace</b> on an empty line: remove it, if nothing is written there · <b>Paste</b> a list to add chapters, with indented lines as their scenes.</p>${lines}` +
-      `<div class="sadd"><button id="staddch">+ Chapter</button></div></div>`
+      `<div class="sadd"><button id="staddch">+ Chapter</button><button id="staddpart" title="A part at the end of the book. To start one at a chapter, use + Part in the sidebar.">+ Part</button></div></div>`
     )
   }
 
@@ -422,7 +433,7 @@ export function initPlan(host: PlanHost) {
       ch.title = el.value
       host.chapterChanged()
       const num = line.querySelector('.snum')
-      if (num) num.textContent = host.chapterName(ch)
+      if (num && !isPart(ch)) num.textContent = host.chapterName(ch)
     } else if (k === 'synopsis') {
       const s = D().scenes[line.dataset.s!]
       if (!s || s.unreadable) return
@@ -472,6 +483,25 @@ export function initPlan(host: PlanHost) {
     if (summary) setSummary(ch.id, summary)
     return ch.id
   }
+  /** A new part after the last chapter, to plan the chapters of. */
+  function addPart(): Promise<void> {
+    let made = ''
+    return host
+      .structural('add part', () => {
+        const ch = newChapter('', [])
+        ch.kind = 'unnumbered'
+        ch.matter = 'part'
+        ch.scenes.push(host.newScene('draft'))
+        const last = entries().at(-1)
+        binder().splice(last ? binder().indexOf(last) + 1 : binder().length, 0, ch)
+        made = ch.id
+        host.binderChanged()
+      })
+      .then(() => {
+        render()
+        root.querySelector<HTMLInputElement>(`.spart[data-c="${made}"] input`)?.focus()
+      })
+  }
   function addSceneAfter(chId: string, after: string, synopsis = ''): string {
     const ch = chapterById(chId)
     if (!ch) return ''
@@ -487,7 +517,7 @@ export function initPlan(host: PlanHost) {
     const ch = chapterById(chId)
     const list = chapters()
     const above = list[list.findIndex((c) => c.id === chId) - 1]
-    if (!ch || !above) return
+    if (!ch || !above || isPart(binder()[binder().indexOf(ch) - 1])) return
     if (!chapterBlank(ch)) {
       // Not empty: Tab goes on to its first scene.
       return focusLine({ s: ch.scenes[0]?.id }, false)
@@ -647,6 +677,10 @@ export function initPlan(host: PlanHost) {
   })
   root.addEventListener('keydown', (e) => {
     const el = e.target as HTMLTextAreaElement
+    if (e.key === 'Enter' && el.closest('.spart')) {
+      e.preventDefault()
+      return void addChapterAfter(lineOf(el).c)
+    }
     if (el.tagName !== 'TEXTAREA' || !el.closest('.struct')) return
     const where = lineOf(el)
     const k = e.key
