@@ -9,6 +9,7 @@
 // No Electron here, so the tests can run it.
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { inflateRawSync } from 'node:zlib'
 import JSZip from 'jszip'
 import { PROJECT_EXT, SERIES_EXT } from '../core/model'
 import { isProjectFolder, isSeriesFolder, readBookProject, writeAtomic } from './store'
@@ -99,7 +100,7 @@ export const backupName = (title: string, when = new Date()): string => {
 /** True if `child` is `parent` or inside it. */
 export const isInside = (parent: string, child: string): boolean => {
   const r = path.relative(path.resolve(parent), path.resolve(child))
-  return r === '' || (!!r && !r.startsWith('..') && !path.isAbsolute(r))
+  return r === '' || (r !== '..' && !r.startsWith('..' + path.sep) && !path.isAbsolute(r))
 }
 
 /** A folder name from a backup that is safe to create: one plain name with the right ending. */
@@ -120,6 +121,32 @@ async function freeFolder(parent: string, base: string, ext: string): Promise<st
     }
   }
   throw new Error('Couldn’t find a free folder name to restore into')
+}
+
+/** What JSZip knows of a file in a zip it has read, before unpacking it. */
+interface Packed {
+  uncompressedSize: number
+  compressedContent: Uint8Array
+  compression: { magic: string }
+}
+
+/**
+ * Unpack one file, stopping at the size the zip gives for it. JSZip only
+ * compares the two after unpacking everything, so a file that lies about its
+ * size could fill the computer's memory first.
+ */
+function unpack(f: JSZip.JSZipObject): Buffer {
+  const d = (f as unknown as { _data: Packed })._data
+  const damaged = (): Error => new Error(`That backup is damaged (${f.name.slice(0, 80)}), so it wasn’t restored.`)
+  if (!d?.compressedContent || !(d.uncompressedSize >= 0)) throw damaged()
+  let out: Buffer
+  try {
+    out = d.compression.magic === '\x00\x00' ? Buffer.from(d.compressedContent) : inflateRawSync(d.compressedContent, { maxOutputLength: Math.max(1, d.uncompressedSize) })
+  } catch {
+    throw damaged()
+  }
+  if (out.length !== d.uncompressedSize) throw damaged()
+  return out
 }
 
 export interface RestoreResult {
@@ -145,7 +172,7 @@ export async function restoreBackup(bytes: Uint8Array, parent: string): Promise<
   if (!mf) throw new Error('That zip isn’t a Galleywright backup (it has no galleywright-backup.json).')
   let m: Partial<BackupManifest>
   try {
-    m = JSON.parse(await mf.async('string'))
+    m = JSON.parse(unpack(mf).toString('utf8'))
   } catch {
     throw new Error('That backup’s description file is damaged.')
   }
@@ -186,23 +213,30 @@ export async function restoreBackup(bytes: Uint8Array, parent: string): Promise<
       restoredSeries = true
     }
   }
-  for (const it of items) {
-    if (it.root === 'series' && !restoredSeries) continue
-    const base = it.root === 'book' ? dir : sdir!
-    const out = path.join(base, ...it.rel.split('/'))
-    if (!isInside(base, out)) throw new Error('That backup tried to write outside its folder.')
-    await fs.mkdir(path.dirname(out), { recursive: true })
-    await fs.writeFile(out, await it.file.async('uint8array'))
-  }
-  if (!(await isProjectFolder(dir))) throw new Error('The restored folder isn’t a book.')
-  // Point the book at its series wherever that ended up.
-  if (sdir) {
-    const pj = path.join(dir, 'project.json')
-    const p = JSON.parse(await fs.readFile(pj, 'utf8'))
-    if (p.series && typeof p.series === 'object') {
-      p.series.path = path.relative(dir, sdir).split(path.sep).join('/')
-      await writeAtomic(pj, JSON.stringify(p, null, 2))
+  try {
+    for (const it of items) {
+      if (it.root === 'series' && !restoredSeries) continue
+      const base = it.root === 'book' ? dir : sdir!
+      const out = path.join(base, ...it.rel.split('/'))
+      if (!isInside(base, out)) throw new Error('That backup tried to write outside its folder.')
+      await fs.mkdir(path.dirname(out), { recursive: true })
+      await fs.writeFile(out, unpack(it.file))
     }
+    if (!(await isProjectFolder(dir))) throw new Error('The restored folder isn’t a book.')
+    // Point the book at its series wherever that ended up.
+    if (sdir) {
+      const pj = path.join(dir, 'project.json')
+      const p = JSON.parse(await fs.readFile(pj, 'utf8'))
+      if (p.series && typeof p.series === 'object') {
+        p.series.path = path.relative(dir, sdir).split(path.sep).join('/')
+        await writeAtomic(pj, JSON.stringify(p, null, 2))
+      }
+    }
+  } catch (e) {
+    // Half a book looks like a whole one in the folder list: take out what this restore made (both folders were new).
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    if (restoredSeries) await fs.rm(sdir!, { recursive: true, force: true }).catch(() => undefined)
+    throw e
   }
   return { dir, title: typeof m.title === 'string' ? m.title : book.slice(0, -PROJECT_EXT.length), ...(sdir ? { series: { dir: sdir, restored: restoredSeries } } : {}) }
 }

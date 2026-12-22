@@ -28,11 +28,20 @@ const book = z.string().optional().describe('Book title or folder. Leave out for
 const sceneRef = z.string().describe('Scene reference from get_outline, such as "2.1", or a scene id.')
 
 const text = (t: string): { content: { type: 'text'; text: string }[] } => ({ content: [{ type: 'text', text: t }] })
+// One call at a time. An assistant may send several at once, and each reads the
+// book, changes it and writes it back, so side by side one would undo another.
+let queue: Promise<unknown> = Promise.resolve()
+const inTurn = <T>(f: () => Promise<T>): Promise<T> => {
+  const p = queue.then(f)
+  queue = p.catch(() => undefined)
+  return p
+}
+
 const run =
   <A>(f: (a: A) => Promise<string>) =>
   async (a: A): Promise<{ content: { type: 'text'; text: string }[]; isError?: boolean }> => {
     try {
-      return text(await f(a))
+      return text(await inTurn(() => f(a)))
     } catch (e) {
       return { ...text(String((e as Error)?.message || e)), isError: true }
     }
@@ -77,7 +86,7 @@ export function makeServer(): McpServer {
     'write_scene',
     {
       title: 'Rewrite a scene',
-      description: 'Replace a whole scene’s text with new markup text. Takes a snapshot first. Comments whose words no longer exist are dropped.',
+      description: 'Replace a whole scene’s text with new markup text. Takes a snapshot first. Margin comments stay on their words; your own are dropped if their words are gone, the writer’s are kept.',
       inputSchema: { scene: sceneRef, text: z.string(), title: z.string().optional().describe('Scene title (shown only in the sidebar).'), book },
       annotations: { ...WR, destructiveHint: true }
     },

@@ -4,16 +4,41 @@
 
 export type Op<T> = { op: '=' | '+' | '-'; items: T[] }
 
+/** Texts with more differences than this are shown as replaced whole: a finer comparison would be unreadable, and its cost grows with the square of this. */
+const MAX_EDITS = 3000
+
 export function diff<T>(a: T[], b: T[], eq: (x: T, y: T) => boolean = (x, y) => x === y): Op<T>[] {
+  // What the two start and end with in common needs no search.
+  let s = 0
+  while (s < a.length && s < b.length && eq(a[s], b[s])) s++
+  let e = 0
+  while (e < a.length - s && e < b.length - s && eq(a[a.length - 1 - e], b[b.length - 1 - e])) e++
+  const mid = search(a.slice(s, a.length - e), b.slice(s, b.length - e), eq)
+  const out: Op<T>[] = []
+  const add = (o: Op<T>): void => {
+    if (!o.items.length) return
+    const last = out[out.length - 1]
+    if (last?.op === o.op) last.items = last.items.concat(o.items)
+    else out.push(o)
+  }
+  add({ op: '=', items: a.slice(0, s) })
+  mid.forEach(add)
+  add({ op: '=', items: a.slice(a.length - e) })
+  return out
+}
+
+function search<T>(a: T[], b: T[], eq: (x: T, y: T) => boolean): Op<T>[] {
+  if (!a.length || !b.length) return [{ op: '-', items: a }, { op: '+', items: b }]
   const n = a.length
   const m = b.length
-  const max = n + m
+  const max = Math.min(n + m, MAX_EDITS)
   const off = max + 1
   const v = new Int32Array(2 * max + 3)
+  // Before each step, only the diagonals the steps so far have reached: trace[d][k + d + 1].
   const trace: Int32Array[] = []
   let done = false
   for (let d = 0; d <= max && !done; d++) {
-    trace.push(v.slice())
+    trace.push(v.slice(off - d - 1, off + d + 2))
     for (let k = -d; k <= d; k += 2) {
       let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1
       let y = x - k
@@ -25,6 +50,7 @@ export function diff<T>(a: T[], b: T[], eq: (x: T, y: T) => boolean = (x, y) => 
       }
     }
   }
+  if (!done) return [{ op: '-', items: a }, { op: '+', items: b }]
   // Walk back through the saved frontiers to recover the edit script.
   const rev: { op: '=' | '+' | '-'; item: T }[] = []
   let x = n
@@ -32,9 +58,9 @@ export function diff<T>(a: T[], b: T[], eq: (x: T, y: T) => boolean = (x, y) => 
   for (let d = trace.length - 1; d > 0; d--) {
     const vv = trace[d]
     const k = x - y
-    const down = k === -d || (k !== d && vv[off + k - 1] < vv[off + k + 1])
+    const down = k === -d || (k !== d && vv[d + k] < vv[d + k + 2])
     const pk = down ? k + 1 : k - 1
-    const px = vv[off + pk]
+    const px = vv[d + pk + 1]
     const py = px - pk
     while (x > px && y > py) rev.push({ op: '=', item: a[--x] }), y--
     if (down) rev.push({ op: '+', item: b[--y] })

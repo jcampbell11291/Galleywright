@@ -42,8 +42,10 @@ import {
   isProjectFolder,
   isSeriesFolder,
   leaveSeries,
+  noteSeriesLists,
   readSeries,
   relPath,
+  seriesBookDir,
   seriesDirOf,
   seriesView,
   withSeries,
@@ -127,9 +129,24 @@ async function addRecent(p: string, title: string): Promise<void> {
 
 // What this app last wrote to each book file, so its own saves aren't mistaken
 // for someone else's change.
-const ownWrites = new Map<string, string>()
+// The folder watcher can read a file just as a newer save of it starts, so what
+// was written in the last few seconds counts as well.
+interface OwnWrite {
+  text: string
+  /** Earlier saves, and when each stopped being the latest. */
+  before: { text: string; until: number }[]
+}
+const OWN_WRITE_MS = 5000
+const ownWrites = new Map<string, OwnWrite>()
+const isOwnWrite = (file: string, text: string): boolean => {
+  const w = ownWrites.get(file)
+  return !!w && (w.text === text || w.before.some((b) => b.text === text && Date.now() - b.until < OWN_WRITE_MS))
+}
 setWriteHook((file, data) => {
-  ownWrites.set(path.resolve(file), data)
+  const key = path.resolve(file)
+  const w = ownWrites.get(key)
+  const t = Date.now()
+  ownWrites.set(key, { text: data, before: w ? [...w.before.filter((b) => t - b.until < OWN_WRITE_MS), { text: w.text, until: t }].slice(-8) : [] })
   if (ownWrites.size > 5000) ownWrites.delete(ownWrites.keys().next().value!)
 })
 let watchers: FSWatcher[] = []
@@ -163,7 +180,7 @@ async function checkChange(dir: string, rel: string, sdir?: string): Promise<voi
   } catch {
     return // moved to trash or not there yet
   }
-  if (ownWrites.get(file) === text) return
+  if (isOwnWrite(file, text)) return
   let change: ExternalChange
   try {
     const raw = JSON.parse(text)
@@ -176,6 +193,7 @@ async function checkChange(dir: string, rel: string, sdir?: string): Promise<voi
         break
       case 'series': {
         const s = migrateSeries(raw)
+        noteSeriesLists(dir, s.glossaries)
         change = { kind: 'series', id: '', value: seriesView(sdir!, s)!, lists: s.glossaries.map((g) => ({ ...g, series: true })) }
         break
       }
@@ -203,7 +221,7 @@ async function checkChange(dir: string, rel: string, sdir?: string): Promise<voi
     return // half-written by a sync client; the next event will have it whole
   }
   // From now on this is what the file holds; saving the same thing back isn't a change.
-  ownWrites.set(file, text)
+  ownWrites.set(file, { text, before: [] })
   win.webContents.send('external', change)
 }
 
@@ -286,7 +304,6 @@ function createWindow(): void {
     if (/^https:\/\//.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
-  win.webContents.on('will-navigate', (e) => e.preventDefault())
   win.webContents.session.setSpellCheckerLanguages(['en-US'])
   win.webContents.on('context-menu', (_e, params) => {
     const items: MenuItemConstructorOptions[] = []
@@ -613,12 +630,21 @@ async function renderPdf(req: PdfRequest): Promise<Uint8Array> {
 
 /* ---------- IPC ---------- */
 
+/** A save: the page says which book it is for, and it must still be the open one. */
+function onBook<A extends unknown[], R>(channel: string, f: (dir: string, ...args: A) => Promise<R>): void {
+  ipcMain.handle(channel, async (_e, book: string, ...args) => {
+    const dir = await requireProject()
+    if (book !== dir) throw new Error('Another book was opened, so this wasn’t saved into it.')
+    return f(dir, ...(args as A))
+  })
+}
+
 function handlers(): void {
   ipcMain.handle('scene:read', async (_e, id: string) => readScene(await requireProject(), id))
   ipcMain.handle('snap:list', async (_e, scene: string) => listSnapshots(await requireProject(), scene))
   ipcMain.handle('snap:read', async (_e, scene: string, id: string) => readSnapshot(await requireProject(), scene, id))
-  ipcMain.handle('snap:write', async (_e, snap: Snapshot) => writeSnapshot(await requireProject(), snap))
-  ipcMain.handle('snap:trash', async (_e, scene: string, id: string) => trashSnapshot(await requireProject(), scene, id))
+  onBook('snap:write', async (dir, snap: Snapshot) => writeSnapshot(dir, snap))
+  onBook('snap:trash', async (dir, scene: string, id: string) => trashSnapshot(dir, scene, id))
   ipcMain.handle('claude:connect', () => connectClaude())
   ipcMain.handle('ai:connection', () => aiConnection())
   ipcMain.handle('ai:add-gemini', (_e, o?: AiOptions) => addToGemini(o))
@@ -678,22 +704,21 @@ function handlers(): void {
   })
 
   ipcMain.handle('project:recent', () => readRecent())
-  ipcMain.handle('project:write', async (_e, project: ProjectFile) => {
-    const dir = await requireProject()
+  onBook('project:write', async (dir, project: ProjectFile) => {
     await writeProject(dir, project)
     win?.setTitle(`${project.title} · ${APP_NAME}`)
   })
-  ipcMain.handle('scene:write', async (_e, scene: SceneFile) => writeScene(await requireProject(), scene))
-  ipcMain.handle('scene:trash', async (_e, id: string) => trashScene(await requireProject(), id))
-  ipcMain.handle('scene:backup', async (_e, id: string) => backupScene(await requireProject(), id))
+  onBook('scene:write', async (dir, scene: SceneFile) => writeScene(dir, scene))
+  onBook('scene:trash', async (dir, id: string) => trashScene(dir, id))
+  onBook('scene:backup', async (dir, id: string) => backupScene(dir, id))
   ipcMain.handle('plan:read', async () => readPlans(await requireProject()))
-  ipcMain.handle('plan:write', async (_e, p: PlanDoc) => writePlan(await requireProject(), p))
-  ipcMain.handle('entry:write', async (_e, entry: GlossaryEntry) => writeEntry(await requireProject(), entry))
-  ipcMain.handle('entry:trash', async (_e, id: string) => trashEntry(await requireProject(), id))
-  ipcMain.handle('case:write', async (_e, c: CaseFile) => writeCase(await requireProject(), c))
-  ipcMain.handle('case:trash', async (_e, id: string) => trashCase(await requireProject(), id))
-  ipcMain.handle('event:write', async (_e, ev: TimelineEvent) => writeEvent(await requireProject(), ev))
-  ipcMain.handle('event:trash', async (_e, id: string) => trashEvent(await requireProject(), id))
+  onBook('plan:write', async (dir, p: PlanDoc) => writePlan(dir, p))
+  onBook('entry:write', async (dir, entry: GlossaryEntry) => writeEntry(dir, entry))
+  onBook('entry:trash', async (dir, id: string) => trashEntry(dir, id))
+  onBook('case:write', async (dir, c: CaseFile) => writeCase(dir, c))
+  onBook('case:trash', async (dir, id: string) => trashCase(dir, id))
+  onBook('event:write', async (dir, ev: TimelineEvent) => writeEvent(dir, ev))
+  onBook('event:trash', async (dir, id: string) => trashEvent(dir, id))
   ipcMain.handle('series:create', async (_e, title: string): Promise<SeriesLink | null> => {
     const dir = await requireProject()
     const name = safeName(String(title)) + SERIES_EXT
@@ -737,7 +762,7 @@ function handlers(): void {
     return { path: relPath(dir, sdir), number: me ? me.number : Math.max(0, ...s.books.map((b) => b.number)) + 1 }
   })
   ipcMain.handle('series:view', async () => (await readProjectFolder(await requireProject())).series ?? null)
-  ipcMain.handle('series:write', async (_e, info: { title: string; arc: string; threads: PlotThread[] }) => writeSeriesInfo(await requireProject(), info))
+  onBook('series:write', async (dir, info: { title: string; arc: string; threads: PlotThread[] }) => writeSeriesInfo(dir, info))
   ipcMain.handle('series:open-book', async (_e, id: string): Promise<OpenedProject | null> => {
     const dir = await requireProject()
     const project = migrateProject(JSON.parse(await fs.readFile(path.join(dir, 'project.json'), 'utf8')))
@@ -745,7 +770,7 @@ function handlers(): void {
     if (!sdir) throw new Error('This book isn’t in a series')
     const b = (await readSeries(sdir)).books.find((x) => x.id === id)
     if (!b) throw new Error('That book isn’t in the series any more')
-    const target = path.resolve(sdir, b.path)
+    const target = seriesBookDir(sdir, b.path)
     if (!(await isProjectFolder(target))) throw new Error(`“${b.title}” isn’t at ${target} any more. Open it from its new place with Open book…; it rejoins the list when it is saved.`)
     return openAt(target)
   })
@@ -914,6 +939,12 @@ function handlers(): void {
 if (process.argv.includes('--mcp')) void runMcp()
 else if (!app.requestSingleInstanceLock()) app.quit()
 else {
+  // No window here, the hidden one that prints included, ever goes to another page.
+  app.on('web-contents-created', (_e, wc) => {
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }))
+    wc.on('will-navigate', (e) => e.preventDefault())
+    wc.on('will-attach-webview', (e) => e.preventDefault())
+  })
   app.on('second-instance', () => {
     if (win) {
       if (win.isMinimized()) win.restore()

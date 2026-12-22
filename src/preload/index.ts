@@ -12,25 +12,35 @@ const call = async <T>(channel: string, ...args: unknown[]): Promise<T> => {
   }
 }
 
+/**
+ * The book the page shows. Every save names it, so one still on its way while
+ * another book is being opened is refused instead of landing in that book.
+ */
+let book = ''
+const save = <T>(channel: string, ...args: unknown[]): Promise<T> => call(channel, book, ...args)
+
 const api: GalleyApi = {
+  setBook: (p) => {
+    book = String(p)
+  },
   platform: process.platform,
   testMode: process.argv.includes('--galley-e2e'),
   createProject: (data) => call('project:create', data),
   openProjectDialog: () => call('project:open-dialog'),
   openRecent: (p) => call('project:open-recent', p),
   listRecent: () => call('project:recent'),
-  writeProject: (p) => call('project:write', p),
-  writeScene: (s) => call('scene:write', s),
-  trashScene: (id) => call('scene:trash', id),
-  backupScene: (id) => call('scene:backup', id),
+  writeProject: (p) => save('project:write', p),
+  writeScene: (s) => save('scene:write', s),
+  trashScene: (id) => save('scene:trash', id),
+  backupScene: (id) => save('scene:backup', id),
   readPlans: () => call('plan:read'),
-  writePlan: (p) => call('plan:write', p),
-  writeEntry: (e) => call('entry:write', e),
-  trashEntry: (id) => call('entry:trash', id),
-  writeCase: (c) => call('case:write', c),
-  trashCase: (id) => call('case:trash', id),
-  writeEvent: (e) => call('event:write', e),
-  trashEvent: (id) => call('event:trash', id),
+  writePlan: (p) => save('plan:write', p),
+  writeEntry: (e) => save('entry:write', e),
+  trashEntry: (id) => save('entry:trash', id),
+  writeCase: (c) => save('case:write', c),
+  trashCase: (id) => save('case:trash', id),
+  writeEvent: (e) => save('event:write', e),
+  trashEvent: (id) => save('event:trash', id),
   showProjectFolder: () => call('project:show'),
   importFile: () => call('file:import'),
   backupBook: () => call('book:backup'),
@@ -41,8 +51,8 @@ const api: GalleyApi = {
   readScene: (id) => call('scene:read', id),
   listSnapshots: (scene) => call('snap:list', scene),
   readSnapshot: (scene, id) => call('snap:read', scene, id),
-  writeSnapshot: (snap) => call('snap:write', snap),
-  trashSnapshot: (scene, id) => call('snap:trash', scene, id),
+  writeSnapshot: (snap) => save('snap:write', snap),
+  trashSnapshot: (scene, id) => save('snap:trash', scene, id),
   connectClaude: () => call('claude:connect'),
   aiConnection: () => call('ai:connection'),
   addToGemini: (o) => call('ai:add-gemini', o),
@@ -51,7 +61,7 @@ const api: GalleyApi = {
   seriesCreate: (title) => call('series:create', title),
   seriesPick: () => call('series:pick'),
   seriesView: () => call('series:view'),
-  writeSeries: (info) => call('series:write', info),
+  writeSeries: (info) => save('series:write', info),
   seriesOpenBook: (id) => call('series:open-book', id),
   seriesNextBook: (data) => call('series:next-book', data),
   seriesLeave: () => call('series:leave'),

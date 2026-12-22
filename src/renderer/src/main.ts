@@ -9,6 +9,7 @@ import {
   FONTS,
   TRIMS,
   mentions,
+  keepLater,
   mergeProject,
   newSnapshot,
   agentLabel,
@@ -212,8 +213,8 @@ interface Shape {
   entries: Map<string, GlossaryEntry>
   cases: Map<string, CaseFile>
   events: Map<string, TimelineEvent>
-  /** Scene texts the step changed (splitting a scene), by scene id. */
-  docs: Map<string, DocJSON>
+  /** Scene texts the step changed (splitting a scene, replacing everywhere) and their comments, by scene id. */
+  docs: Map<string, { doc: DocJSON; comments: SceneComment[] }>
 }
 interface Step {
   label: string
@@ -261,7 +262,7 @@ function shape(docsFor: string[] = []): Shape {
     entries: new Map(Object.entries(d.entries)),
     cases: new Map(Object.entries(d.cases)),
     events: new Map(Object.entries(d.events)),
-    docs: new Map(docsFor.filter((id) => d.scenes[id]).map((id) => [id, d.scenes[id].doc]))
+    docs: new Map(docsFor.filter((id) => d.scenes[id]).map((id) => [id, { doc: d.scenes[id].doc, comments: [...d.scenes[id].comments] }]))
   }
 }
 const sameShape = (a: Shape, b: Shape): boolean =>
@@ -271,7 +272,7 @@ const sameShape = (a: Shape, b: Shape): boolean =>
   [...a.entries.keys()].join() === [...b.entries.keys()].join() &&
   [...a.cases.keys()].join() === [...b.cases.keys()].join() &&
   [...a.events.keys()].join() === [...b.events.keys()].join() &&
-  [...a.docs].every(([id, doc]) => b.docs.get(id) === doc)
+  [...a.docs].every(([id, x]) => b.docs.get(id)?.doc === x.doc)
 
 /** Run a change to the book's structure as one undoable step. `fn` returns false if it was cancelled. */
 async function structural(label: string, fn: () => void | boolean | Promise<void | boolean>, docsFor: string[] = []): Promise<void> {
@@ -325,13 +326,27 @@ function setSceneDoc(id: string, json: DocJSON, opts: { history: boolean; extern
   if (!opts.external) dirtyScenes.add(id)
 }
 
-/** Put the book back into a saved shape: binder, lists, and which scenes, entries and cases exist. */
-function applyShape(sh: Shape): void {
+/**
+ * Put the book back into a saved shape: binder, lists, and which scenes,
+ * entries and cases exist. `from` is the shape on the other side of the step:
+ * what is the same in both wasn't part of it, so a chapter retitled or a label
+ * recoloured since then keeps its new name or colour.
+ */
+function applyShape(sh: Shape, from: Shape, label: string): void {
   const d = data!
+  // A scene written in since the step has words neither side of it holds: keep them in a snapshot.
+  for (const [id, was] of from.docs) {
+    const sc = d.scenes[id]
+    if (!sc || sc.unreadable || !sh.docs.has(id) || sc.doc === was.doc || JSON.stringify(sc.doc) === JSON.stringify(was.doc)) continue
+    void api
+      .writeSnapshot(newSnapshot(sc, `Before undoing or redoing “${label}”`))
+      .then(() => toast(`“${sceneLabel(sc, 0)}” had changed since, so its text from just now is in that scene’s Snapshots.`))
+      .catch(fail('Couldn’t keep a snapshot'))
+  }
   const had = new Set(P().binder.flatMap((c) => c.scenes.map((r) => r.id)))
-  P().binder = JSON.parse(sh.binder)
-  P().glossaries = JSON.parse(sh.glossaries)
-  P().labels = JSON.parse(sh.labels)
+  P().binder = keepLater(JSON.parse(sh.binder) as ChapterEntry[], JSON.parse(from.binder), P().binder, ['scenes'])
+  P().glossaries = keepLater(JSON.parse(sh.glossaries) as ProjectFile['glossaries'], JSON.parse(from.glossaries), P().glossaries)
+  P().labels = keepLater(JSON.parse(sh.labels) as NonNullable<ProjectFile['labels']>, JSON.parse(from.labels), P().labels ?? [])
   for (const [id, sc] of sh.scenes)
     if (d.scenes[id] !== sc) {
       d.scenes[id] = sc
@@ -340,12 +355,25 @@ function applyShape(sh: Shape): void {
     }
   for (const id of had)
     if (!sh.scenes.has(id)) {
+      // Save its last words first, so the copy in the trash has them.
+      const last = dirtyScenes.has(id) && d.scenes[id] && !d.scenes[id].unreadable ? api.writeScene(d.scenes[id]) : Promise.resolve()
       dirtyScenes.delete(id)
       states.delete(id)
       delete d.scenes[id]
-      void api.trashScene(id).catch(fail('Couldn’t move a scene to trash'))
+      void last.then(() => api.trashScene(id)).catch(fail('Couldn’t move a scene to trash'))
     }
-  for (const [id, doc] of sh.docs) setSceneDoc(id, doc, { history: false })
+  for (const [id, x] of sh.docs) {
+    const sc = d.scenes[id]
+    if (sc) {
+      // Comments go with the text; one added or resolved since the step stays so.
+      const was = new Set(from.docs.get(id)?.comments.map((c) => c.id))
+      const now = new Set(sc.comments.map((c) => c.id))
+      const back = x.comments.filter((c) => now.has(c.id) || !was.has(c.id))
+      const ids = new Set(back.map((c) => c.id))
+      sc.comments = [...back, ...sc.comments.filter((c) => !was.has(c.id) && !ids.has(c.id))]
+    }
+    setSceneDoc(id, x.doc, { history: false })
+  }
   for (const [id, e] of sh.entries)
     if (d.entries[id] !== e) {
       d.entries[id] = e
@@ -401,7 +429,7 @@ function applyShape(sh: Shape): void {
 function undoStruct(): void {
   const st = structUndo.pop()
   if (!st || !data) return
-  applyShape(st.before)
+  applyShape(st.before, st.after, st.label)
   structRedo.push(st)
   toast('Undone: ' + st.label)
   syncToolbar()
@@ -409,7 +437,7 @@ function undoStruct(): void {
 function redoStruct(): void {
   const st = structRedo.pop()
   if (!st || !data) return
-  applyShape(st.after)
+  applyShape(st.after, st.before, st.label)
   structUndo.push(st)
   toast('Redone: ' + st.label)
   syncToolbar()
@@ -1676,6 +1704,15 @@ function splitScene(): void {
       view!.dispatch(tr.setMeta('addToHistory', false))
       const ch = chapterOf(cur.chapter)!
       const s = newScene('', json)
+      // The comments on the words that moved go with them.
+      const moved = new Set<string>()
+      tail.descendants((n) => n.marks.forEach((m) => void (m.type === schema.marks.comment && moved.add(m.attrs.id))))
+      const old = data!.scenes[from]
+      const stays = new Set<string>()
+      view!.state.doc.descendants((n) => n.marks.forEach((m) => void (m.type === schema.marks.comment && stays.add(m.attrs.id))))
+      // One whose words the cut goes through is on both sides, so both scenes show it.
+      s.comments = old.comments.filter((c) => moved.has(c.id)).map((c) => (stays.has(c.id) ? { ...c } : c))
+      old.comments = old.comments.filter((c) => stays.has(c.id) || !moved.has(c.id))
       data!.scenes[s.id] = s
       dirtyScenes.add(s.id)
       ch.scenes.splice(ch.scenes.findIndex((x) => x.id === from) + 1, 0, { id: s.id })
@@ -3503,7 +3540,9 @@ async function onExternal(c: ExternalChange): Promise<void> {
     }
     case 'project': {
       const before = JSON.stringify(P().binder)
-      if (dirtyProject) d.project = mergeProject(P(), c.value)
+      const was = savedProject ? (JSON.parse(savedProject) as ProjectFile) : undefined
+      savedProject = JSON.stringify(c.value)
+      if (dirtyProject) d.project = mergeProject(P(), c.value, was)
       else d.project = { ...c.value, view: P().view, settings: P().settings, goals: P().goals }
       for (const ch of P().binder)
         for (const r of ch.scenes)
@@ -3543,7 +3582,11 @@ async function onExternal(c: ExternalChange): Promise<void> {
       if (snapOpen() && snapScene === c.id && !$('#snhome').hidden) void renderSnaps()
       return
     case 'series': {
-      series = c.value
+      // Series plot being typed here stays, and saves next.
+      if (seriesDirty && series) {
+        series = { ...c.value, title: series.title, arc: series.arc, threads: series.threads }
+        toast(`The series plot was changed elsewhere while you were typing in it. Your version stays and is saved over it.`)
+      } else series = c.value
       const own = P().glossaries.filter((g) => !g.series)
       if (!dirtyProject) P().glossaries = [...c.lists.filter((g) => !own.some((x) => x.id === g.id)), ...own]
       else for (const g of c.lists) if (!P().glossaries.some((x) => x.id === g.id)) P().glossaries.unshift({ ...g })
@@ -3560,11 +3603,13 @@ async function onExternal(c: ExternalChange): Promise<void> {
 
 let saveT = 0
 let saving: Promise<void> | null = null
+/** project.json as last read or saved: what an assistant's change to it is compared with. */
+let savedProject = ''
 /** Why the last save failed, or '' after a save that worked. */
 let saveError = ''
 /** Copies of repaired scenes being made (see keepOriginals); saves wait for them. */
 let backups: Promise<void> = Promise.resolve()
-const unsaved = (): boolean => dirtyProject || dirtyScenes.size > 0 || dirtyEntries.size > 0 || dirtyCases.size > 0 || dirtyEvents.size > 0
+const unsaved = (): boolean => dirtyProject || seriesDirty || dirtyScenes.size > 0 || dirtyEntries.size > 0 || dirtyCases.size > 0 || dirtyEvents.size > 0
 function projectChanged(): void {
   dirtyProject = true
   scheduleSave()
@@ -3588,6 +3633,8 @@ async function saveNow(): Promise<boolean> {
     return !unsaved() && !plansDirty()
   }
   if (!unsaved()) return !plansDirty()
+  // The book these changes belong to, whatever is opened meanwhile.
+  const d = data
   saving = (async () => {
     const ids = [...dirtyScenes]
     dirtyScenes.clear()
@@ -3602,18 +3649,22 @@ async function saveNow(): Promise<boolean> {
     status('Saving…')
     try {
       await backups
-      for (const id of ids) if (data!.scenes[id] && !data!.scenes[id].unreadable) await api.writeScene(data!.scenes[id])
-      for (const id of eids) if (data!.entries[id]) await api.writeEntry(data!.entries[id])
-      for (const id of cids) if (data!.cases[id]) await api.writeCase(data!.cases[id])
-      for (const id of vids) if (data!.events[id]) await api.writeEvent(data!.events[id])
+      for (const id of ids) if (d.scenes[id] && !d.scenes[id].unreadable) await api.writeScene(d.scenes[id])
+      for (const id of eids) if (d.entries[id]) await api.writeEntry(d.entries[id])
+      for (const id of cids) if (d.cases[id]) await api.writeCase(d.cases[id])
+      for (const id of vids) if (d.events[id]) await api.writeEvent(d.events[id])
       if (proj) {
-        P().updated = new Date().toISOString()
+        d.project.updated = new Date().toISOString()
         logPending = false
-        await api.writeProject(P())
+        const text = JSON.stringify(d.project)
+        await api.writeProject(d.project)
+        if (data === d) savedProject = text
       }
+      if (seriesDirty) await writeSeriesNow()
       saveError = ''
       status('Saved · ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
     } catch (e) {
+      if (data !== d) return // left behind on purpose (see guard)
       saveError = String((e as Error)?.message || e)
       ids.forEach((id) => dirtyScenes.add(id))
       eids.forEach((id) => dirtyEntries.add(id))
@@ -3647,6 +3698,12 @@ api.onFlush(async () => ((await saveAll()) ? null : saveError || 'Some changes h
 /* ---------- opening books ---------- */
 
 function load(o: OpenedProject): void {
+  // Anything still waiting to save belongs to the book being left.
+  clearTimeout(saveT)
+  clearTimeout(seriesT)
+  seriesDirty = false
+  api.setBook(o.path)
+  savedProject = JSON.stringify(o.project)
   data = { project: o.project, scenes: o.scenes, entries: o.entries || {}, cases: o.cases || {}, events: o.events || {} }
   series = o.series ?? null
   logPending = false
@@ -3674,7 +3731,11 @@ function load(o: OpenedProject): void {
   refreshMatcher()
   dirtyProject = false
   // A chapter with no scenes at all still needs one to type into.
-  for (const c of P().binder) if (!c.scenes.length) c.scenes.push(addSceneFile())
+  for (const c of P().binder)
+    if (!c.scenes.length) {
+      c.scenes.push(addSceneFile())
+      dirtyProject = true
+    }
   if (!P().binder.length) {
     const c = newChapter('Chapter title', [])
     c.scenes.push(addSceneFile())
@@ -4255,19 +4316,30 @@ $('#fseries').onclick = openSeries
 $('#xser').onclick = (): void => panel('serp', false)
 
 let seriesT = 0
+/** The series' name, plot or threads changed and aren't saved yet. */
+let seriesDirty = false
 /** Save the series' name, plot and threads a moment after the last keystroke. */
 function seriesChanged(): void {
+  seriesDirty = true
   clearTimeout(seriesT)
   seriesT = window.setTimeout(() => void saveSeriesInfo(), 600)
 }
 async function saveSeriesInfo(): Promise<void> {
+  seriesDirty = true
+  await saveNow()
+}
+async function writeSeriesNow(): Promise<void> {
   clearTimeout(seriesT)
-  if (!series || series.problem) return
+  const s = series
+  seriesDirty = false
+  if (!s || s.problem) return
   try {
-    series = await api.writeSeries({ title: series.title, arc: series.arc, threads: series.threads })
-    status('Saved series')
+    const r = await api.writeSeries({ title: s.title, arc: s.arc, threads: s.threads })
+    // Only what main keeps: the title, plot and threads may have been typed in since.
+    if (series === s) Object.assign(s, { id: r.id, books: r.books, folder: r.folder })
   } catch (e) {
-    fail('Couldn’t save the series')(e)
+    if (series === s) seriesDirty = true
+    throw e
   }
 }
 
@@ -4455,10 +4527,9 @@ async function shareList(id: string, on: boolean): Promise<void> {
 async function shareCase(id: string, on: boolean): Promise<void> {
   const c = data?.cases[id]
   if (!c || !series || series.problem || !!c.series === on) return
-  const next: CaseFile = { ...c }
-  if (on) next.series = true
-  else delete next.series
-  data!.cases[id] = next
+  // The same object, not a copy: an older undo step holds it, and must not bring back the unshared one.
+  if (on) c.series = true
+  else delete c.series
   dirtyCases.add(id)
   await saveNow()
   renderCases()

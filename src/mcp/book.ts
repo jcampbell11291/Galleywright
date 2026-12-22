@@ -6,6 +6,7 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import vm from 'node:vm'
 import { BOOK_PLAN, newPlan, planWords, type PlanDoc } from '../core/planning'
 import { readPlans, writeAtomic, writePlan } from '../main/store'
 import {
@@ -47,7 +48,7 @@ import {
   type SeriesView,
   type TimelineEvent
 } from '../core/model'
-import { commentQuotes, docToMarkup, markComment, markupToDoc, replaceText } from '../editor/textops'
+import { commentQuotes, docToMarkup, markComment, markupToDoc, moveComments, replaceText } from '../editor/textops'
 import { writeSeriesInfo, isProjectFolder, trustFolder, useTrustFile, listSnapshots, readProjectFolder, readScene, writeCase, writeEntry, writeEvent, writeProject, writeScene, writeSnapshot } from '../main/store'
 import { dailyTarget, dayKey, goalLine, history, pace, streak } from '../core/goals'
 
@@ -306,30 +307,51 @@ export async function readChapter(chapter: string, book?: string): Promise<strin
     .join('\n\n* * *\n\n')
 }
 
+/** How long a search pattern from an assistant may run. */
+const SEARCH_MS = 2000
+
+/**
+ * Where a pattern matches in each paragraph, as [start, end] pairs. Some
+ * patterns, like (a+)+$, take longer than anyone would wait on some text, and
+ * nothing in the same thread can stop one, so they run under a time limit.
+ */
+function matchAll(paras: string[], source: string): [number, number][][] {
+  try {
+    // JSON in and out: nothing from this program is handed to the other context.
+    const code = `JSON.stringify(JSON.parse(paras).map((p) => [...p.matchAll(new RegExp(source, 'giu'))].map((m) => [m.index, m.index + m[0].length])))`
+    return JSON.parse(vm.runInNewContext(code, { paras: JSON.stringify(paras), source }, { timeout: SEARCH_MS }) as string)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw new Error('That pattern took too long to search with. Use a simpler one, or plain words.')
+    throw e
+  }
+}
+
 export async function search(query: string, opts: { regex?: boolean; book?: string } = {}): Promise<string> {
   const d = await load(opts.book)
-  let re: RegExp
+  const source = opts.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   try {
-    re = opts.regex ? new RegExp(query, 'giu') : new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu')
+    new RegExp(source, 'giu')
   } catch (e) {
     throw new Error('Bad regular expression: ' + (e as Error).message)
   }
+  const paras: { id: string; text: string }[] = []
+  for (const ch of d.project.binder)
+    for (const ref of ch.scenes) if (d.scenes[ref.id]) for (const text of docText(d.scenes[ref.id].doc).split('\n')) paras.push({ id: ref.id, text })
   const hits: string[] = []
   let total = 0
-  for (const ch of d.project.binder)
-    for (const ref of ch.scenes) {
-      const s = d.scenes[ref.id]
-      if (!s) continue
-      for (const para of docText(s.doc).split('\n')) {
-        for (const m of para.matchAll(re)) {
-          total++
-          if (hits.length >= 60) continue
-          const a = Math.max(0, m.index! - 70)
-          const b = Math.min(para.length, m.index! + m[0].length + 70)
-          hits.push(`[${refOf(d.project.binder, s.id)}] ${a ? '…' : ''}${para.slice(a, b)}${b < para.length ? '…' : ''}`)
-        }
-      }
+  matchAll(
+    paras.map((p) => p.text),
+    source
+  ).forEach((found, i) => {
+    const { id, text } = paras[i]
+    total += found.length
+    for (const [from, to] of found) {
+      if (hits.length >= 60) break
+      const a = Math.max(0, from - 70)
+      const b = Math.min(text.length, to + 70)
+      hits.push(`[${refOf(d.project.binder, id)}] ${a ? '…' : ''}${text.slice(a, b)}${b < text.length ? '…' : ''}`)
     }
+  })
   if (!total) return `No matches for “${query}”.`
   return `${total} match${total === 1 ? '' : 'es'}${total > hits.length ? ` (first ${hits.length} shown)` : ''}:\n` + hits.join('\n')
 }
@@ -338,13 +360,19 @@ export async function search(query: string, opts: { regex?: boolean; book?: stri
 
 /**
  * Keep a copy of the scene before the assistant changes it. One copy covers a
- * run of edits: a new one is taken only if that assistant's last copy is over
- * 30 minutes old.
+ * run of edits: a new one is taken if that assistant's last copy is over 30
+ * minutes old, or if the text isn't as the assistant left it, so what the
+ * writer typed in between is always in a copy.
  */
+/** Each scene's text as this server last wrote it, by book folder and scene. */
+const lastWrote = new Map<string, string>()
+const wroteKey = (dir: string, id: string): string => `${dir}\n${id}`
+
 async function guard(dir: string, scene: SceneFile, why: string): Promise<void> {
   const list = await listSnapshots(dir, scene.id)
   const last = list[0]
-  if (last && last.by === 'claude' && (last.agent || 'Claude') === agent && Date.now() - Date.parse(last.created) < 30 * 60 * 1000) return
+  const ours = lastWrote.get(wroteKey(dir, scene.id)) === docToMarkup(scene.doc)
+  if (ours && last && last.by === 'claude' && (last.agent || 'Claude') === agent && Date.now() - Date.parse(last.created) < 30 * 60 * 1000) return
   await writeSnapshot(dir, newSnapshot(scene, `Before ${agent} ${why}`, 'claude', agent))
 }
 
@@ -360,6 +388,7 @@ export async function replaceInScene(a: { scene: string; find: string; replace: 
   await guard(d.dir, scene, 'edited it')
   scene.doc = r.doc
   await saveScene(d.dir, scene)
+  lastWrote.set(wroteKey(d.dir, scene.id), docToMarkup(scene.doc))
   return `Changed ${r.count} place${r.count === 1 ? '' : 's'} in scene ${refOf(d.project.binder, scene.id)}. A snapshot of the earlier text is in the scene's Snapshots.`
 }
 
@@ -367,13 +396,17 @@ export async function writeSceneTool(a: { scene: string; text: string; title?: s
   const d = await load(a.book)
   const { scene } = findScene(d, a.scene)
   await guard(d.dir, scene, 'rewrote it')
-  scene.doc = markupToDoc(a.text)
+  // Markup has no comments in it: put each back on its words, if they are still there.
+  const moved = moveComments(scene.doc, markupToDoc(a.text))
+  scene.doc = moved.doc
   if (typeof a.title === 'string') scene.title = a.title
-  // Comments whose words were rewritten lose their anchor; keep the notes only if their words survive.
-  const kept = commentQuotes(scene.doc)
-  scene.comments = scene.comments.filter((c) => kept.has(c.id))
+  // The app keeps a comment whose words were deleted, marked so; the writer's own are never dropped here either.
+  const loose = scene.comments.filter((c) => !moved.kept.has(c.id) && c.author !== 'claude')
+  scene.comments = scene.comments.filter((c) => moved.kept.has(c.id) || c.author !== 'claude')
   await saveScene(d.dir, scene)
-  return `Rewrote scene ${refOf(d.project.binder, scene.id)} (${sceneWords(scene)} words). The previous text is saved as a snapshot.`
+  lastWrote.set(wroteKey(d.dir, scene.id), docToMarkup(scene.doc))
+  const lost = loose.length ? ` The words these margin comments by the writer were on are gone; the comments are kept: ${loose.map((c) => c.text || '(empty)').join('; ')}.` : ''
+  return `Rewrote scene ${refOf(d.project.binder, scene.id)} (${sceneWords(scene)} words). The previous text is saved as a snapshot.${lost}`
 }
 
 /** Planning details of a scene: synopsis, point of view, status and label. The text is not touched. */

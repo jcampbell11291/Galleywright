@@ -329,6 +329,22 @@ export function assertSeriesAllowed(sdir: string): void {
     )
 }
 
+/**
+ * The folder of another book in a series, from its row in series.json. That row
+ * is only text too, so a series someone else made can't send the app to a
+ * server the writer never chose.
+ */
+export function seriesBookDir(sdir: string, rel: string): string {
+  const target = path.resolve(sdir, rel)
+  for (const p of [rel, target]) {
+    const share = networkShare(p)
+    if (share && !trustedShares.has(share)) readTrusted()
+    if (share && !trustedShares.has(share))
+      throw new Error(`That book is on a network folder (${share}) that you haven’t chosen on this computer, so it wasn’t opened. If it is your book, open it with Open book….`)
+  }
+  return target
+}
+
 export async function readSeries(sdir: string): Promise<SeriesFile> {
   let text: string
   assertSeriesAllowed(sdir)
@@ -404,8 +420,16 @@ export async function withSeries(dir: string, project: ProjectFile): Promise<{ p
   }
 }
 
-/** The series of a book, if it has one that can be read now. */
-async function bookSeries(dir: string): Promise<{ sdir: string; series: SeriesFile } | null> {
+/** The window now knows of these shared lists: another book added or removed one while this one is open. */
+export const noteSeriesLists = (dir: string, lists: { id: string }[]): void => void knownSeriesLists.set(path.resolve(dir), new Set(lists.map((g) => g.id)))
+
+/**
+ * The series of a book, if it has one that can be read now. With `needed`, a
+ * series that is linked but can't be read is an error: something shared is
+ * being saved, and putting it in the book's folder instead would hide it
+ * behind the series' older copy as soon as the series is back.
+ */
+async function bookSeries(dir: string, needed?: (own: Set<string>) => boolean): Promise<{ sdir: string; series: SeriesFile } | null> {
   let project: ProjectFile
   try {
     project = migrateProject(JSON.parse(await fs.readFile(path.join(dir, 'project.json'), 'utf8')))
@@ -416,7 +440,8 @@ async function bookSeries(dir: string): Promise<{ sdir: string; series: SeriesFi
   if (!sdir) return null
   try {
     return { sdir, series: await readSeries(sdir) }
-  } catch {
+  } catch (e) {
+    if (needed?.(new Set(project.glossaries.map((g) => g.id)))) throw e
     return null
   }
 }
@@ -624,7 +649,7 @@ export async function writeScene(dir: string, scene: SceneFile): Promise<void> {
 /** An entry is saved in the series folder when its list is shared, otherwise in the book. */
 export async function writeEntry(dir: string, entry: GlossaryEntry): Promise<void> {
   const clean = migrateEntry(entry, entry.id)
-  const b = await bookSeries(dir)
+  const b = await bookSeries(dir, (own) => !own.has(clean.list) && !!knownSeriesLists.get(path.resolve(dir))?.has(clean.list))
   const root = b && b.series.glossaries.some((g) => g.id === clean.list) ? b.sdir : dir
   await fs.mkdir(path.join(root, 'research'), { recursive: true })
   await writeBookFile(entryFile(root, entry.id), JSON.stringify(clean, null, 1))
@@ -634,7 +659,7 @@ export async function writeEntry(dir: string, entry: GlossaryEntry): Promise<voi
 /** A case marked `series` is saved in the series folder, otherwise in the book. */
 export async function writeCase(dir: string, c: CaseFile): Promise<void> {
   const clean = migrateCase(c, c.id)
-  const b = await bookSeries(dir)
+  const b = await bookSeries(dir, () => !!clean.series)
   const root = b && clean.series ? b.sdir : dir
   if (root === dir) delete clean.series
   await fs.mkdir(path.join(root, 'research', 'cases'), { recursive: true })
@@ -819,6 +844,9 @@ const planFile = (root: string, id: string): string => {
   return path.join(root, 'planning', id + '.json')
 }
 
+/** Plan files that couldn't be read. Nobody has seen what is in them, so a save over one keeps a copy first. */
+const unreadPlans = new Set<string>()
+
 /** Every chapter plan and the book plan (planning/<id>.json). One that can't be read is left out and left alone. */
 export async function readPlans(dir: string, problems: string[] = []): Promise<Record<string, PlanDoc>> {
   const out: Record<string, PlanDoc> = {}
@@ -833,7 +861,9 @@ export async function readPlans(dir: string, problems: string[] = []): Promise<R
     if (!n.endsWith('.json') || !isPlanId(id)) continue
     try {
       out[id] = migratePlan(JSON.parse(await fs.readFile(planFile(dir, id), 'utf8')), id)
+      unreadPlans.delete(path.resolve(planFile(dir, id)))
     } catch (e) {
+      unreadPlans.add(path.resolve(planFile(dir, id)))
       problems.push(`plan ${id} could not be read (${(e as Error).message})`)
     }
   }
@@ -844,5 +874,16 @@ export async function writePlan(dir: string, p: PlanDoc): Promise<void> {
   await assertBook(dir)
   const clean = migratePlan(p, p.id)
   await fs.mkdir(path.join(dir, 'planning'), { recursive: true })
-  await writeBookFile(planFile(dir, clean.id), JSON.stringify(clean, null, 1))
+  const file = planFile(dir, clean.id)
+  if (unreadPlans.has(path.resolve(file))) {
+    const trash = path.join(dir, 'trash')
+    await fs.mkdir(trash, { recursive: true })
+    try {
+      await fs.copyFile(file, await freeName(path.join(trash, `plan-${clean.id}-unreadable`)))
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+    }
+    unreadPlans.delete(path.resolve(file))
+  }
+  await writeBookFile(file, JSON.stringify(clean, null, 1))
 }

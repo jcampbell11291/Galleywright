@@ -117,6 +117,8 @@ export interface GalleyApi {
   openProjectDialog(): Promise<OpenedProject | null>
   openRecent(path: string): Promise<OpenedProject | null>
   listRecent(): Promise<RecentBook[]>
+  /** Says which book the saves that follow are for: the folder of the book the page now shows. */
+  setBook(path: string): void
   writeProject(project: ProjectFile): Promise<void>
   writeScene(scene: SceneFile): Promise<void>
   trashScene(id: string): Promise<void>

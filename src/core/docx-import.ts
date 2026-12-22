@@ -229,10 +229,10 @@ export function docxBodyToHtml(documentXml: string, stylesXml: string | null = n
     pieces.forEach((html, k) => {
       if (k > 0 && out.length) out.push('<hr class="pb">')
       const plain = html.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ')
+      // `plain` is still HTML: its &, < and > are already escaped.
       // Empty paragraphs are spacing in a draft, not text: the book's layout does the spacing.
       if (!plain.replace(/<br>/g, '').trim()) return
       if (block !== 'h1' && SCENE_BREAK.test(plain)) return void out.push('<hr class="sb">')
-      const text = plain.trim().replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!)
       if (block === 'num') {
         // A chapter number or label on its own line: a chapter, titled by the line after it if that is a chapter title.
         sawHeading1 = true
@@ -241,7 +241,7 @@ export function docxBodyToHtml(documentXml: string, stylesXml: string | null = n
       if (block === 'h1') {
         sawHeading1 = true
         if (out[out.length - 1] === NUM) out.pop()
-        return void out.push(`<h1>${text}</h1>`)
+        return void out.push(`<h1>${plain.trim()}</h1>`)
       }
       const cls = al ? ` class="${al}"` : ''
       if (block === 'ul' || block === 'ol' || block === 'verse' || block === 'letter' || block === 'msgin' || block === 'msgout') {

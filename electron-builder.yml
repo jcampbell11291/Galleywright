@@ -8,6 +8,8 @@ files:
   - out/**/*
   - package.json
   - LICENSE
+# Chromium's own menu texts in other languages: the app is in English only.
+electronLanguages: [en-US]
 extraResources:
   - from: THIRD-PARTY-NOTICES.md
     to: THIRD-PARTY-NOTICES.md
