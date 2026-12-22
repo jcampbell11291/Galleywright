@@ -20,9 +20,11 @@ permissions:
   contents: write
 
 jobs:
-  windows:
+  audit:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
+    env:
+      IDLE_MIN: '20'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,31 +32,25 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
       - run: npm run build
-      - name: End-to-end tests (runs the real app)
+      - run: npx electron-builder --win --publish never
+      - name: Make a book
+        run: node audit/make-book.mjs
+      - name: Turn on the network log
+        shell: pwsh
+        run: |
+          auditpol /set /subcategory:"{0CCE9226-69AE-11D9-BED3-505054503030}" /success:enable /failure:enable
+          auditpol /set /subcategory:"{0CCE922B-69AE-11D9-BED3-505054503030}" /success:enable
+          wevtutil sl Security /ms:2000000000
+          wevtutil sl Microsoft-Windows-DNS-Client/Operational /e:true /ms:200000000
+          "AUDIT_T0=$((Get-Date).ToString('o'))" >> $env:GITHUB_ENV
+      - name: Install, leave open, use
+        shell: pwsh
+        run: ./audit/watch.ps1
+      - name: Whole end-to-end suite, watched
+        if: always()
         run: npx playwright test --trace off
-      - name: Build installer
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        run: npx electron-builder --win --publish never
-      - name: Build installer and publish a pre-release
-        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
-        run: npx electron-builder --win --publish always
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # Pull requests don't keep the installer, and others keep it only for a
-      # few days, so the account's Actions storage doesn't fill up. If storage
-      # is full anyway, the run still counts as passed (tests already passed);
-      # the step shows a warning instead.
-      - uses: actions/upload-artifact@v4
-        if: ${{ github.event_name != 'pull_request' }}
-        continue-on-error: true
-        with:
-          name: Galleywright-windows
-          path: |
-            dist/*.exe
-            dist/*.zip
-            out/mcp/galleywright.mcpb
-          if-no-files-found: error
-          retention-days: 3
+      - name: What was seen
+        if: always()
+        shell: pwsh
+        run: ./audit/report.ps1
