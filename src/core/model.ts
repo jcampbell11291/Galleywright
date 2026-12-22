@@ -209,6 +209,62 @@ export function numbering(binder: ChapterEntry[], restart = false): Map<string, 
   }
   return out
 }
+/**
+ * A chapter number typed into a title: "Chapter 8", "Chapter Eight: The raid",
+ * "CHAPTER IV". `rest` is what is left of the title without it.
+ */
+export function typedNumber(title: string): { n: number; rest: string } | null {
+  const t = title.trim()
+  let m = /^chapter\s+(\d{1,3})(?!\d)(?:\s*[:.–—-]\s*|\s+|$)(.*)$/i.exec(t)
+  if (m) return +m[1] ? { n: +m[1], rest: m[2].trim() } : null
+  // Words and roman numerals need a mark after them: "Chapter I never wrote" is a title.
+  m = /^chapter\s+([a-z]+(?:[-\s][a-z]+)?)\s*(?:[:.–—-]\s*(.*))?$/i.exec(t)
+  if (!m) return null
+  const w = m[1].toLowerCase().replace(/\s/, '-')
+  for (let n = 1; n < 100; n++) if (w === numberWords(n) || w === roman(n).toLowerCase()) return { n, rest: (m[2] || '').trim() }
+  return null
+}
+/** Give a chapter a number, or take it away. A number typed in its title goes, or it would print twice. */
+export function setNumbered(ch: ChapterEntry, on: boolean): void {
+  if (ch.matter) return
+  ch.kind = on ? 'chapter' : 'unnumbered'
+  if (on) ch.title = typedNumber(ch.title)?.rest ?? ch.title
+}
+/**
+ * What assistants call each entry of the book, by id: "8" for Chapter 8, "P2"
+ * for the second part, "F1" and "B1" for front and back matter, "U1" for other
+ * unnumbered sections. Only chapters use up chapter numbers, and they count
+ * straight through even where the printed ones restart in each part, so each
+ * is said once. An unnumbered chapter titled "Chapter 8" by hand is 8 too,
+ * unless two are titled with the same number: then they are counted in order.
+ */
+export function chapterRefs(binder: ChapterEntry[]): Map<string, string> {
+  const typed = new Map<string, number>()
+  for (const c of binder) {
+    const t = c.kind === 'unnumbered' && !c.matter ? typedNumber(c.title) : null
+    if (t) typed.set(c.id, t.n)
+  }
+  const used = new Set(typed.values())
+  const honour = used.size === typed.size
+  if (!honour) used.clear()
+  const out = new Map<string, string>()
+  const count = { P: 0, F: 0, B: 0, U: 0 }
+  let n = 0
+  for (const c of binder) {
+    const side = matterInfo(c.matter)?.side
+    if (side) {
+      const k = side === 'body' ? 'P' : side === 'front' ? 'F' : 'B'
+      out.set(c.id, k + ++count[k])
+    } else if (honour && typed.has(c.id)) out.set(c.id, String((n = typed.get(c.id)!)))
+    else if (c.kind === 'chapter' || typed.has(c.id)) {
+      do n++
+      while (used.has(n))
+      used.add(n)
+      out.set(c.id, String(n))
+    } else out.set(c.id, 'U' + ++count.U)
+  }
+  return out
+}
 const roman = (n: number): string => {
   let out = ''
   for (const [v, s] of [[100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']] as [number, string][])

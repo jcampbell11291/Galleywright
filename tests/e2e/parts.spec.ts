@@ -179,3 +179,27 @@ test('a sidebar redraw between pressing and dropping loses neither the drag nor 
   await page.fill('#stitle', 'First')
   await expect.poll(async () => (await names())[0]).toBe('First')
 })
+
+test('numbering a chapter titled “Chapter 5” takes the typed number out of its title, and Ctrl+Z brings it back', async () => {
+  await row('Arrest').click()
+  const was = (await T('state')).data.project.binder.map((c: any) => c.id)
+  await page.click('#addch')
+  const ch = async (): Promise<{ kind: string; title: string }> => {
+    const c = (await T('state')).data.project.binder.find((x: any) => !was.includes(x.id))
+    return { kind: c.kind, title: c.title }
+  }
+  await page.uncheck('#cnum')
+  await page.fill('#ctitle', 'Chapter 5')
+  await expect.poll(ch).toEqual({ kind: 'unnumbered', title: 'Chapter 5' })
+  await page.check('#cnum')
+  await expect.poll(ch).toEqual({ kind: 'chapter', title: '' })
+  await expect(page.locator('#ctitle')).toHaveValue('')
+  await expect(page.locator('#toast')).toContainText('“Chapter 5” was cleared from its title')
+  await page.click('#toast button')
+  await expect.poll(ch).toEqual({ kind: 'unnumbered', title: 'Chapter 5' })
+  await expect(page.locator('#cnum')).not.toBeChecked()
+  // A title without a number stays.
+  await page.fill('#ctitle', 'The raid')
+  await page.check('#cnum')
+  await expect.poll(ch).toEqual({ kind: 'chapter', title: 'The raid' })
+})

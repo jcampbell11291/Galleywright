@@ -15,13 +15,13 @@ declare const __APP_VERSION__: string
 
 const INSTRUCTIONS = `Galleywright is the author's book-writing app. These tools read and change the author's manuscript on their computer.
 
-- Start with get_outline. Chapters are numbered by position in the outline; scenes are referred to as "chapter.scene", e.g. "3.2". Prologues and other unnumbered sections count as positions too, so use the [x.y] references the outline shows.
+- Start with get_outline. Scenes are referred to as "chapter.scene": "8.4" is Chapter 8, scene 4. Only chapters use up chapter numbers. Parts are P1, P2…, front matter (a prologue included) F1…, back matter (an epilogue included) B1…, and other unnumbered sections U1…, with scenes like "F2.1". Chapters count straight through the book even if their printed numbers restart in each part. Ids work everywhere too and never change. Results of changes name the chapter and scene: check that it is the one you meant.
 - Scene text uses light markup: blank lines between paragraphs, *italic*, **bold**, "## " headings, "> " block quotes, [epigraph], [source], [page break], [center], and paragraph tags [verse], [letter], [bullet], [numbered], [text in] (a text message received) and [text out] (one sent). A line like "[image 01J….png 60%] Caption" is a picture the writer placed: keep it as it is when you rewrite a scene. [^Words of the note] right after a word is a footnote or endnote (plain text; write a ] inside it as \\]): keep notes when you rewrite, and add one only when the writer asks. Write a literal asterisk as \\*.
 - Prefer margin comments (add_comment) for suggestions, notes and continuity problems. Change the author's text only when they ask you to.
 - For small edits use replace_in_scene; use write_scene only to rewrite a whole scene. Before your first edit to a scene, a snapshot of its text is saved, which the author can compare and restore in the app. Edits that follow within 30 minutes share it, unless the author changed the text in between.
 - The app saves about a second after the author types, so very recent typing may not be in the files yet.
-- Planning lives apart from the manuscript text: chapter and whole-book plans (read_plan, write_plan), each scene's synopsis, point of view, status and label (update_scene_info, create_label), the plot grid of scenes against plotlines (read_plot_grid, create_plotline, update_scene_info), and planned chapters and scenes made without text (create_chapter, create_scene). Reorder with move_chapter and move_scene, then run get_outline again, since references follow positions.
-- Also here: chapter headings and running heads (update_chapter), front and back matter (add_front_back_matter), parts that group chapters (add_part; they count as positions in the outline too), writing goals and progress (get_goals, read only), the story timeline (list_timeline), and for a book in a series its shared plot and threads (read_series, update_series).
+- Planning lives apart from the manuscript text: chapter and whole-book plans (read_plan, write_plan), each scene's synopsis, point of view, status and label (update_scene_info, create_label), the plot grid of scenes against plotlines (read_plot_grid, create_plotline, update_scene_info), and planned chapters and scenes made without text (create_chapter, create_scene). Reorder with move_chapter and move_scene, then run get_outline again, since chapter numbers follow their order.
+- Also here: chapter headings and running heads (update_chapter), front and back matter (add_front_back_matter), parts that group chapters (add_part; adding, moving or renaming one leaves chapter and scene references as they are), writing goals and progress (get_goals, read only), the story timeline (list_timeline), and for a book in a series its shared plot and threads (read_series, update_series).
 - Nothing here deletes anything.`
 
 const book = z.string().optional().describe('Book title or folder. Leave out for the book the author opened most recently.')
@@ -67,7 +67,7 @@ export function makeServer(): McpServer {
 
   s.registerTool('read_scene', { title: 'Read a scene', description: 'One scene’s text (in markup) and its margin comments.', inputSchema: { scene: sceneRef, book }, annotations: RO }, run((a: { scene: string; book?: string }) => B.readSceneTool(a.scene, a.book)))
 
-  s.registerTool('read_chapter', { title: 'Read a chapter', description: 'Every scene in a chapter.', inputSchema: { chapter: z.string().describe('Chapter position from get_outline (1, 2, 3…) or chapter id.'), book }, annotations: RO }, run((a: { chapter: string; book?: string }) => B.readChapter(a.chapter, a.book)))
+  s.registerTool('read_chapter', { title: 'Read a chapter', description: 'Every scene in a chapter.', inputSchema: { chapter: z.string().describe('Chapter number (8), or another reference from get_outline (P1, F1, B1, U1), or its id.'), book }, annotations: RO }, run((a: { chapter: string; book?: string }) => B.readChapter(a.chapter, a.book)))
 
   s.registerTool('search_text', { title: 'Search the manuscript', description: 'Find words or a regular expression across all scenes; returns scene references with context.', inputSchema: { query: z.string(), regex: z.boolean().optional(), book }, annotations: RO }, run((a: { query: string; regex?: boolean; book?: string }) => B.search(a.query, a)))
 
@@ -98,7 +98,7 @@ export function makeServer(): McpServer {
     {
       title: 'Add a scene',
       description: 'Add a new scene to a chapter.',
-      inputSchema: { chapter: z.string(), text: z.string().optional(), title: z.string().optional(), after: z.number().int().optional().describe('Put it after this many scenes (0 = first). Default: at the end.'), book },
+      inputSchema: { chapter: z.string().describe('Chapter number, or another reference from get_outline, or its id.'), text: z.string().optional(), title: z.string().optional(), after: z.number().int().optional().describe('Put it after this many scenes (0 = first). Default: at the end.'), book },
       annotations: WR
     },
     run(B.createScene)
@@ -109,7 +109,7 @@ export function makeServer(): McpServer {
     {
       title: 'Add a chapter',
       description: 'Add a new chapter with one scene. Without text, the scene is planned (status outline), as in the app’s Structure view.',
-      inputSchema: { title: z.string().optional(), slug: z.string().optional().describe('Time and place line, e.g. "Foggy Bottom · Tuesday · 11:42 p.m."'), text: z.string().optional(), summary: z.string().optional().describe('What happens in the chapter: its line in the structure outline (see write_plan).'), after: z.number().int().optional().describe('Put it after this many chapters. Default: at the end.'), book },
+      inputSchema: { title: z.string().optional(), slug: z.string().optional().describe('Time and place line, e.g. "Foggy Bottom · Tuesday · 11:42 p.m."'), text: z.string().optional(), summary: z.string().optional().describe('What happens in the chapter: its line in the structure outline (see write_plan).'), after: z.union([z.number().int(), z.string()]).optional().describe('Put it after this chapter: its number (8), another reference (P2 = first in Part 2), or its id. 0 = before the first chapter. Default: at the end, before any back matter.'), book },
       annotations: WR
     },
     run(B.createChapter)
@@ -136,24 +136,24 @@ export function makeServer(): McpServer {
     },
     run(B.updateSceneInfo)
   )
-  s.registerTool('read_plan', { title: 'Read a chapter plan', description: 'A chapter’s plan (or the whole book’s): its summary and its planning document, which the writer keeps apart from the manuscript (beats, research, questions). Never printed.', inputSchema: { chapter: z.string().describe('Chapter position from get_outline (1, 2, 3…), chapter id, or "book" for the whole book’s plan.'), book }, annotations: RO }, run(B.readPlanTool))
+  s.registerTool('read_plan', { title: 'Read a chapter plan', description: 'A chapter’s plan (or the whole book’s): its summary and its planning document, which the writer keeps apart from the manuscript (beats, research, questions). Never printed.', inputSchema: { chapter: z.string().describe('Chapter number (8) or other reference from get_outline (P1, F1, B1, U1), its id, or "book" for the whole book’s plan.'), book }, annotations: RO }, run(B.readPlanTool))
   s.registerTool(
     'write_plan',
     {
       title: 'Plan a chapter',
       description: 'Set a chapter’s plan (or the whole book’s): summary is its line in the structure outline; text replaces the planning document (the old one is kept in the book’s trash folder); append adds to the end of it. Uses the same markup as scenes. Does not touch the manuscript. To plan scenes, use update_scene_info; to add planned chapters or scenes, create_chapter and create_scene.',
-      inputSchema: { chapter: z.string().describe('Chapter position from get_outline, chapter id, or "book".'), summary: z.string().optional(), text: z.string().optional(), append: z.string().optional(), book },
+      inputSchema: { chapter: z.string().describe('Chapter number (8) or other reference from get_outline (P1, F1, B1, U1), its id, or "book".'), summary: z.string().optional(), text: z.string().optional(), append: z.string().optional(), book },
       annotations: WR
     },
     run(B.writePlanTool)
   )
-  const chapterRef = z.string().describe('Chapter position from get_outline (1, 2, 3…) or chapter id. Front and back matter count as positions.')
+  const chapterRef = z.string().describe('Chapter number (8), or another reference from get_outline (P1, F1, B1, U1), or its id.')
   s.registerTool(
     'update_chapter',
     {
       title: 'Change a chapter’s heading',
-      description: 'Change a chapter’s title, its time and place line (slug) or its running head (the words at the top of its printed pages; empty = the chapter title). Fields left out stay as they are. Does not touch the text.',
-      inputSchema: { chapter: chapterRef, title: z.string().optional(), slug: z.string().optional().describe('Time and place line, e.g. "Foggy Bottom · Tuesday · 11:42 p.m."; empty to clear.'), head: z.string().optional().describe('Running head; empty for the default.'), book },
+      description: 'Change a chapter’s title, its time and place line (slug) or its running head (the words at the top of its printed pages; empty = the chapter title). Fields left out stay as they are. Does not touch the text. numbered: true has the app number the chapter, and takes a number typed in the title (“Chapter 8”) out of it; that changes how the chapter opening prints, so ask the writer first.',
+      inputSchema: { chapter: chapterRef, title: z.string().optional(), slug: z.string().optional().describe('Time and place line, e.g. "Foggy Bottom · Tuesday · 11:42 p.m."; empty to clear.'), head: z.string().optional().describe('Running head; empty for the default.'), numbered: z.boolean().optional().describe('Whether the app gives the chapter a number.'), book },
       annotations: WR
     },
     run(B.updateChapter)
@@ -162,7 +162,7 @@ export function makeServer(): McpServer {
     'add_front_back_matter',
     {
       title: 'Add front or back matter',
-      description: 'Add a title page, copyright page, dedication, epigraph, contents page, foreword, prologue, epilogue, afterword, acknowledgments, about the author or also-by page, placed where books usually have it. The title and contents pages are made from the book itself. Others start with sample text unless you give text. Positions of later chapters move by one.',
+      description: 'Add a title page, copyright page, dedication, epigraph, contents page, foreword, prologue, epilogue, afterword, acknowledgments, about the author or also-by page, placed where books usually have it. The title and contents pages are made from the book itself. Others start with sample text unless you give text. Chapter numbers stay as they are.',
       inputSchema: { kind: z.enum(B.MATTER_KINDS), text: z.string().optional().describe('Its text, in scene markup. Not for title or toc.'), title: z.string().optional().describe('Heading, e.g. "Prologue". Default: the usual one.'), book },
       annotations: WR
     },
@@ -172,7 +172,7 @@ export function makeServer(): McpServer {
     'add_part',
     {
       title: 'Start a part of the book',
-      description: 'Group chapters under a named part, such as "Part Two: The Body". The part starts before the chapter you give and holds every chapter after it, up to the next part or the back matter. Its number is worked out for you, so leave "Part Two" out of the title. Rename a part with update_chapter. Positions of later chapters move by one.',
+      description: 'Group chapters under a named part, such as "Part Two: The Body". The part starts before the chapter you give and holds every chapter after it, up to the next part or the back matter. Its number is worked out for you, so leave "Part Two" out of the title. Rename a part with update_chapter. Chapter and scene references stay as they are.',
       inputSchema: { before: chapterRef, title: z.string().optional().describe('The part’s name, e.g. "The Body". Optional.'), text: z.string().optional().describe('What the part’s page says under its name, such as a quotation. Usually left out.'), book },
       annotations: WR
     },
@@ -182,8 +182,8 @@ export function makeServer(): McpServer {
     'move_chapter',
     {
       title: 'Move a chapter',
-      description: 'Move a chapter (or front or back matter) to another place in the book. Moving a part moves only where it starts, not its chapters. Chapter numbers and scene references change: run get_outline again afterwards.',
-      inputSchema: { chapter: chapterRef, after: z.number().int().describe('Put it after this many of the other sections (0 = first).'), book },
+      description: 'Move a chapter (or front or back matter) to another place in the book. Moving a part moves only where it starts, not its chapters. Moving a chapter changes chapter numbers and scene references: run get_outline again afterwards.',
+      inputSchema: { chapter: chapterRef, after: z.union([z.number().int(), z.string()]).describe('Put it after this chapter: its number (8), another reference (P2, F1), or its id. 0 = first: for a chapter, before the first chapter; for a part, after the front matter.'), book },
       annotations: WR
     },
     run(B.moveChapter)
@@ -193,7 +193,7 @@ export function makeServer(): McpServer {
     {
       title: 'Move a scene',
       description: 'Move a scene within its chapter or to another chapter. Scene references change: run get_outline again afterwards.',
-      inputSchema: { scene: sceneRef, chapter: z.string().optional().describe('Chapter to move it to (position or id). Default: its own chapter.'), after: z.number().int().optional().describe('Put it after this many scenes there (0 = first). Default: at the end.'), book },
+      inputSchema: { scene: sceneRef, chapter: z.string().optional().describe('Chapter to move it to (number, other reference or id). Default: its own chapter.'), after: z.number().int().optional().describe('Put it after this many scenes there (0 = first). Default: at the end.'), book },
       annotations: WR
     },
     run(B.moveScene)

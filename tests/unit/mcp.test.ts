@@ -130,11 +130,11 @@ describe('MCP book tools', () => {
 
   it('groups chapters under a part', async () => {
     const before = JSON.stringify((await readProjectFolder(dir)).project)
-    expect(await B.addPart({ before: '2', title: 'The Body' })).toContain('Added Part 1: The Body at position 2, with 1 chapter in it')
-    expect(await B.outline()).toMatch(/## 2\. Part 1: The Body · 0 words/)
-    await expect(B.createScene({ chapter: '2', text: 'x' })).rejects.toThrow(/takes no scenes/)
-    await expect(B.moveScene({ scene: '1.1', chapter: '2' })).rejects.toThrow(/takes no scenes/)
-    await expect(B.moveScene({ scene: '2.1', chapter: '1' })).rejects.toThrow(/stays with the part/)
+    expect(await B.addPart({ before: '2', title: 'The Body' })).toContain('Added Part 1: The Body as P1, with 1 chapter in it')
+    expect(await B.outline()).toMatch(/## P1\. Part 1: The Body · 0 words/)
+    await expect(B.createScene({ chapter: 'P1', text: 'x' })).rejects.toThrow(/takes no scenes/)
+    await expect(B.moveScene({ scene: '1.1', chapter: 'P1' })).rejects.toThrow(/takes no scenes/)
+    await expect(B.moveScene({ scene: 'p1.1', chapter: '1' })).rejects.toThrow(/stays with the part/)
     // Put the book back for the tests that follow.
     await writeFile(path.join(dir, 'project.json'), before)
   })
@@ -156,19 +156,19 @@ describe('MCP book tools', () => {
     expect(o.project.binder[4].kind).toBe('unnumbered')
     expect(docToMarkup(o.scenes[o.project.binder[4].scenes[0].id].doc)).toBe('Thanks to the **DC** archivists.')
     expect(docToMarkup(o.scenes[o.project.binder[1].scenes[0].id].doc)).toBe('For …')
-    expect(await B.outline()).toMatch(/## 2\. Dedication/)
+    expect(await B.outline()).toMatch(/## F2\. Dedication/)
 
-    // Chapter 2 (position 4) goes first among the chapters; then a scene crosses chapters.
-    await B.moveChapter({ chapter: '4', after: 2 })
+    // Chapter 2 goes first among the chapters; then a scene crosses chapters.
+    expect(await B.moveChapter({ chapter: '2', after: 0 })).toContain('Moved Chapter 2 after Dedication. It is now Chapter 1 [1]')
     o = await readProjectFolder(dir)
     expect(o.project.binder.map((c) => c.matter ?? c.title)).toEqual(['title', 'dedication', '', 'Gunfire', 'acknowledgments'])
     const briefing = o.project.binder[3].scenes[1].id
-    expect(await B.moveScene({ scene: '4.2', chapter: '3', after: 0 })).toContain('3.1')
+    expect(await B.moveScene({ scene: '2.2', chapter: '1', after: 0 })).toContain('Chapter 1, scene 1 (The briefing) [1.1]')
     o = await readProjectFolder(dir)
     expect(o.project.binder[2].scenes.map((s) => s.id)[0]).toBe(briefing)
     expect(o.project.binder[3].scenes).toHaveLength(1)
     // Within its own chapter, to the end.
-    await B.moveScene({ scene: '3.1' })
+    await B.moveScene({ scene: '1.1' })
     o = await readProjectFolder(dir)
     expect(o.project.binder[2].scenes.map((s) => s.id)[1]).toBe(briefing)
   })

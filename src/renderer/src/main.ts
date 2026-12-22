@@ -86,7 +86,7 @@ import { AI_APPS, configFor, type AiApp, type AiConnection, type AiOptions } fro
 import { loadFont } from './fonts'
 import { clearImages, getImage, setImage } from '../../layout/images'
 import { parseImportFile } from '../../core/import'
-import { MATTER, isPart, matterIndex, matterInfo, numbering, partEnd, partName, partsOf, type MatterKind } from '../../core/model'
+import { MATTER, isPart, matterIndex, matterInfo, numbering, partEnd, partName, partsOf, setNumbered, typedNumber, type MatterKind } from '../../core/model'
 import { markupToDoc } from '../../editor/textops'
 import { isHistoryTransaction } from 'prosemirror-history'
 import { ME, readBrk } from '../../core/track'
@@ -1161,11 +1161,19 @@ $('#chead').addEventListener('input', (e) => {
 $('#cnum').addEventListener('change', (e) => {
   const ch = chapterOf(cur.chapter)
   if (!ch) return
-  ch.kind = (e.target as HTMLInputElement).checked ? 'chapter' : 'unnumbered'
-  projectChanged()
-  renderTree()
-  syncSceneHead()
-  schedule(50)
+  const on = (e.target as HTMLInputElement).checked
+  const apply = (): void => {
+    setNumbered(ch, on)
+    projectChanged()
+    renderTree()
+    syncSceneHead()
+    schedule(50)
+  }
+  // A number typed in the title would print twice, so it goes; Ctrl+Z brings it back.
+  if (!on || !typedNumber(ch.title)) return apply()
+  const was = ch.title.trim()
+  void structural('number chapter', apply)
+  toast(`The chapter is numbered now, so “${was}” ${ch.title.trim() ? `became “${ch.title.trim()}”` : 'was cleared from its title'}. Ctrl+Z undoes it.`, undoStruct)
 })
 $('#stitle').addEventListener('input', (e) => {
   const sc = data?.scenes[cur.scene]
