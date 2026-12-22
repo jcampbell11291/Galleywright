@@ -186,6 +186,7 @@ const closeAll = async (): Promise<void> => {
 }
 
 test('welcome screen and questions', async () => {
+  await expect(page.locator('#welcome')).toBeVisible({ timeout: 30_000 })
   await look('welcome', '#welcome')
   await page.click('#wnew')
   await look('question', '#dlg')
