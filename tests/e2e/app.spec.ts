@@ -509,9 +509,8 @@ test('exports a standard manuscript and prepares the Claude Desktop extension', 
   await T('exportManuscript')
   const ms = readFileSync(path.join(dir, 'The Ledger of Harrow City - manuscript.docx'))
   expect(ms.subarray(0, 2).toString()).toBe('PK')
-  const r = await T('connectClaude')
-  expect(r.ok).toBe(true)
-  expect(readFileSync(r.file).subarray(0, 2).toString()).toBe('PK')
+  const file = await T('saveClaudeExtension')
+  expect(readFileSync(file).subarray(0, 2).toString()).toBe('PK')
 })
 
 test('sets up other AI apps, and Galleywright --mcp serves the open book beside the window', async () => {

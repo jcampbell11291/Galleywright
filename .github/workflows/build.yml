@@ -10,6 +10,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      store:
+        description: Build and check the Microsoft Store package instead of the installer
+        type: boolean
+        default: false
 
 # A newer push to the same branch or PR cancels the older run.
 concurrency:
@@ -21,6 +26,7 @@ permissions:
 
 jobs:
   windows:
+    if: ${{ !inputs.store }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -57,4 +63,47 @@ jobs:
             dist/*.zip
             out/mcp/galleywright.mcpb
           if-no-files-found: error
+          retention-days: 3
+
+  # The Microsoft Store package: built, installed on this throwaway machine and
+  # checked there. By hand only: Actions > Build > Run workflow, tick the box.
+  store:
+    if: ${{ inputs.store }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Build the package
+        run: node scripts/store-package.mjs --test
+      - name: Install it
+        shell: pwsh
+        run: ./scripts/install-store-test.ps1
+      - name: Check the installed app
+        run: npx playwright test -c tests/store/playwright.config.ts --trace off
+      # Microsoft's own check. Its report is for reading; it doesn't fail the run.
+      - name: Windows App Certification Kit
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+          & $kit reset
+          & $kit test -appxpackagepath "$pwd\dist\store-test-signed.msix" -reportoutputpath "$pwd\dist\store-check\wack.xml"
+          [xml]$r = Get-Content dist/store-check/wack.xml
+          "Overall: " + $r.REPORT.OVERALL_RESULT
+          $r.REPORT.REQUIREMENTS.REQUIREMENT.TEST | ForEach-Object { "{0}: {1} {2}" -f $_.NAME, $_.RESULT.InnerText, ($_.MESSAGES.MESSAGE.TEXT -join ' | ') }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          name: Galleywright-store
+          path: |
+            dist/Galleywright-*-store*.msix
+            dist/store-check
           retention-days: 3

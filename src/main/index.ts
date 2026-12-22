@@ -30,7 +30,7 @@ import {
   type SeriesLink,
   type Snapshot
 } from '../core/model'
-import { lmStudioLink, mergeGeminiSettings, type AiConnection, type AiOptions } from '../shared/aiapps'
+import { lmStudioLink, mergeGeminiSettings, storeAlias, type AiConnection, type AiOptions } from '../shared/aiapps'
 import type { BookLibrary, BoxBook, ExternalChange, LeftSeriesResult, MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
 import {
   assertBook,
@@ -546,25 +546,32 @@ async function askSavePath(defaultName: string, kind: ExportKind): Promise<strin
 const mcpbPath = (): string => (app.isPackaged ? path.join(process.resourcesPath, 'galleywright.mcpb') : path.join(here, '../mcp/galleywright.mcpb'))
 
 /**
- * Hand the extension to Claude Desktop, which shows its own install screen.
- * Returns what happened, for the page to show.
+ * Save the extension where the writer chooses (Downloads to start with), to add
+ * in Claude Desktop's settings. Returns the file, or null if they cancelled.
+ * It isn't kept in the app's data folder: in the Store version Windows hides
+ * that folder from Claude Desktop.
  */
-async function connectClaude(): Promise<{ ok: boolean; message: string; file: string }> {
-  const src = mcpbPath()
-  // Copy it somewhere stable and readable, named so Claude Desktop shows a sensible file name.
-  const dst = path.join(app.getPath('userData'), 'galleywright.mcpb')
-  await fs.mkdir(path.dirname(dst), { recursive: true })
-  await fs.copyFile(src, dst)
-  if (testDir) return { ok: true, message: 'test', file: dst }
-  const err = await shell.openPath(dst)
-  if (err) {
-    shell.showItemInFolder(dst)
-    return { ok: false, message: err, file: dst }
+async function saveClaudeExtension(): Promise<string | null> {
+  let dst: string | undefined
+  if (testDir) dst = path.join(testDir, 'galleywright.mcpb')
+  else {
+    const r = await dialog.showSaveDialog(win!, {
+      title: 'Save the Claude Desktop extension',
+      defaultPath: path.join(app.getPath('downloads'), 'galleywright.mcpb'),
+      filters: [{ name: 'Claude Desktop extension', extensions: ['mcpb'] }]
+    })
+    dst = r.canceled ? undefined : r.filePath
   }
-  return { ok: true, message: '', file: dst }
+  if (!dst) return null
+  await fs.writeFile(dst, await fs.readFile(mcpbPath()))
+  if (!testDir) shell.showItemInFolder(dst)
+  return dst
 }
 
 /* ---------- other AI apps (Gemini CLI, LM Studio, …) ---------- */
+
+/** The MCP server as one plain script. */
+const mcpScript = (): string => (app.isPackaged ? path.join(process.resourcesPath, 'galleywright-mcp.mjs') : path.join(here, '../mcp/server/index.mjs'))
 
 /**
  * How another AI app starts Galleywright's MCP server: this program with
@@ -572,7 +579,12 @@ async function connectClaude(): Promise<{ ok: boolean; message: string; file: st
  * to run it with their own Node. The page turns these into each app's config.
  */
 function aiConnection(): AiConnection {
-  const script = app.isPackaged ? path.join(process.resourcesPath, 'galleywright-mcp.mjs') : path.join(here, '../mcp/server/index.mjs')
+  // The Store version runs from a folder that is named after its version and
+  // that other programs can't start it from. Windows gives them a fixed name
+  // for it instead (the alias in build/appxmanifest.xml). They can't read the
+  // plain script there either, so that way of connecting isn't offered.
+  if (process.windowsStore) return { command: storeAlias(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')), args: ['--mcp'], script: '', book: projectDir || '' }
+  const script = mcpScript()
   // In development the program is electron itself, which needs the app's folder first.
   const args = app.isPackaged ? ['--mcp'] : [app.getAppPath(), '--mcp']
   return { command: process.execPath, args, script, book: projectDir || '' }
@@ -624,7 +636,7 @@ async function runMcp(): Promise<void> {
   app.setPath('sessionData', path.join(os.tmpdir(), 'galleywright-mcp-session'))
   process.env.GALLEY_MCP_NO_START = '1'
   try {
-    const mod = (await import(pathToFileURL(aiConnection().script).href)) as { startStdio(onClose?: () => void, stdin?: Readable): Promise<void> }
+    const mod = (await import(pathToFileURL(mcpScript()).href)) as { startStdio(onClose?: () => void, stdin?: Readable): Promise<void> }
     // On Windows, Electron's process.stdin doesn't read from a pipe in the main
     // process, so the AI app's messages never arrive. Read file descriptor 0
     // directly there instead.
@@ -683,7 +695,7 @@ function handlers(): void {
   ipcMain.handle('snap:read', async (_e, scene: string, id: string) => readSnapshot(await requireProject(), scene, id))
   onBook('snap:write', async (dir, snap: Snapshot) => writeSnapshot(dir, snap))
   onBook('snap:trash', async (dir, scene: string, id: string) => trashSnapshot(dir, scene, id))
-  ipcMain.handle('claude:connect', () => connectClaude())
+  ipcMain.handle('claude:save-extension', () => saveClaudeExtension())
   ipcMain.handle('ai:connection', () => aiConnection())
   ipcMain.handle('ai:add-gemini', (_e, o?: AiOptions) => addToGemini(o))
   ipcMain.handle('ai:open-lmstudio', async (_e, o?: AiOptions) => {
@@ -1053,7 +1065,8 @@ else {
     }
   })
   app.whenReady().then(() => {
-    app.setAppUserModelId('io.github.jcampbell11291.galleywright')
+    // The Store version already has an identity from Windows; another one would split its taskbar button.
+    if (!process.windowsStore) app.setAppUserModelId('io.github.jcampbell11291.galleywright')
     serveRenderer()
     useTrustFile(path.join(app.getPath('userData'), 'trusted-network-folders.json'))
     // The app needs no camera, microphone, location or notifications: refuse every request.

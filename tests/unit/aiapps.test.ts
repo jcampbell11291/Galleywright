@@ -1,6 +1,6 @@
 // Setup text for AI apps other than Claude Desktop.
 import { describe, expect, it } from 'vitest'
-import { AI_APPS, configFor, lmStudioLink, mergeGeminiSettings, serverEntry, type AiConnection } from '../../src/shared/aiapps'
+import { AI_APPS, aiAppsFor, configFor, lmStudioLink, mergeGeminiSettings, serverEntry, storeAlias, type AiConnection } from '../../src/shared/aiapps'
 
 const c: AiConnection = {
   command: 'C:\\Users\\James Campbell\\AppData\\Local\\Programs\\Galleywright\\Galleywright.exe',
@@ -43,5 +43,16 @@ describe('AI app setup', () => {
     expect(link.startsWith('lmstudio://add_mcp?name=galleywright&config=')).toBe(true)
     const cfg = decodeURIComponent(new URL(link).searchParams.get('config')!)
     expect(JSON.parse(Buffer.from(cfg, 'base64').toString('utf8'))).toEqual({ command: c.command, args: ['--mcp'] })
+  })
+})
+
+describe('the Microsoft Store version', () => {
+  const store: AiConnection = { ...c, command: storeAlias('C:\\Users\\James Campbell\\AppData\\Local'), script: '' }
+  it('is started by the name Windows keeps for it, not from its versioned folder', () => {
+    expect(serverEntry(store)).toEqual({ command: 'C:\\Users\\James Campbell\\AppData\\Local\\Microsoft\\WindowsApps\\Galleywright.exe', args: ['--mcp'] })
+  })
+  it('doesn’t offer the plain script, which other programs can’t read there', () => {
+    expect(aiAppsFor(store).map((a) => a.id)).not.toContain('node')
+    expect(aiAppsFor(c)).toEqual(AI_APPS)
   })
 })

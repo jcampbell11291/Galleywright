@@ -82,7 +82,7 @@ import { buildEpub } from '../../export/epub'
 import { buildManuscript, DEFAULT_MS, type ManuscriptInfo } from '../../export/manuscript'
 import { compareParas, diffStats } from '../../core/diff'
 import type { ExternalChange, MenuAction, OpenedProject } from '../../shared/api'
-import { AI_APPS, configFor, type AiApp, type AiConnection, type AiOptions } from '../../shared/aiapps'
+import { aiAppsFor, configFor, type AiApp, type AiConnection, type AiOptions } from '../../shared/aiapps'
 import { loadFont } from './fonts'
 import { clearImages, getImage, setImage } from '../../layout/images'
 import { parseImportFile } from '../../core/import'
@@ -3680,15 +3680,10 @@ $('#msgo').onclick = (): void => void exportManuscript()
 /* ---------- Claude Desktop ---------- */
 
 async function connectClaude(): Promise<void> {
-  const r = await api.connectClaude().catch((e) => void fail('Couldn’t prepare the Claude Desktop extension')(e))
-  if (!r) return
-  if (r.ok)
-    return void ask(
-      'Claude Desktop should now show “Galleywright” with an Install button. Install it, then start a chat in Claude Desktop and ask about your book, for example “Read chapter 2 and add margin comments on continuity.”\n\nClaude works on the book you last opened here. Every scene it changes gets a snapshot first (Book → Snapshots), and its changes appear here as you write.',
-      'OK'
-    )
+  const file = await api.saveClaudeExtension().catch((e) => (fail('Couldn’t save the Claude Desktop extension')(e), null))
+  if (!file) return
   await ask(
-    `Claude Desktop didn’t open the extension (${r.message}). If Claude Desktop is installed, open its Settings → Extensions → Advanced settings → Install Extension…, and choose this file:\n\n${r.file}\n\nThe folder with the file is open now.`,
+    `The extension is saved as:\n\n${file}\n\nTo add it, open Claude Desktop, then Settings → Extensions → Advanced settings → Install extension…, and choose that file. If an earlier Galleywright extension is there, this one replaces it.\n\nThen start a chat and ask about your book, for example “Read chapter 2 and add margin comments on continuity.” Claude works on the book you last opened here. Every scene it changes gets a snapshot first (Book → Snapshots), and its changes appear here as you write.`,
     'OK'
   )
 }
@@ -3697,7 +3692,6 @@ $('#fclaude').onclick = (): void => void connectClaude()
 /* ---------- other AI apps (Gemini CLI, LM Studio, …) ---------- */
 
 let aiConn: AiConnection | null = null
-$<HTMLSelectElement>('#aiapp').innerHTML = AI_APPS.map((a) => `<option value="${a.id}">${esc(a.label)}</option>`).join('')
 const aiOpts = (): AiOptions => (aiConn?.book && $<HTMLInputElement>('#aibook').checked ? { book: aiConn.book } : {})
 function showAi(): void {
   if (!aiConn) return
@@ -3714,6 +3708,11 @@ function showAi(): void {
 async function openAi(): Promise<void> {
   aiConn = await api.aiConnection().catch((e) => (fail('Couldn’t find the server')(e), null))
   if (!aiConn) return
+  const was = $<HTMLSelectElement>('#aiapp').value
+  $<HTMLSelectElement>('#aiapp').innerHTML = aiAppsFor(aiConn)
+    .map((a) => `<option value="${a.id}">${esc(a.label)}</option>`)
+    .join('')
+  if (was) $<HTMLSelectElement>('#aiapp').value = was
   closePanels()
   showAi()
   panel('aip', true)
@@ -4549,7 +4548,7 @@ function syncPdfOptions(): void {
   $('#xpdftw').hidden = !o.large
   $('#xpdfn').textContent =
     (o.pdfx
-      ? 'PDF/X-1a:2001 in gray only, for a black and white interior. Galleywright checks the file, but ask the print shop to preflight it too.'
+      ? 'Experimental: no print shop has checked a file made this way yet. It is PDF/X-1a:2001 in gray only, for a black and white interior. Ask the print shop to preflight it before you order, or send the ordinary PDF.'
       : 'The PDF is page for page as the preview shows it, in pure black, with every font embedded.') +
     (o.large ? ' Large print sets the whole book again: ragged right, no hyphens, and nothing smaller than the text. The book itself stays as it is.' : '')
 }
@@ -5256,7 +5255,7 @@ if (api.testMode) (window as unknown as Record<string, unknown>).__galleyTest = 
   compareSnap,
   restoreSnap,
   exportManuscript,
-  connectClaude: () => api.connectClaude(),
+  saveClaudeExtension: () => api.saveClaudeExtension(),
   series: () => series,
   startSeries: (title: string) => startSeries(title),
   joinSeries,

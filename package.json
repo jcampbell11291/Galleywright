@@ -16,6 +16,7 @@
     "thesaurus": "node scripts/thesaurus.mjs",
     "e2e": "playwright test --trace off",
     "dist": "npm run build && electron-builder --win --publish never",
+    "store": "npm run build && node scripts/store-package.mjs",
     "release": "npm run build && electron-builder --win --publish always",
     "build:mcp": "vite build -c vite.mcp.config.ts && node scripts/pack-mcpb.mjs"
   },
