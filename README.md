@@ -302,6 +302,11 @@ paths come from native dialogs or the recent-books list.
 - Writing goals per day and session
 - Code signing and automatic updates
 
+## Support
+
+Galleywright is free. If it helps you write, you can
+[buy me a coffee](https://buymeacoffee.com/jcampbell11291).
+
 ## Licence
 
 Galleywright is free software under the GNU General Public License v3 or
