@@ -6,7 +6,7 @@ import { cleanSettings, newId, type BookSettings } from './model'
 /** What a theme always sets. A book's own wording (custom page headers) and how it's organized stay with the book. */
 export const LOOK_KEYS = [
   'font', 'size', 'lead', 'align', 'indent', 'hyph', 'widows',
-  'opening', 'chLabel', 'sink', 'recto', 'dropcap', 'leadin', 'orn',
+  'opening', 'chLabel', 'sink', 'recto', 'dropcap', 'leadin', 'capsTitle', 'orn',
   'headVerso', 'headRecto', 'headStyle', 'folio', 'openerHead', 'openerFolio',
   'partPage', 'partLabel'
 ] as const satisfies readonly (keyof BookSettings)[]

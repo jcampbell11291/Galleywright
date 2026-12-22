@@ -38,6 +38,8 @@ export interface BookSettings {
   recto: boolean
   dropcap: 'none' | '2' | '3' | '4' | 'raised'
   leadin: boolean
+  /** Chapter titles, and the time and place under them, in capitals. Off: as typed. */
+  capsTitle: boolean
   orn: string
   headVerso: HeadSource
   headRecto: HeadSource
@@ -707,6 +709,7 @@ export const DEFAULT_SETTINGS: BookSettings = {
   recto: false,
   dropcap: 'none',
   leadin: true,
+  capsTitle: false,
   orn: '❦',
   headVerso: 'author',
   headRecto: 'chapter',
@@ -805,6 +808,7 @@ const SETTING_RULES: Record<keyof BookSettings, Check> = {
   recto: { bool: true },
   dropcap: { one: ['none', '2', '3', '4', 'raised'] },
   leadin: { bool: true },
+  capsTitle: { bool: true },
   orn: { one: ORNAMENTS },
   headVerso: { one: HEADS },
   headRecto: { one: HEADS },

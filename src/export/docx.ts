@@ -278,14 +278,14 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
             cur.paras.push(para('ChapterNumber', u.tc + run(String(num)), before() + u.ppr))
             cur.paras.push(para('ChapterRule', ''))
           }
-          if (titleText) cur.paras.push(para('ChapterTitleModern', run(titleText, { caps: 1, spacing: Math.round(S.size * 1.2 * 0.24 * 20) }), before() + (matter === 'toc' ? '<w:outlineLvl w:val="9"/>' : '')))
-          if (slug) cur.paras.push(para('ChapterSlug', run(slug, { sc: 1 }), before()))
+          if (titleText) cur.paras.push(para('ChapterTitleModern', run(titleText, S.capsTitle ? { caps: 1, spacing: Math.round(S.size * 1.2 * 0.24 * 20) } : {}), before() + (matter === 'toc' ? '<w:outlineLvl w:val="9"/>' : '')))
+          if (slug) cur.paras.push(para('ChapterSlug', run(slug, S.capsTitle ? { sc: 1 } : {}), before()))
         } else {
           const lab = num ? openingLabel(num, S.chLabel, titleText) : ''
           const u = titleText ? { ppr: '', tc: '' } : untitled(num, lab)
           cur.paras.push(para('ChapterLabel', u.tc + (lab ? run(lab, { sc: 1 }) : ''), `<w:spacing w:before="${sinkTw}" w:after="${Math.round(line * 0.6)}"/>${u.ppr}`))
-          if (titleText) cur.paras.push(para('ChapterTitle', run(titleText), matter === 'toc' ? '<w:outlineLvl w:val="9"/>' : ''))
-          if (slug) cur.paras.push(para('ChapterSlug', run(slug, { sc: 1 }), '<w:jc w:val="center"/>'))
+          if (titleText) cur.paras.push(para('ChapterTitle', run(titleText, S.capsTitle ? { caps: 1, spacing: Math.round(S.size * 1.75 * 0.14 * 20) } : {}), matter === 'toc' ? '<w:outlineLvl w:val="9"/>' : ''))
+          if (slug) cur.paras.push(para('ChapterSlug', run(slug, S.capsTitle ? { sc: 1 } : {}), '<w:jc w:val="center"/>'))
         }
         // Space between the opening and the text, as on screen.
         cur.paras.push(para('OpenerGap', ''))
@@ -427,7 +427,7 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
     st('ChapterNumber', 'Chapter Number', `<w:keepNext/><w:jc w:val="left"/>${exact(S.size * 7.5)}`, `<w:sz w:val="${hp(S.size * 7.5)}"/><w:szCs w:val="${hp(S.size * 7.5)}"/>`, 'Normal', 'ChapterTitleModern') +
     st('ChapterRule', 'Chapter Rule', `<w:keepNext/><w:spacing w:before="${Math.round(S.size * 1.33 * 20)}" w:line="20" w:lineRule="exact"/><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/></w:pBdr><w:ind w:right="${tw(S.w - S.mi - S.mo) - Math.round(S.size * 3.2 * 20)}"/>`, '<w:sz w:val="2"/>', 'Normal', 'ChapterTitleModern') +
     st('ChapterTitleModern', 'Chapter Title (modern)', `<w:keepNext/><w:jc w:val="left"/><w:spacing w:before="${Math.round(S.size * 1.2 * 20)}" w:line="${Math.round(S.size * 1.2 * 1.3 * 20)}" w:lineRule="exact"/><w:outlineLvl w:val="0"/>`, `<w:sz w:val="${hp(S.size * 1.2)}"/>`, 'Normal', 'ChapterSlug') +
-    st('ChapterSlug', 'Chapter Time and Place', `<w:keepNext/><w:jc w:val="left"/><w:spacing w:before="${Math.round(S.size * 0.8 * 20)}"/>`, `<w:spacing w:val="20"/><w:sz w:val="${hp(S.size * 0.87)}"/>`, 'Normal', 'BodyFirst') +
+    st('ChapterSlug', 'Chapter Time and Place', `<w:keepNext/><w:jc w:val="left"/><w:spacing w:before="${Math.round(S.size * 0.8 * 20)}"/>`, `${S.capsTitle ? '<w:spacing w:val="20"/>' : ''}<w:sz w:val="${hp(S.size * 0.87)}"/>`, 'Normal', 'BodyFirst') +
     st('OpenerGap', 'Chapter Opening Space', `<w:keepNext/><w:spacing w:line="${line * 2}" w:lineRule="exact"/>`, '', 'Normal', 'BodyFirst') +
     st('SectionHeading', 'Section Heading', `<w:keepNext/><w:jc w:val="center"/><w:spacing w:before="${line}" w:after="${Math.round(line / 2)}"/><w:outlineLvl w:val="1"/>`, `<w:i/><w:sz w:val="${hp(S.size * 1.1)}"/>`, 'Normal', 'BodyFirst') +
     st('BlockQuote', 'Block Quote', `<w:ind w:left="${Math.round(1.6 * em)}" w:right="${Math.round(1.6 * em)}"/><w:spacing w:before="${Math.round(line / 2)}" w:after="${Math.round(line / 2)}"/>`, `<w:sz w:val="${hp(S.size * 0.94)}"/>`, 'Normal', 'BodyFirst') +

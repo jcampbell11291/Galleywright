@@ -238,8 +238,9 @@ body.cplanon .app,body.cplanon .foot,body.cplanon .plan{margin-right:min(420px,1
 .chead input[type=text]{border-color:transparent;background:transparent;width:100%;padding:0 4px;margin-left:-4px}
 .chead input[type=text]:hover,.chead input[type=text]:focus{border-color:var(--line)}
 .crow{display:flex;align-items:center;gap:10px}
-#ctitle{font:500 20px/1.2 var(--font),Georgia,serif;letter-spacing:.06em;text-transform:uppercase;flex:1}
-#cslug{font:15px var(--font),Georgia,serif;font-variant:all-small-caps;letter-spacing:.12em;color:var(--mute)}
+/* The title, and the time and place, show as typed here, as in the sidebar. The page view sets them in capitals if the book asks for it. */
+#ctitle{font:500 20px/1.2 var(--font),Georgia,serif;flex:1}
+#cslug{font:15px var(--font),Georgia,serif;color:var(--mute)}
 #chead{font-size:12px;color:var(--mute);opacity:.55;transition:opacity .2s}
 #chead:focus,#chead:hover,.chead:hover #chead{opacity:1}
 .srow{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute)}
