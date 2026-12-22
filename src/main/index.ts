@@ -31,7 +31,7 @@ import {
   type Snapshot
 } from '../core/model'
 import { lmStudioLink, mergeGeminiSettings, type AiConnection, type AiOptions } from '../shared/aiapps'
-import type { BookLibrary, ExternalChange, LeftSeriesResult, MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
+import type { BookLibrary, BoxBook, ExternalChange, LeftSeriesResult, MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
 import {
   assertBook,
   backupScene,
@@ -469,6 +469,7 @@ function buildMenu(): void {
         { label: 'Writing goals…', click: send('goals') },
         { type: 'separator' },
         { label: 'Series…', click: send('series') },
+        { label: 'Box set…', click: send('box-set') },
         { type: 'separator' },
         { label: 'Connect Claude Desktop…', click: send('connect-claude') },
         { label: 'Connect other AI apps…', click: send('connect-ai') }
@@ -867,6 +868,44 @@ function handlers(): void {
     if (path.resolve(other) === path.resolve(dir)) throw new Error('That’s this book. Choose another one.')
     const o = await readProjectFolder(other)
     return { title: o.project.title, glossaries: o.project.glossaries, entries: Object.values(o.entries), cases: Object.values(o.cases) }
+  })
+  ipcMain.handle('box:pick', async (): Promise<{ path: string; title: string } | null> => {
+    const dir = await requireProject()
+    let other = testDir ? process.env.GALLEY_E2E_LIBRARY : undefined
+    if (!testDir) {
+      const r = await dialog.showOpenDialog(win!, { title: 'Add a book to the set', buttonLabel: 'Add this book', defaultPath: path.dirname(dir), properties: ['openDirectory'] })
+      other = r.canceled ? undefined : r.filePaths[0]
+    }
+    if (!other) return null
+    if (!(await isProjectFolder(other)) && (await isProjectFolder(path.dirname(other)))) other = path.dirname(other)
+    if (!(await isProjectFolder(other))) throw new Error(`That folder isn’t a ${APP_NAME} book. Choose a folder ending in ${PROJECT_EXT}.`)
+    await trustFolder(other)
+    return { path: other, title: (await readBookProject(other)).project.title }
+  })
+  ipcMain.handle('box:series', async (): Promise<{ books: { path: string; title: string }[]; missing: string[] }> => {
+    const dir = await requireProject()
+    const { sdir, series } = await readBookProject(dir)
+    if (!sdir || !series) throw new Error('This book isn’t in a series, or the series can’t be read.')
+    const books: { path: string; title: string }[] = []
+    const missing: string[] = []
+    for (const b of [...series.books].sort((x, y) => x.number - y.number)) {
+      const at = seriesBookDir(sdir, b.path)
+      if (await isProjectFolder(at)) books.push({ path: path.resolve(at) === path.resolve(dir) ? dir : at, title: b.title })
+      else missing.push(b.title)
+    }
+    return { books, missing }
+  })
+  ipcMain.handle('box:read', async (_e, paths: string[]): Promise<BoxBook[]> => {
+    await requireProject()
+    const out: BoxBook[] = []
+    for (const p of paths.map(String)) {
+      // The list is kept by the page, so a network path in it must be one the writer chose.
+      const at = seriesBookDir(p, '.')
+      if (!(await isProjectFolder(at))) throw new Error(`there is no book at ${p} any more. Take it out of the set and add it again from its new place.`)
+      const { project, scenes, entries, cases, events } = await readProjectFolder(at)
+      out.push({ path: p, project, scenes, entries, cases, events, images: await listImages(at) })
+    }
+    return out
   })
   ipcMain.handle('project:show', () => {
     if (projectDir) shell.showItemInFolder(path.join(projectDir, 'project.json'))

@@ -69,6 +69,9 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
   const pages: Page[] = []
   let pg!: Page
   let chap = ''
+  // In a box set, the book these pages are from: running heads name it, not the set.
+  let book = { title, author }
+  const bookOf = new Map<Page, { title: string; author: string }>()
   let noind = true
   let drop = false
   let matter: MatterKind | undefined
@@ -89,6 +92,7 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
     stage.append(el)
     const body = el.children[1] as HTMLElement
     pg = { el, body, flow: body.firstChild as HTMLElement, fns: body.lastChild as HTMLElement, n, chap, opener: false, blank: false }
+    bookOf.set(pg, book)
     pages.push(pg)
     markMatter()
   }
@@ -271,6 +275,7 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
       chap = b.dataset.head ?? (b.textContent || '').trim()
       const m = matterInfo(b.dataset.matter as MatterKind)
       matter = undefined
+      if (b.dataset.book !== undefined) book = { title: b.dataset.book, author: b.dataset.byline ?? author }
       if (pg.flow.childElementCount) newPage()
       // A title page, or a part's page, is always a right-hand page.
       if ((S.recto || m?.kind === 'title' || m?.kind === 'part') && pg.n % 2 === 0) {
@@ -281,6 +286,7 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
       matter = m?.kind
       markMatter()
       pg.chap = chap
+      bookOf.set(pg, book)
       if (b.dataset.ch) starts[b.dataset.ch] = pg.n
       if (m?.kind === 'title') {
         const t = document.createElement('div')
@@ -430,7 +436,7 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
     // Title, copyright, dedication and epigraph pages carry no running head or page number.
     if (matterInfo(p.matter)?.plain) continue
     const k = recto ? S.headRecto : S.headVerso
-    const txt = headText(k, p.chap, S, recto, title, author)
+    const txt = headText(k, p.chap, S, recto, bookOf.get(p)!.title, bookOf.get(p)!.author)
     const showHead = !p.opener || S.openerHead
     const showFo = !p.opener || S.openerFolio
     let pos = S.folio

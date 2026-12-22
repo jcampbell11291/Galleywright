@@ -65,6 +65,7 @@ export function setImage(name: string, data: Uint8Array): ImageInfo {
   return info
 }
 export const getImage = (name: string): ImageInfo | undefined => images.get(name)
+export const removeImages = (names: string[]): void => names.forEach((n) => void images.delete(n))
 export const clearImages = (): void => images.clear()
 /** Height over width, for laying out a picture before it has loaded; 2:3 if unknown. */
 export const ratio = (name: string): number => {

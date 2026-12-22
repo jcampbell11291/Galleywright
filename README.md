@@ -54,6 +54,10 @@ anyway**.
   number, and whether chapter numbers start again in each part. The File panel
   can export one part. Headings like "Part Two" in a draft you import become
   parts when a chapter follows them.
+- **Box sets** (File panel): several books as one ebook, PDF or Word file, in
+  the order you choose. Each keeps its text and chapter numbers and its own
+  name in the running heads; the set gets one title page, one contents page
+  with the chapters under their books, and one look. The books don't change.
 - **For printers**: a picture can fill its page to the edges, and *Bleed* in
   Book setup adds the 0.125 in past the cut that KDP and IngramSpark ask for.
   Book setup says so when the margins are too small for the page count. The
