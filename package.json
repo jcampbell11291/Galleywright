@@ -16,7 +16,6 @@
     "thesaurus": "node scripts/thesaurus.mjs",
     "e2e": "playwright test --trace off",
     "dist": "npm run build && electron-builder --win --publish never",
-    "store": "npm run build && node scripts/store-package.mjs",
     "release": "npm run build && electron-builder --win --publish always",
     "build:mcp": "vite build -c vite.mcp.config.ts && node scripts/pack-mcpb.mjs"
   },
@@ -42,7 +41,6 @@
     "happy-dom": "^21.0.4",
     "harper.js": "^3.2.0",
     "hyphen": "^1.14.1",
-    "js-yaml": "^5.6.1",
     "jszip": "^3.10.2",
     "pdf-lib": "^1.17.1",
     "prosemirror-commands": "^1.7.2",

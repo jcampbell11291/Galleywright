@@ -209,8 +209,6 @@ export interface GalleyApi {
   onFlush(cb: () => Promise<string | null>): void
   /** True only when the automated tests started the app. */
   testMode: boolean
-  /** The Microsoft Store version, which has no AI features. */
-  storeVersion: boolean
 }
 
 declare global {

@@ -1636,6 +1636,8 @@ function renderTree(): void {
   const nums = numbers()
   const parts = partsOf(P().binder)
   const wordsIn = (c: ChapterEntry): number => c.scenes.reduce((a, s) => a + sceneWords(data!.scenes[s.id]), 0)
+  // The rows are made anew: keep the keyboard on the one it was on.
+  const at = document.activeElement?.closest<HTMLElement>('#tree .row')
   $('#tree').innerHTML = P()
     .binder.map((c, ci) => {
       if (isPart(c)) {
@@ -1667,6 +1669,7 @@ function renderTree(): void {
     .join('')
   treeCur()
   syncSecond()
+  if (at) focusRow(at.dataset.c!, at.dataset.s || null)
 }
 function treeCur(): void {
   $$('#tree .row').forEach((r) => (r.classList.remove('cur'), r.setAttribute('aria-selected', 'false')))
@@ -3773,10 +3776,6 @@ async function connectClaude(): Promise<void> {
   )
 }
 $('#fclaude').onclick = (): void => void connectClaude()
-if (api.storeVersion) {
-  $('#aisec').hidden = true
-  $('#goalai').textContent = 'Words an import brings in don’t count as yours.'
-}
 
 /* ---------- other AI apps (Gemini CLI, LM Studio, …) ---------- */
 
@@ -3827,8 +3826,6 @@ $('#aiadd').onclick = async (): Promise<void> => {
 
 /** The assistant that last changed the book, for messages about changes that don't record who made them. */
 let lastAgent = ''
-/** The Store version has no AI features, so there it is a sync program, or a person. */
-const SOMEONE = api.storeVersion ? 'Another program' : 'Your AI assistant'
 /**
  * Which assistant changed a scene: the newer of its latest assistant snapshot
  * (taken before each run of edits) and its latest assistant comment.
@@ -3838,9 +3835,9 @@ async function whoChanged(sc: SceneFile): Promise<string> {
   const note = sc.comments.filter((x) => x.author === 'claude').sort((a, b) => b.created.localeCompare(a.created))[0]
   const pick = snap && (!note || snap.created >= note.created) ? snap : note
   if (pick) lastAgent = agentLabel(pick)
-  return lastAgent || SOMEONE
+  return lastAgent || 'Your AI assistant'
 }
-const someone = (): string => lastAgent || SOMEONE
+const someone = (): string => lastAgent || 'Your AI assistant'
 
 // One change at a time, in the order they came: handling one can wait on the
 // disk, and a later change to the same scene must not land before it.
@@ -3860,7 +3857,7 @@ async function onExternal(c: ExternalChange): Promise<void> {
   const d = data
   // An earlier structural undo could otherwise remove what the assistant added.
   if (c.kind === 'plan') {
-    if (!planFromOutside(c.value)) toast(someone() + ' changed a chapter plan while you were typing in it. Your version stays and is saved over it.')
+    if (!planFromOutside(c.value)) toast('An assistant changed a chapter plan while you were typing in it. Your version stays and is saved over it.')
     return
   }
   if (c.kind !== 'scene' && c.kind !== 'snapshot') {

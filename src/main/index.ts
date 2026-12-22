@@ -79,10 +79,6 @@ const preloadPath = path.join(here, '../preload/index.cjs')
 // Development and test switches. The installed app ignores them, so nothing in
 // the environment can point it at another page or skip its dialogs.
 const rendererUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL || undefined
-// The Microsoft Store version has no AI features: no Claude Desktop extension, no
-// setup for other AI apps and no --mcp (scripts/store-package.mjs leaves their
-// files out as well). GALLEY_STORE=1 shows it that way in development.
-const storeVersion = process.windowsStore || (!app.isPackaged && process.env.GALLEY_STORE === '1')
 // For automated tests only: skip native dialogs and use this folder instead.
 const testDir = app.isPackaged ? undefined : process.env.GALLEY_E2E_DIR || undefined
 if (testDir) {
@@ -325,7 +321,7 @@ function createWindow(): void {
       // Spelling and grammar are checked on this computer by Harper instead,
       // so Chromium never downloads dictionaries or sends words anywhere.
       spellcheck: false,
-      additionalArguments: [...(testDir ? ['--galley-e2e'] : []), ...(storeVersion ? ['--galley-store'] : [])]
+      additionalArguments: testDir ? ['--galley-e2e'] : []
     }
   })
   win.once('ready-to-show', () => win?.show())
@@ -473,13 +469,9 @@ function buildMenu(): void {
         { type: 'separator' },
         { label: 'Series…', click: send('series') },
         { label: 'Box set…', click: send('box-set') },
-        ...(storeVersion
-          ? []
-          : ([
-              { type: 'separator' },
-              { label: 'Connect Claude Desktop…', click: send('connect-claude') },
-              { label: 'Connect other AI apps…', click: send('connect-ai') }
-            ] as MenuItemConstructorOptions[]))
+        { type: 'separator' },
+        { label: 'Connect Claude Desktop…', click: send('connect-claude') },
+        { label: 'Connect other AI apps…', click: send('connect-ai') }
       ]
     },
     {
@@ -575,16 +567,13 @@ async function saveClaudeExtension(): Promise<string | null> {
 
 /* ---------- other AI apps (Gemini CLI, LM Studio, …) ---------- */
 
-/** The MCP server as one plain script. */
-const mcpScript = (): string => (app.isPackaged ? path.join(process.resourcesPath, 'galleywright-mcp.mjs') : path.join(here, '../mcp/server/index.mjs'))
-
 /**
  * How another AI app starts Galleywright's MCP server: this program with
  * --mcp (no Node needed), or the plain server script for apps that prefer
  * to run it with their own Node. The page turns these into each app's config.
  */
 function aiConnection(): AiConnection {
-  const script = mcpScript()
+  const script = app.isPackaged ? path.join(process.resourcesPath, 'galleywright-mcp.mjs') : path.join(here, '../mcp/server/index.mjs')
   // In development the program is electron itself, which needs the app's folder first.
   const args = app.isPackaged ? ['--mcp'] : [app.getAppPath(), '--mcp']
   return { command: process.execPath, args, script, book: projectDir || '' }
@@ -636,7 +625,7 @@ async function runMcp(): Promise<void> {
   app.setPath('sessionData', path.join(os.tmpdir(), 'galleywright-mcp-session'))
   process.env.GALLEY_MCP_NO_START = '1'
   try {
-    const mod = (await import(pathToFileURL(mcpScript()).href)) as { startStdio(onClose?: () => void, stdin?: Readable): Promise<void> }
+    const mod = (await import(pathToFileURL(aiConnection().script).href)) as { startStdio(onClose?: () => void, stdin?: Readable): Promise<void> }
     // On Windows, Electron's process.stdin doesn't read from a pipe in the main
     // process, so the AI app's messages never arrive. Read file descriptor 0
     // directly there instead.
@@ -695,17 +684,15 @@ function handlers(): void {
   ipcMain.handle('snap:read', async (_e, scene: string, id: string) => readSnapshot(await requireProject(), scene, id))
   onBook('snap:write', async (dir, snap: Snapshot) => writeSnapshot(dir, snap))
   onBook('snap:trash', async (dir, scene: string, id: string) => trashSnapshot(dir, scene, id))
-  if (!storeVersion) {
-    ipcMain.handle('claude:save-extension', () => saveClaudeExtension())
-    ipcMain.handle('ai:connection', () => aiConnection())
-    ipcMain.handle('ai:add-gemini', (_e, o?: AiOptions) => addToGemini(o))
-    ipcMain.handle('ai:open-lmstudio', async (_e, o?: AiOptions) => {
-      const link = lmStudioLink(aiConnection(), aiOptions(o))
-      if (testDir) return link
-      await shell.openExternal(link)
-      return link
-    })
-  }
+  ipcMain.handle('claude:save-extension', () => saveClaudeExtension())
+  ipcMain.handle('ai:connection', () => aiConnection())
+  ipcMain.handle('ai:add-gemini', (_e, o?: AiOptions) => addToGemini(o))
+  ipcMain.handle('ai:open-lmstudio', async (_e, o?: AiOptions) => {
+    const link = lmStudioLink(aiConnection(), aiOptions(o))
+    if (testDir) return link
+    await shell.openExternal(link)
+    return link
+  })
   ipcMain.handle('ai:copy', (_e, text: string) => clipboard.writeText(String(text)))
   ipcMain.handle('project:create', async (_e, data: ProjectData): Promise<OpenedProject | null> => {
     const name = safeName(data.project.title) + PROJECT_EXT
@@ -1051,7 +1038,7 @@ function handlers(): void {
 
 /* ---------- start ---------- */
 
-if (process.argv.includes('--mcp') && !storeVersion) void runMcp()
+if (process.argv.includes('--mcp')) void runMcp()
 else if (!app.requestSingleInstanceLock()) app.quit()
 else {
   // No window here, the hidden one that prints included, ever goes to another page.
@@ -1067,13 +1054,13 @@ else {
     }
   })
   app.whenReady().then(() => {
-    // The Store version already has an identity from Windows; another one would split its taskbar button.
-    if (!process.windowsStore) app.setAppUserModelId('io.github.jcampbell11291.galleywright')
+    app.setAppUserModelId('io.github.jcampbell11291.galleywright')
     serveRenderer()
     useTrustFile(path.join(app.getPath('userData'), 'trusted-network-folders.json'))
-    // Harper checks spelling on this computer. Chromium's own checker would
-    // download a dictionary from Google, even with it turned off for the window.
-    session.defaultSession.setSpellCheckerEnabled(false)
+    // Harper checks spelling on this computer. Chromium's own checker downloads
+    // a dictionary from Google at the start, even when it is turned off here and
+    // for the window, unless it has no language to download one for.
+    session.defaultSession.setSpellCheckerLanguages([])
     // The app needs no camera, microphone, location or notifications: refuse every request.
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false))
     session.defaultSession.setPermissionCheckHandler(() => false)
