@@ -45,6 +45,7 @@
  <button id="ipb" title="Insert a page break (Ctrl+Enter)">Page break</button>
  <button id="iimg" title="Insert a picture: a map, a document, a chapter illustration">Picture</button>
  <button id="btrack" title="Track changes: mark what is added and deleted, to accept or reject later (Ctrl+Shift+E)" aria-pressed="false">Track</button>
+ <button id="bread" title="Read aloud from the cursor, or only the selected text (F8)">Read aloud</button>
  <button id="inote" title="Add a footnote or endnote here (Ctrl+Alt+F)">Note</button>
  <span class="sep"></span>
  <button id="bundo" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
@@ -101,6 +102,7 @@
     <button id="imdel">Remove</button>
    </div>
    <div id="ed" lang="en"></div>
+   <div class="spkbar" id="spkbar" hidden role="toolbar" aria-label="Reading aloud"><button id="spkprev" title="Back a sentence" aria-label="Back a sentence">«</button><button id="spkplay" title="Pause (F8)" aria-label="Pause">❚❚</button><button id="spknext" title="On a sentence" aria-label="On a sentence">»</button><select id="spkvoice" aria-label="Voice"></select><select id="spkrate" aria-label="Speed"></select><button id="spkstop">Stop</button></div>
    <div class="notebar" id="notebar" hidden aria-label="Note"><div class="nside"><span class="nlab" id="nlab"></span></div><textarea id="ntext" rows="2" placeholder="The note’s words (plain text)" aria-label="Note text"></textarea><div class="nside"><button id="ndone" title="Back to the text (Esc)">Done</button><button id="ndel">Remove</button></div></div>
    <div id="chv" lang="en" hidden aria-label="Chapter text, read only"></div>
   </div>

@@ -80,6 +80,7 @@ export type MenuAction =
   | 'export-epub'
   | 'find'
   | 'track'
+  | 'read-aloud'
   | 'replace'
   | 'show-folder'
   | 'setup'

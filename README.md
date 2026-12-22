@@ -65,6 +65,13 @@ anyway**.
   changes were accepted. While tracking is on, or a scene has changes waiting,
   edits by an AI assistant are marked with its name in another colour, word by
   word, instead of replacing your text.
+- **Read aloud** (*Read aloud* in the toolbar, F8): your computer's own voices
+  read from the cursor, sentence by sentence, on through the following scenes
+  (or only the selected text). The sentence and word being read are
+  highlighted. Pause, step back or on a sentence, and pick a voice and speed
+  in the bar at the bottom. Only voices installed on the computer are used, so
+  nothing is sent anywhere; Windows adds more under Settings → Time & language
+  → Speech.
 - **Footnotes and endnotes**: *Note* in the toolbar (Ctrl+Alt+F) puts a
   numbered mark at the cursor and opens a bar to type the note. Book setup →
   Notes prints them at the foot of the page, at the end of each chapter, or in a

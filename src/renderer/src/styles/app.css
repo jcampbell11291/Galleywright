@@ -264,6 +264,12 @@ body.cplanon .app,body.cplanon .foot,body.cplanon .plan{margin-right:min(420px,1
 #ed :is(p,h2,blockquote)[data-brk=del]::before{text-decoration:line-through;opacity:.65}
 #ed :is(figure,hr)[data-brk]{outline:2px solid var(--tc);outline-offset:3px}
 #ed :is(figure,hr)[data-brk=del]{outline-style:dashed;opacity:.5}
+.spkbar{position:fixed;left:50%;transform:translateX(-50%);bottom:40px;z-index:18;display:flex;gap:4px;align-items:center;max-width:calc(100% - 24px);background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.16);padding:5px 6px}
+.spkbar[hidden]{display:none}
+.spkbar button{min-width:34px;min-height:30px;padding:0 8px}
+.spkbar select{min-height:30px;max-width:190px;min-width:0}
+.spk{background:light-dark(#dcebf7,#22384a)}
+.spkw{background:light-dark(#a9d0ee,#356182);border-radius:2px}
 .notebar{position:sticky;bottom:8px;z-index:4;display:flex;gap:8px;align-items:flex-start;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.14);padding:8px;margin:8px 0;font-size:13px}
 .notebar[hidden]{display:none}
 .notebar textarea{flex:1;font:14px/1.4 var(--ui);min-height:3.2em;resize:vertical;border:1px solid var(--line);border-radius:6px;padding:4px 6px;background:var(--paper);color:var(--ink)}
