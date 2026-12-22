@@ -175,6 +175,9 @@ test('the Reference panel adds entries one after another and stays pinned beside
   await expect(page.locator('#ritems .ritem b')).toHaveText('The Ashgrove debt')
 
   // Ctrl+click on a name shows it in the panel and leaves the cursor in the text.
+  // The notice from the import above lies over the foot of the text for 7 s; in
+  // a small window its edge can cover this name and take the click.
+  await expect(page.locator('#toast')).toBeHidden({ timeout: 10_000 })
   await page.click('#ed .ProseMirror')
   await page.locator('#ed .ProseMirror .gl', { hasText: 'Nell' }).first().click({ modifiers: ['Control'] })
   await expect(page.locator('#ename')).toHaveValue('Nell')
