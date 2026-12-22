@@ -60,7 +60,7 @@ body.quiet .app .binder.peeking{opacity:1}
 .app>section,.app>aside{overflow:auto;min-height:0}
 .app.write .desk,.app.pages .writer,.app.nobinder .binder:not(.peek){display:none}
 .binder{padding:8px 10px 40px;display:flex;flex-direction:column;gap:10px;background:var(--desk)}
-.app.nobinder .binder.peek{display:flex;position:fixed;left:0;top:0;bottom:0;width:280px;z-index:14;box-shadow:6px 0 30px rgba(0,0,0,.18);border-right:1px solid var(--line);overflow:auto}
+.app .binder.peek{display:flex;position:fixed;left:0;top:var(--barh,46px);bottom:0;width:280px;z-index:14;box-shadow:6px 0 30px rgba(0,0,0,.18);border-right:1px solid var(--line);overflow:auto}
 .binder h3{margin:4px 6px 0;font-size:13px;color:var(--mute);font-weight:600}
 .goal{padding:10px;border-radius:10px;background:var(--paper);border:1px solid var(--line)}
 .goal b{font-size:26px;line-height:1.05;display:block}
@@ -434,7 +434,7 @@ textarea{width:100%;font:15px/1.45 var(--ui);color:inherit;background:var(--bg);
 @media(max-width:900px){
  .app,.app.write,.app.pages,.app.nobinder{grid-template-columns:0 minmax(0,1fr) 0}
  .app.pages,.app.nobinder.pages{grid-template-columns:0 0 minmax(0,1fr)}
- .app .binder{display:none}
+ .app .binder:not(.peek){display:none}
  .app:not(.pages) .desk{display:none}
  #vboth{display:none}
 }
