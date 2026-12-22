@@ -70,6 +70,7 @@ import {
   readPlans,
   writePlan
 } from './store'
+import { readThemes, themeFile, type Theme } from '../core/themes'
 import { isPlanId, migratePlan, type PlanDoc } from '../core/planning'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -123,6 +124,29 @@ async function addRecent(p: string, title: string): Promise<void> {
   list.unshift({ path: p, title, opened: new Date().toISOString() })
   await fs.mkdir(app.getPath('userData'), { recursive: true })
   await writeAtomic(recentFile(), JSON.stringify(list.slice(0, 12), null, 1))
+}
+
+/* ---------- saved themes ---------- */
+
+const themesFile = (): string => path.join(app.getPath('userData'), 'themes.json')
+async function savedThemes(): Promise<Theme[]> {
+  let text: string
+  try {
+    text = await fs.readFile(themesFile(), 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw e
+  }
+  let themes: Theme[] | null = null
+  try {
+    themes = readThemes(JSON.parse(text))
+  } catch {
+    // not JSON
+  }
+  if (themes) return themes
+  // Set the damaged file aside, so the next save doesn't write over it.
+  await fs.rename(themesFile(), path.join(app.getPath('userData'), `themes-damaged-${Date.now()}.json`))
+  throw new Error('the themes file is damaged. It was set aside in the app’s data folder.')
 }
 
 /* ---------- changes made outside the app (Claude, through the MCP server) ---------- */
@@ -491,7 +515,8 @@ const FILTERS: Record<ExportKind, Electron.FileFilter[]> = {
   docx: [{ name: 'Word document', extensions: ['docx'] }],
   txt: [{ name: 'Plain text', extensions: ['txt'] }],
   pdf: [{ name: 'PDF', extensions: ['pdf'] }],
-  epub: [{ name: 'EPUB ebook', extensions: ['epub'] }]
+  epub: [{ name: 'EPUB ebook', extensions: ['epub'] }],
+  json: [{ name: 'Galleywright theme', extensions: ['json'] }]
 }
 
 /** Where the last backup went, so the next one is offered the same folder. */
@@ -928,6 +953,31 @@ function handlers(): void {
     await writeAtomic(p, typeof data === 'string' ? data : Buffer.from(data))
     if (!testDir) shell.showItemInFolder(p)
     return p
+  })
+
+  ipcMain.handle('themes:read', () => savedThemes())
+  ipcMain.handle('themes:save', async (_e, themes: unknown) => {
+    const ok = readThemes({ app: 'galleywright-themes', themes })
+    if (!ok) throw new Error('Not a list of themes')
+    await fs.mkdir(app.getPath('userData'), { recursive: true })
+    await writeAtomic(themesFile(), themeFile(ok))
+  })
+  ipcMain.handle('themes:import', async (): Promise<Theme[] | null> => {
+    let file: string | undefined = testDir ? process.env.GALLEY_E2E_THEME : undefined
+    if (!testDir) {
+      const r = await dialog.showOpenDialog(win!, { title: 'Add a theme', filters: FILTERS.json, properties: ['openFile'] })
+      file = r.canceled ? undefined : r.filePaths[0]
+    }
+    if (!file) return null
+    if ((await fs.stat(file)).size > 1024 * 1024) throw new Error('that file is too big to be a theme.')
+    let themes: Theme[] | null = null
+    try {
+      themes = readThemes(JSON.parse(await fs.readFile(file, 'utf8')))
+    } catch {
+      // not JSON
+    }
+    if (!themes?.length) throw new Error('that isn’t a Galleywright theme file.')
+    return themes
   })
 
   ipcMain.handle('file:export-pdf', async (_e, req: PdfRequest) => {

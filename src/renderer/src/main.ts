@@ -90,6 +90,7 @@ import { ME, readBrk } from '../../core/track'
 import { ownMark, plainSlice, trackTransaction } from '../../editor/track'
 import { initReview } from './review'
 import { initThesaurus } from './thesaurus'
+import { initThemes } from './themes'
 import { initSpeak, speakPlugin } from './speak'
 import { initPlan } from './plan'
 import { initChapterPlan } from './chplan'
@@ -620,7 +621,20 @@ function syncForm(): void {
   $('#r-dropcap').classList.toggle('dim', !classic)
   $('#r-headVersoText').hidden = S().headVerso !== 'custom'
   $('#r-headRectoText').hidden = S().headRecto !== 'custom'
+  themes.render()
 }
+/** Lay the book out again with other settings: a theme, or what was there before one. */
+function setSettings(s: BookSettings): void {
+  if (!data) return
+  P().settings = s
+  syncForm()
+  applyVars()
+  projectChanged()
+  renderTree()
+  syncSceneHead()
+  void loadFont(s.font, s.size).then(render)
+}
+const themes = initThemes({ api, settings: () => (data ? S() : null), setSettings, book: () => (data ? P().id : ''), ask, toast, esc })
 buildForm()
 $('#form').addEventListener('input', (e) => {
   if (!data) return
@@ -5123,6 +5137,7 @@ if (api.testMode) (window as unknown as Record<string, unknown>).__galleyTest = 
   setImageAttrs,
   openScene,
   openSecond,
+  setSettings,
   undo: undoAny,
   redo: redoAny,
   takeSnapshot,

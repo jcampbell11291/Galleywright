@@ -4,6 +4,7 @@
 import type { CaseFile, GlossaryEntry, GlossaryList, ProjectData, ProjectFile, SceneFile, SeriesView, Snapshot, SnapshotInfo, PlotThread, SeriesLink, TimelineEvent } from '../core/model'
 import type { AiConnection, AiOptions } from './aiapps'
 import type { PlanDoc } from '../core/planning'
+import type { Theme } from '../core/themes'
 
 export interface OpenedProject extends ProjectData {
   path: string
@@ -67,7 +68,7 @@ export type ExternalChange =
   | { kind: 'series'; id: ''; value: SeriesView; lists: GlossaryList[] }
 
 /** File types the page can ask the main process to save. */
-export type ExportKind = 'docx' | 'txt' | 'pdf' | 'epub'
+export type ExportKind = 'docx' | 'txt' | 'pdf' | 'epub' | 'json'
 
 export type MenuAction =
   | 'new'
@@ -147,6 +148,11 @@ export interface GalleyApi {
   /** Pick a backup and a folder, restore the book there, and open it. */
   restoreBackup(): Promise<{ opened: OpenedProject; seriesRestored: boolean; linkedSeries: boolean } | null>
   saveExport(defaultName: string, kind: ExportKind, data: Uint8Array | string): Promise<string | null>
+  /** The saved themes of this computer. */
+  readThemes(): Promise<Theme[]>
+  saveThemes(themes: Theme[]): Promise<void>
+  /** Pick a theme file and read it. Null if nothing was picked. */
+  importThemes(): Promise<Theme[] | null>
   exportPdf(req: PdfRequest): Promise<string | null>
   readScene(id: string): Promise<SceneFile | null>
   listSnapshots(scene: string): Promise<SnapshotInfo[]>
