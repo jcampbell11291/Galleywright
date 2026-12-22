@@ -16,6 +16,8 @@ export interface ChapterPlanHost {
   /** The chapter being written. */
   currentChapter(): string
   chapterName(ch: ChapterEntry): string
+  /** A chapter's title, unless it only repeats its number. */
+  ownTitle(ch: ChapterEntry): string
   /** Chapters that have plans: the story's chapters, not the title page and the like. */
   planChapters(): ChapterEntry[]
   /** The panel opened or closed: make room for it beside the text. */
@@ -78,7 +80,7 @@ export function initChapterPlan(host: ChapterPlanHost) {
   }
 
   function renderPick(): void {
-    const opts = host.planChapters().map((c) => `<option value="${host.esc(c.id)}">${host.esc(host.chapterName(c) + (c.title.trim() && c.kind === 'chapter' ? ' · ' + c.title.trim() : ''))}</option>`)
+    const opts = host.planChapters().map((c) => `<option value="${host.esc(c.id)}">${host.esc(host.chapterName(c) + (host.ownTitle(c) && c.kind === 'chapter' ? ' · ' + host.ownTitle(c) : ''))}</option>`)
     pick.innerHTML = `<option value="">This chapter (follows the text)</option>` + opts.join('') + `<option value="${BOOK_PLAN}">The whole book</option>`
     pick.value = chosen
   }
@@ -89,7 +91,7 @@ export function initChapterPlan(host: ChapterPlanHost) {
     renderPick()
     const id = target()
     const ch = host.planChapters().find((c) => c.id === id)
-    $('#cplwhich').textContent = id === BOOK_PLAN ? 'The whole book' : ch ? host.chapterName(ch) + (ch.title.trim() && ch.kind === 'chapter' ? ' · ' + ch.title.trim() : '') : ''
+    $('#cplwhich').textContent = id === BOOK_PLAN ? 'The whole book' : ch ? host.chapterName(ch) + (host.ownTitle(ch) && ch.kind === 'chapter' ? ' · ' + host.ownTitle(ch) : '') : ''
     sum.placeholder = id === BOOK_PLAN ? 'The book in a sentence or two' : 'What happens in this chapter, in a line or two'
     $('#cplsuml').textContent = id === BOOK_PLAN ? 'The book in brief' : 'This chapter in brief (its line in the structure)'
     if (document.activeElement !== sum || id !== shown) sum.value = getPlan(id)?.summary || ''

@@ -2,7 +2,7 @@
 // shape the v1 page kept in its editor (h1 per chapter, hr.sb between scenes),
 // so pagination and Word export work on the whole book at once.
 import { DOMSerializer } from 'prosemirror-model'
-import { chapterHead, chapterLabel, isPart, matterInfo, numbering, partLabel, partName, partsOf, type DocJSON, type ProjectData } from '../core/model'
+import { chapterHead, defaultTitle, isPart, matterInfo, numbering, ownTitle, partLabel, partName, partsOf, type ChapterEntry, type DocJSON, type ProjectData } from '../core/model'
 import { accepted } from '../core/track'
 import { docFromJSON, schema } from '../editor/editor'
 
@@ -34,11 +34,6 @@ const AFTER_NOTES = ['acknowledgments', 'about', 'alsoby']
 /** The id the end-of-book notes section uses in place of a chapter id. */
 export const NOTES_ID = 'notes'
 
-/** What the table of contents calls a chapter: its title, or its number in words. */
-export function tocLabel(title: string, num: number): string {
-  return title.trim() || (num ? chapterLabel(num, 'words') : 'Untitled section')
-}
-
 export function bookBlocks(data: ProjectData, doc: Document = document, scope: BlockScope = {}): BookBlocks {
   const ser = DOMSerializer.fromSchema(schema)
   const blocks: HTMLElement[] = []
@@ -46,6 +41,9 @@ export function bookBlocks(data: ProjectData, doc: Document = document, scope: B
   // Parts that print no page of their own are only for organizing the book.
   const S = data.project.settings
   const nums = numbering(data.project.binder, S.partRestart)
+  /** A chapter's title, or "Chapter 8" for a numbered one without. */
+  const own = (c: ChapterEntry): string => ownTitle(c, nums.get(c.id))
+  const titled = (c: ChapterEntry): string => own(c) || (c.kind === 'chapter' ? defaultTitle(nums.get(c.id)!, S) : '')
   const inPart = S.partPage ? partsOf(data.project.binder) : new Map<string, never>()
   const binder = S.partPage ? data.project.binder : data.project.binder.filter((c) => !isPart(c))
   const place: NotePlace = scope.notes ?? data.project.settings.notes ?? 'foot'
@@ -95,11 +93,12 @@ export function bookBlocks(data: ProjectData, doc: Document = document, scope: B
     if (!scope.scene) {
       if (ch.kind === 'chapter') h.dataset.num = String(num)
       h.dataset.slug = ch.slug
-      h.textContent = ch.title
+      h.textContent = own(ch)
     }
     h.dataset.kind = scope.scene ? 'unnumbered' : ch.kind
     // What this chapter's pages say in the running head.
-    h.dataset.head = chapterHead(ch, data.project.title)
+    h.dataset.head = chapterHead({ title: own(ch), head: ch.head }, data.project.title, titled(ch))
+    if (!isPart(ch)) h.dataset.toc = titled(ch)
     if (matter?.kind === 'title' && !scope.scene) {
       h.textContent = data.project.title
       h.dataset.author = data.project.author
@@ -121,7 +120,7 @@ export function bookBlocks(data: ProjectData, doc: Document = document, scope: B
         if (c.kind === 'chapter') p.dataset.num = String(n)
         const t = doc.createElement('span')
         t.className = 'tt'
-        t.textContent = isPart(c) ? partName(n, c.title, S.partLabel) : tocLabel(c.title, c.kind === 'chapter' ? n : 0)
+        t.textContent = isPart(c) ? partName(n, c.title, S.partLabel) : titled(c) || 'Untitled section'
         const pn = doc.createElement('span')
         pn.className = 'tp'
         p.append(t, pn)
@@ -204,7 +203,7 @@ export function bookBlocks(data: ProjectData, doc: Document = document, scope: B
     })
     if (!notes.length || place === 'foot') return
     if (place === 'book') {
-      const t = ch.title.trim()
+      const t = own(ch)
       const name = isPart(ch) ? partName(nums.get(ch.id)!, ch.title, S.partLabel) : ch.kind === 'chapter' ? `Chapter ${num}${t ? ': ' + t : ''}` : t || matter?.label || 'Untitled section'
       return void bookNotes.push({ name, notes })
     }

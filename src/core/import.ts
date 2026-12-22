@@ -104,7 +104,7 @@ export function htmlToBook(html: string): { chapters: ChapterEntry[]; scenes: Sc
     if (el.tagName === 'H1') {
       flush()
       el.querySelectorAll('br').forEach((b) => b.replaceWith(' '))
-      ch = newChapter(el.textContent?.trim() || (el.dataset.untitled ? '' : 'Untitled chapter'))
+      ch = newChapter(el.textContent?.trim() || '')
       chapters.push(ch)
       continue
     }

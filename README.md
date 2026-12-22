@@ -187,7 +187,8 @@ anyway**.
   front matter F1…, back matter B1… and other unnumbered sections U1….
 - **Numbered chapters**: if a chapter's title is a number typed by hand
   ("Chapter 8"), ticking *Numbered* takes it out of the title so it doesn't
-  print twice.
+  print twice. A numbered chapter with no title is called "Chapter 8" in the
+  sidebar, contents and running heads, and the number follows its place.
 - **Other AI apps** (optional): Gemini CLI, LM Studio (local models), VS Code,
   Cursor, Codex CLI and other apps that support MCP can use the same tools.
   Book → *Connect other AI apps…* shows the setup for each, and adds itself to
@@ -206,8 +207,8 @@ anyway**.
   from backup (also on the start screen) makes a new copy, never overwriting
   a book: "Title (restored).galley" if the name is taken.
 - **Running heads**: each side can show the book title, the author, the
-  chapter, custom text or nothing. A chapter with no title shows the book
-  title, and any chapter can have its own shorter running head.
+  chapter, custom text or nothing. Any chapter can have its own shorter
+  running head.
 - **Standard manuscript** (File → Export standard manuscript): a Word file
   after William Shunn's manuscript format, for agents and editors: title page
   with your contact details and rounded word count, 12 pt Times New Roman or

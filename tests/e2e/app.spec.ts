@@ -478,7 +478,7 @@ test('story timeline: events in story order, linked to scenes, cases and charact
   await page.keyboard.press('Escape')
 })
 
-test('running heads show the book title for an untitled chapter, and can be changed', async () => {
+test('running heads show the number of an untitled chapter, and can be changed', async () => {
   const first = (await state()).data.project.binder[0].scenes[0].id
   await T('openScene', first, 0)
   await page.evaluate(() => {
@@ -488,7 +488,7 @@ test('running heads show the book title for an untitled chapter, and can be chan
   await page.fill('#ctitle', '')
   await T('render')
   const heads = () => page.locator('#pages .page .rh').allTextContents()
-  expect(await heads()).toContain('The Ledger of Harrow City')
+  expect(await heads()).toContain('Chapter 1')
   const setVerso = (k: string, t: string) =>
     page.evaluate(([k, t]) => Object.assign((window as any).__galleyTest.state().data.project.settings, { headVerso: k, headVersoText: t }), [k, t])
   await setVerso('custom', 'J. Q. WRITER')
@@ -498,7 +498,7 @@ test('running heads show the book title for an untitled chapter, and can be chan
   await page.fill('#chead', 'Debts')
   await T('render')
   expect(await heads()).toContain('Debts')
-  expect(await heads()).not.toContain('The Ledger of Harrow City')
+  expect(await heads()).not.toContain('Chapter 1')
   await page.fill('#chead', '')
   await page.fill('#ctitle', 'Bad Debts')
   await T('render')
