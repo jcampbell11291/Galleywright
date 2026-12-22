@@ -46,6 +46,10 @@ export interface PdfRequest {
   /** Page size in inches. */
   width: number
   height: number
+  /** Extra paper past the top, bottom and outside edges, in inches, for pictures that run off the page. */
+  bleed?: number
+  /** Black and white PDF/X-1a, for a print shop. */
+  pdfx?: boolean
   /** Class names for <html> (e.g. "just lead"). */
   rootClass: string
   /** CSS custom properties for <html>, as a style attribute. */

@@ -11,6 +11,7 @@
 //   [center] / [left] / [right] before any of these sets the alignment.
 //   [image 01J….png 60%] Caption    a picture at 60% of the text width
 //   [image 01J….png page] Caption   a picture on a page of its own
+//   [image 01J….png full page]      a picture that fills its page to the edges
 // Inline: *italic*, **bold**, <u>underline</u>, ~~strike~~, <sc>small caps</sc>,
 // and [^The note's words] for a footnote or endnote (plain text; \] for a bracket).
 // A single line break inside a block is a line break in the text.
@@ -120,7 +121,7 @@ export function docToMarkup(json: DocJSON): string {
     if (b.type === schema.nodes.page_break) return void blocks.push('[page break]')
     if (b.type === schema.nodes.image) {
       const cap = String(b.attrs.caption || '').replace(/\s*\n\s*/g, ' ')
-      return void blocks.push(`[image ${b.attrs.src} ${b.attrs.page ? 'page' : `${b.attrs.size}%`}]${cap ? ' ' + cap : ''}`)
+      return void blocks.push(`[image ${b.attrs.src} ${b.attrs.page ? (b.attrs.fill ? 'full page' : 'page') : `${b.attrs.size}%`}]${cap ? ' ' + cap : ''}`)
     }
     let pre = b.attrs.align ? `[${ALIGN_TAG[b.attrs.align]}] ` : ''
     if (b.type === schema.nodes.heading) pre += '## '
@@ -212,10 +213,10 @@ export function markupToDoc(text: string): DocJSON {
       blocks.push(schema.nodes.page_break.create())
       continue
     }
-    const im = /^\[image\s+(\S+)(?:\s+(\d{1,3})%)?(\s+page)?\]\s*([\s\S]*)$/i.exec(p.trim())
+    const im = /^\[image\s+(\S+)(?:\s+(\d{1,3})%)?(\s+(?:full\s+)?page)?\]\s*([\s\S]*)$/i.exec(p.trim())
     if (im && IMAGE_RE.test(im[1])) {
       const size = Math.min(100, Math.max(10, im[2] ? +im[2] : 100))
-      blocks.push(schema.nodes.image.create({ src: im[1], size, page: !!im[3], caption: im[4].replace(/\s*\n\s*/g, ' ').trim() }))
+      blocks.push(schema.nodes.image.create({ src: im[1], size, page: !!im[3], fill: /full/i.test(im[3] || ''), caption: im[4].replace(/\s*\n\s*/g, ' ').trim() }))
       continue
     }
     let align = ''

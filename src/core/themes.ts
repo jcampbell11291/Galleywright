@@ -11,7 +11,7 @@ export const LOOK_KEYS = [
   'partPage', 'partLabel'
 ] as const satisfies readonly (keyof BookSettings)[]
 /** What it sets only if it was saved with the page size. */
-export const PAGE_KEYS = ['trim', 'w', 'h', 'mt', 'mb', 'mi', 'mo'] as const satisfies readonly (keyof BookSettings)[]
+export const PAGE_KEYS = ['trim', 'w', 'h', 'mt', 'mb', 'mi', 'mo', 'bleed'] as const satisfies readonly (keyof BookSettings)[]
 
 export interface Theme {
   id: string

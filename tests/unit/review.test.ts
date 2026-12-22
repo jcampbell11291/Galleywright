@@ -53,7 +53,7 @@ describe('ids and settings read from a book file', () => {
   it('keeps only settings of the right type and range', () => {
     const s = cleanSettings({ font: 'x"; background:url(file://evil/a)', size: 400, w: '6', orn: '<b>', align: 'left', hyph: 'yes' })
     expect(s.font).toBe(DEFAULT_SETTINGS.font)
-    expect(s.size).toBe(18)
+    expect(s.size).toBe(30)
     expect(s.w).toBe(DEFAULT_SETTINGS.w)
     expect(s.orn).toBe(DEFAULT_SETTINGS.orn)
     expect(s.align).toBe('left')

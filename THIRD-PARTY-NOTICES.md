@@ -16,6 +16,8 @@ The app also ships Electron (MIT), which includes Chromium and Node.js; their no
 | @fontsource/literata | 5.3.1 | OFL-1.1 |
 | @fontsource/lora | 5.3.1 | OFL-1.1 |
 | @fontsource/source-serif-4 | 5.3.2 | OFL-1.1 |
+| @pdf-lib/standard-fonts | 1.0.0 | MIT |
+| @pdf-lib/upng | 1.0.1 | MIT |
 | core-util-is | 1.0.3 | MIT |
 | harper.js | 3.2.0 | Apache-2.0 |
 | hyphen | 1.14.1 | ISC |
@@ -26,6 +28,7 @@ The app also ships Electron (MIT), which includes Chromium and Node.js; their no
 | lie | 3.3.0 | MIT |
 | orderedmap | 2.1.1 | MIT |
 | pako | 1.0.11 | (MIT AND Zlib) |
+| pdf-lib | 1.17.1 | MIT |
 | process-nextick-args | 2.0.1 | MIT |
 | prosemirror-commands | 1.7.2 | MIT |
 | prosemirror-dropcursor | 1.8.4 | MIT |
@@ -43,6 +46,7 @@ The app also ships Electron (MIT), which includes Chromium and Node.js; their no
 | setimmediate | 1.0.5 | MIT |
 | standardwebhooks | 1.3.0 | MIT |
 | string_decoder | 1.1.1 | MIT |
+| tslib | 1.14.1 | 0BSD |
 | ulid | 3.0.2 | MIT |
 | util-deprecate | 1.0.2 | MIT |
 | w3c-keyname | 2.2.8 | MIT |

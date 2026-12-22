@@ -7,6 +7,9 @@ import { EditorView } from 'prosemirror-view'
 import {
   APP_NAME,
   FONTS,
+  BLEED,
+  largePrint,
+  printerNotes,
   TRIMS,
   mentions,
   keepLater,
@@ -539,14 +542,15 @@ const SPEC: [string, Field[]][] = [
       ['mt', 'Top margin, in', 'num', { min: 0.25, max: 2, step: 0.0625 }],
       ['mb', 'Bottom margin, in', 'num', { min: 0.25, max: 2, step: 0.0625 }],
       ['mi', 'Inside margin (gutter), in', 'num', { min: 0.25, max: 2, step: 0.0625 }],
-      ['mo', 'Outside margin, in', 'num', { min: 0.25, max: 2, step: 0.0625 }]
+      ['mo', 'Outside margin, in', 'num', { min: 0.25, max: 2, step: 0.0625 }],
+      ['bleed', 'Bleed: room for pictures to run off the page', 'chk']
     ]
   ],
   [
     'Text',
     [
       ['font', 'Typeface', 'sel', FONTS.map((f) => [f, f])],
-      ['size', 'Size, pt', 'num', { min: 7, max: 18, step: 0.5 }],
+      ['size', 'Size, pt', 'num', { min: 7, max: 30, step: 0.5 }],
       ['lead', 'Line spacing', 'num', { min: 1, max: 2.5, step: 0.05 }],
       ['align', 'Alignment', 'sel', [['justify', 'Justified'], ['left', 'Ragged right']]],
       ['indent', 'First-line indent, em', 'num', { min: 0, max: 4, step: 0.25 }],
@@ -627,6 +631,20 @@ function syncForm(): void {
   $('#r-headVersoText').hidden = S().headVerso !== 'custom'
   $('#r-headRectoText').hidden = S().headRecto !== 'custom'
   themes.render()
+  syncPrinterNotes()
+}
+/** What a printer would object to in the page setup, under the margins. */
+function syncPrinterNotes(): void {
+  let el = document.getElementById('prnote')
+  if (!el) {
+    el = document.createElement('p')
+    el.id = 'prnote'
+    el.className = 'note'
+    $('#r-bleed').after(el)
+  }
+  const notes = printerNotes(S(), PAGES.length)
+  el.textContent = notes.join(' ')
+  el.hidden = !notes.length
 }
 /** Lay the book out again with other settings: a theme, or what was there before one. */
 function setSettings(s: BookSettings): void {
@@ -1430,6 +1448,8 @@ function syncImageBar(): void {
   if (sizeSel.value !== String(im.node.attrs.size)) sizeSel.value = '100'
   sizeSel.disabled = im.node.attrs.page
   $<HTMLInputElement>('#impage').checked = im.node.attrs.page
+  $('#imfillw').hidden = !im.node.attrs.page
+  $<HTMLInputElement>('#imfill').checked = im.node.attrs.fill
   const cap = $<HTMLInputElement>('#imcap')
   if (document.activeElement !== cap) cap.value = im.node.attrs.caption
 }
@@ -1443,6 +1463,11 @@ function setImageAttrs(a: Record<string, unknown>, refocus = true): void {
 }
 $('#imsize').addEventListener('change', (e) => setImageAttrs({ size: +(e.target as HTMLSelectElement).value }))
 $('#impage').addEventListener('change', (e) => setImageAttrs({ page: (e.target as HTMLInputElement).checked }))
+$('#imfill').addEventListener('change', (e) => {
+  const fill = (e.target as HTMLInputElement).checked
+  setImageAttrs({ fill })
+  if (fill && data && !S().bleed) toast('To print to the very edge, a printer needs bleed. Turn it on in Book setup, under the margins.')
+})
 $('#imcap').addEventListener('input', (e) => setImageAttrs({ caption: (e.target as HTMLInputElement).value.replace(/\s*\n\s*/g, ' ') }, false))
 $('#imcap').addEventListener('keydown', (e) => {
   if ((e as KeyboardEvent).key === 'Enter') {
@@ -3078,6 +3103,7 @@ function layout(): void {
   $('#lspread').classList.toggle('on', spread)
   const n = PAGES.length
   $('#pcount').textContent = n + (n === 1 ? ' page' : ' pages')
+  syncPrinterNotes()
 }
 let curZ = 1
 function scale(): void {
@@ -4490,20 +4516,62 @@ const scopedBlocks = (sc: ExportScope, notes?: NotePlace): HTMLElement[] => book
 const pagelessNotes = (): NotePlace | undefined => (S().notes === 'foot' ? 'chapter' : undefined)
 
 
-async function exportPdf(sc = exportScope()): Promise<void> {
+interface PdfOptions {
+  /** PDF/X-1a in black and white. */
+  pdfx?: boolean
+  /** A large print edition at this many points. */
+  large?: number
+  /** Its page size, or '' for the book's. */
+  trim?: string
+}
+const pdfOptions = (): PdfOptions => ({ pdfx: $<HTMLSelectElement>('#xpdfk').value === 'x', large: +$<HTMLSelectElement>('#xpdfe').value, trim: $<HTMLSelectElement>('#xpdft').value })
+$('#xpdft').innerHTML = '<option value="">The book’s own</option>' + TRIMS.filter((t) => t[2] >= 6).map((t) => `<option value="${t[0]}">${esc(t[1])}</option>`).join('')
+function syncPdfOptions(): void {
+  const o = pdfOptions()
+  $('#xpdftw').hidden = !o.large
+  $('#xpdfn').textContent =
+    (o.pdfx
+      ? 'PDF/X-1a:2001 in gray only, for a black and white interior. Galleywright checks the file, but ask the print shop to preflight it too.'
+      : 'The PDF is page for page as the preview shows it, in pure black, with every font embedded.') +
+    (o.large ? ' Large print sets the whole book again: ragged right, no hyphens, and nothing smaller than the text. The book itself stays as it is.' : '')
+}
+for (const id of ['#xpdfk', '#xpdfe']) $(id).addEventListener('change', syncPdfOptions)
+syncPdfOptions()
+
+/** Lay out part of the book, or all of it, with other settings than the book's. */
+async function layOut(blocks: () => HTMLElement[], s: BookSettings, large: boolean): Promise<Page[]> {
+  await loadFont(s.font, s.size)
+  const root = document.documentElement
+  const { style, classes } = bookVars(s)
+  // The pages are measured in this window, so it takes on the other look until that's done.
+  for (const [k, v] of Object.entries(style)) root.style.setProperty(k, v)
+  for (const [k, v] of Object.entries(classes)) root.classList.toggle(k, v)
+  root.classList.toggle('large', large)
+  try {
+    return paginate({ blocks: blocks(), settings: s, title: P().title, author: P().author, stage })
+  } finally {
+    stage.innerHTML = ''
+    root.classList.remove('large')
+    applyVars()
+  }
+}
+async function exportPdf(sc = exportScope(), o: PdfOptions = pdfOptions()): Promise<void> {
   if (!data) return
   render()
+  const s = o.large ? largePrint(S(), o.large, o.trim || '') : S()
   // Part of the book is paginated on its own, numbered from page 1.
-  const pages = sc.name ? paginate({ blocks: scopedBlocks(sc), settings: S(), title: P().title, author: P().author, stage }) : PAGES
-  if (sc.name) stage.innerHTML = ''
   status('Making PDF…')
-  const root = document.documentElement
-  const vars = bookVars(S())
+  const pages = sc.name || o.large ? await layOut(() => scopedBlocks(sc), s, !!o.large) : PAGES
+  if (!data) return
+  const vars = bookVars(s)
+  if (o.large) vars.classes.large = true
   const p = await api
     .exportPdf({
-      title: exportName(sc),
-      width: S().w,
-      height: S().h,
+      title: exportName(sc) + (o.large ? ' - large print' : '') + (o.pdfx ? ' - PDFX' : ''),
+      width: s.w,
+      height: s.h,
+      bleed: s.bleed ? BLEED : 0,
+      pdfx: !!o.pdfx,
       rootClass: Object.entries(vars.classes)
         .filter(([, v]) => v)
         .map(([k]) => k)
@@ -4518,7 +4586,6 @@ async function exportPdf(sc = exportScope()): Promise<void> {
       }).join('')
     })
     .catch(fail('PDF export failed'))
-  void root
   if (p) status('Exported ' + p.split(/[\\/]/).pop())
   else status('Export cancelled')
 }
@@ -5047,7 +5114,7 @@ api.onMenu((a: MenuAction) => {
       return void api.showProjectFolder()
     // The File menu always exports the whole book; the File panel can export part of it.
     case 'export-pdf':
-      return void exportPdf(WHOLE_BOOK)
+      return void exportPdf(WHOLE_BOOK, {})
     case 'export-docx':
       return void exportDocx(WHOLE_BOOK)
     case 'export-text':

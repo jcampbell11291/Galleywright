@@ -23,6 +23,8 @@ export interface BookSettings {
   mb: number
   mi: number
   mo: number
+  /** Pictures that fill a page run past the cut edges, and PDFs have room for it. */
+  bleed: boolean
   font: string
   size: number
   lead: number
@@ -555,6 +557,34 @@ export const FONTS = [
   'Libre Caslon Text'
 ]
 
+/** Inches of extra picture past the cut edges. KDP and IngramSpark both ask for this much, on every edge but the bound one. */
+export const BLEED = 0.125
+/**
+ * What KDP would turn away, or IngramSpark advises against, in this page
+ * setup. From KDP's "Set Trim Size, Bleed, and Margins" and IngramSpark's
+ * "Interior File Creation" help pages, as read in December 2026.
+ */
+export function printerNotes(s: BookSettings, pages: number): string[] {
+  const out: string[] = []
+  const gutter = pages <= 150 ? 0.375 : pages <= 300 ? 0.5 : pages <= 500 ? 0.625 : pages <= 700 ? 0.75 : 0.875
+  if (s.mi < gutter) out.push(`KDP needs an inside margin of at least ${gutter} in for ${pages} pages.`)
+  const edge = s.bleed ? 0.375 : 0.25
+  if (Math.min(s.mt, s.mb, s.mo) < edge) out.push(`KDP needs top, bottom and outside margins of at least ${edge} in${s.bleed ? ' with bleed' : ''}.`)
+  else if (Math.min(s.mt, s.mb, s.mo, s.mi) < 0.5) out.push('IngramSpark recommends margins of at least 0.5 in on every side.')
+  if (pages > 828) out.push(`KDP paperbacks go up to 828 pages, fewer for some sizes and papers. This is ${pages}.`)
+  return out
+}
+
+/**
+ * The same book as a large print edition. 16 points is the usual minimum and 18
+ * is preferred, with ragged right edges and no hyphens; the stylesheet's
+ * `large` class keeps notes, headers and page numbers from being smaller.
+ */
+export function largePrint(s: BookSettings, size: number, trim: string): BookSettings {
+  const t = TRIMS.find((x) => x[0] === trim && x[2])
+  return { ...s, size: Math.max(size, s.size), lead: Math.max(1.25, Math.min(1.5, s.lead)), align: 'left', hyph: false, leadin: false, ...(t ? { trim: t[0], w: t[2], h: t[3] } : {}) }
+}
+
 export const DEFAULT_SETTINGS: BookSettings = {
   trim: '5.5x8.5',
   w: 5.5,
@@ -563,6 +593,7 @@ export const DEFAULT_SETTINGS: BookSettings = {
   mb: 0.75,
   mi: 0.875,
   mo: 0.625,
+  bleed: false,
   font: 'EB Garamond',
   size: 12,
   lead: 1.3,
@@ -661,7 +692,8 @@ const SETTING_RULES: Record<keyof BookSettings, Check> = {
   mi: { num: [0.25, 2] },
   mo: { num: [0.25, 2] },
   font: { one: [] },
-  size: { num: [7, 18] },
+  size: { num: [7, 30] },
+  bleed: { bool: true },
   lead: { num: [1, 2.5] },
   align: { one: ['justify', 'left'] },
   indent: { num: [0, 4] },

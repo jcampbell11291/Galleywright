@@ -41,6 +41,7 @@
     "harper.js": "^3.2.0",
     "hyphen": "^1.14.1",
     "jszip": "^3.10.2",
+    "pdf-lib": "^1.17.1",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-dropcursor": "^1.8.4",
     "prosemirror-gapcursor": "^1.4.1",
