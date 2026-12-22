@@ -384,7 +384,9 @@ export async function buildEpub({ blocks, settings: S, title, author, id, lang =
   )
   // The contents page goes after the front matter, where a printed book has it.
   const spine = files.map((f) => f.id)
-  const lastFront = files.reduce((k, f, i) => (f.front && f.unlisted ? i + 1 : k), 0)
+  // Only the front matter before the first part, or the first book of a box set, counts.
+  const inner = files.findIndex((f) => f.matter === 'part')
+  const lastFront = files.reduce((k, f, i) => (f.front && f.unlisted && (inner < 0 || i < inner) ? i + 1 : k), 0)
   spine.splice(lastFront, 0, 'nav')
   const opf = `<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="${L}">

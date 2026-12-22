@@ -159,8 +159,10 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
   const hstyle: Fmt = S.headStyle === 'sc' ? { sc: 1 } : S.headStyle === 'it' ? { i: 1 } : {}
   const hfXML = (kind: string, inner: string): string =>
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:${kind} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${inner}</w:${kind}>`
+  // In a box set, the book a section is from: its headers name it, not the set.
+  let book = { title, author }
   function headerFor(odd: boolean, chap: string): string {
-    const t = headText(odd ? S.headRecto : S.headVerso, chap, S, odd, title, author)
+    const t = headText(odd ? S.headRecto : S.headVerso, chap, S, odd, book.title, book.author)
     const r = run(t, { ...hstyle, sz: hp(S.size * 0.82) })
     if (S.folio === 'to')
       return `<w:p><w:pPr><w:pStyle w:val="HeaderBW"/>${tabs}</w:pPr>${odd ? `<w:r><w:tab/></w:r>${r}<w:r><w:tab/></w:r>${fld}` : `${fld}<w:r><w:tab/></w:r>${r}`}</w:p>`
@@ -184,7 +186,7 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
     return `<w:sectPr><w:headerReference w:type="default" r:id="${ho}"/><w:headerReference w:type="even" r:id="${he}"/><w:headerReference w:type="first" r:id="${hf}"/><w:footerReference w:type="default" r:id="${fo}"/><w:footerReference w:type="even" r:id="${fe}"/><w:footerReference w:type="first" r:id="${ff}"/><w:type w:val="${first || !(S.recto || recto) ? 'nextPage' : 'oddPage'}"/><w:pgSz w:w="${tw(S.w)}" w:h="${tw(S.h)}"/><w:pgMar w:top="${tw(S.mt)}" w:right="${tw(S.mo)}" w:bottom="${tw(S.mb)}" w:left="${tw(S.mi)}" w:header="${tw(S.mt * 0.42)}" w:footer="${tw(S.mb * 0.42)}" w:gutter="0"/><w:titlePg/></w:sectPr>`
   }
 
-  type Sec = { chap: string; paras: string[]; plain?: boolean; recto?: boolean }
+  type Sec = { chap: string; paras: string[]; plain?: boolean; recto?: boolean; book?: { title: string; author: string } }
   const secs: Sec[] = []
   let cur: Sec = { chap: '', paras: [] }
   secs.push(cur)
@@ -227,6 +229,7 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
       }
       const m = matterInfo(b.dataset.matter as MatterKind)
       matter = m?.kind
+      if (b.dataset.book !== undefined) cur.book = { title: b.dataset.book, author: b.dataset.byline ?? author }
       cur.plain = !!m?.plain
       cur.recto = m?.kind === 'title' || m?.kind === 'part'
       if (m?.kind === 'toc') hasToc = true
@@ -387,6 +390,7 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
   const body = secs
     .map((s, i) => {
       const last = i === secs.length - 1
+      book = s.book ?? { title, author }
       // Footnote numbering restarts each section (chapter) from the document setting, not here:
       // LibreOffice misnumbers footnotes when a section sets its own restart.
       const sp = sectPr(s.chap, i === 0, s.plain, s.recto)

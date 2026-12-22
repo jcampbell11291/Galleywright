@@ -35,6 +35,12 @@ export interface BookLibrary {
   cases: CaseFile[]
 }
 
+/** A book read for a box set, without opening it. */
+export interface BoxBook extends ProjectData {
+  path: string
+  images: { name: string; data: Uint8Array }[]
+}
+
 export interface RecentBook {
   path: string
   title: string
@@ -117,6 +123,7 @@ export type MenuAction =
   | 'connect-ai'
   | 'proof'
   | 'series'
+  | 'box-set'
   | 'timeline'
   | 'about'
 
@@ -157,6 +164,12 @@ export interface GalleyApi {
   saveThemes(themes: Theme[]): Promise<void>
   /** Pick a theme file and read it. Null if nothing was picked. */
   importThemes(): Promise<Theme[] | null>
+  /** Pick a book for a box set. */
+  pickBook(): Promise<{ path: string; title: string } | null>
+  /** The books of this book's series, in order, and the titles of any that aren't where they were. */
+  seriesBooks(): Promise<{ books: { path: string; title: string }[]; missing: string[] }>
+  /** Read other books without opening them. */
+  readBooks(paths: string[]): Promise<BoxBook[]>
   exportPdf(req: PdfRequest): Promise<string | null>
   readScene(id: string): Promise<SceneFile | null>
   listSnapshots(scene: string): Promise<SnapshotInfo[]>

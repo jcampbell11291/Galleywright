@@ -94,6 +94,7 @@ import { ownMark, plainSlice, trackTransaction } from '../../editor/track'
 import { initReview } from './review'
 import { initThesaurus } from './thesaurus'
 import { initThemes } from './themes'
+import { initBoxSet } from './boxset'
 import { initSpeak, speakPlugin } from './speak'
 import { initPlan } from './plan'
 import { initChapterPlan } from './chplan'
@@ -3279,7 +3280,7 @@ const panel = (id: string, on: boolean): void => {
   $('#' + id).classList.toggle('open', on)
 }
 const closePanels = (): void => {
-  ;['setup', 'filep', 'casep', 'tlp', 'snapp', 'msp', 'aip', 'serp', 'goalp'].forEach((p) => panel(p, false))
+  ;['setup', 'filep', 'casep', 'tlp', 'snapp', 'msp', 'aip', 'serp', 'boxp', 'goalp'].forEach((p) => panel(p, false))
   if (!refPinned()) panel('refp', false)
 }
 $('#bsetup').onclick = (): void => {
@@ -4516,6 +4517,14 @@ const scopedBlocks = (sc: ExportScope, notes?: NotePlace): HTMLElement[] => book
 const pagelessNotes = (): NotePlace | undefined => (S().notes === 'foot' ? 'chapter' : undefined)
 
 
+/** A box set to export in place of this book. */
+interface BoxExport {
+  title: string
+  author: string
+  id: string
+  cover?: string
+  blocks: () => HTMLElement[]
+}
 interface PdfOptions {
   /** PDF/X-1a in black and white. */
   pdfx?: boolean
@@ -4539,7 +4548,7 @@ for (const id of ['#xpdfk', '#xpdfe']) $(id).addEventListener('change', syncPdfO
 syncPdfOptions()
 
 /** Lay out part of the book, or all of it, with other settings than the book's. */
-async function layOut(blocks: () => HTMLElement[], s: BookSettings, large: boolean): Promise<Page[]> {
+async function layOut(blocks: () => HTMLElement[], s: BookSettings, large: boolean, by: { title: string; author: string } = P()): Promise<Page[]> {
   await loadFont(s.font, s.size)
   const root = document.documentElement
   const { style, classes } = bookVars(s)
@@ -4548,26 +4557,26 @@ async function layOut(blocks: () => HTMLElement[], s: BookSettings, large: boole
   for (const [k, v] of Object.entries(classes)) root.classList.toggle(k, v)
   root.classList.toggle('large', large)
   try {
-    return paginate({ blocks: blocks(), settings: s, title: P().title, author: P().author, stage })
+    return paginate({ blocks: blocks(), settings: s, title: by.title, author: by.author, stage })
   } finally {
     stage.innerHTML = ''
     root.classList.remove('large')
     applyVars()
   }
 }
-async function exportPdf(sc = exportScope(), o: PdfOptions = pdfOptions()): Promise<void> {
+async function exportPdf(sc = exportScope(), o: PdfOptions = pdfOptions(), set?: BoxExport): Promise<void> {
   if (!data) return
-  render()
+  if (!set) render()
   const s = o.large ? largePrint(S(), o.large, o.trim || '') : S()
   // Part of the book is paginated on its own, numbered from page 1.
   status('Making PDF…')
-  const pages = sc.name || o.large ? await layOut(() => scopedBlocks(sc), s, !!o.large) : PAGES
+  const pages = set ? await layOut(set.blocks, s, !!o.large, set) : sc.name || o.large ? await layOut(() => scopedBlocks(sc), s, !!o.large) : PAGES
   if (!data) return
   const vars = bookVars(s)
   if (o.large) vars.classes.large = true
   const p = await api
     .exportPdf({
-      title: exportName(sc) + (o.large ? ' - large print' : '') + (o.pdfx ? ' - PDFX' : ''),
+      title: (set?.title ?? exportName(sc)) + (o.large ? ' - large print' : '') + (o.pdfx ? ' - PDFX' : ''),
       width: s.w,
       height: s.h,
       bleed: s.bleed ? BLEED : 0,
@@ -4589,12 +4598,12 @@ async function exportPdf(sc = exportScope(), o: PdfOptions = pdfOptions()): Prom
   if (p) status('Exported ' + p.split(/[\\/]/).pop())
   else status('Export cancelled')
 }
-async function exportDocx(sc = exportScope()): Promise<void> {
+async function exportDocx(sc = exportScope(), set?: BoxExport): Promise<void> {
   if (!data) return
   status('Making Word file…')
   try {
-    const bytes = await buildDocx({ blocks: scopedBlocks(sc), settings: S(), title: P().title, author: P().author })
-    const p = await api.saveExport(exportName(sc), 'docx', bytes)
+    const bytes = await buildDocx({ blocks: set ? set.blocks() : scopedBlocks(sc), settings: S(), title: (set ?? P()).title, author: (set ?? P()).author })
+    const p = await api.saveExport(set?.title ?? exportName(sc), 'docx', bytes)
     status(p ? 'Exported ' + p.split(/[\\/]/).pop() : 'Export cancelled')
   } catch (e) {
     fail('Word export failed')(e)
@@ -4609,17 +4618,36 @@ async function exportText(sc = exportScope()): Promise<void> {
     fail('Text export failed')(e)
   }
 }
-async function exportEpub(sc = exportScope()): Promise<void> {
+async function exportEpub(sc = exportScope(), set?: BoxExport): Promise<void> {
   if (!data) return
   status('Making ebook…')
   try {
-    const bytes = await buildEpub({ blocks: scopedBlocks(sc, 'foot'), settings: S(), title: exportName(sc), author: P().author, cover: P().cover, id: P().id + (sc.name ? '-' + sc.name.replace(/[^A-Za-z0-9]+/g, '-') : '') })
-    const p = await api.saveExport(exportName(sc), 'epub', bytes)
+    const bytes = await buildEpub(set ? { ...set, blocks: set.blocks(), settings: S() } : { blocks: scopedBlocks(sc, 'foot'), settings: S(), title: exportName(sc), author: P().author, cover: P().cover, id: P().id + (sc.name ? '-' + sc.name.replace(/[^A-Za-z0-9]+/g, '-') : '') })
+    const p = await api.saveExport(set?.title ?? exportName(sc), 'epub', bytes)
     status(p ? 'Exported ' + p.split(/[\\/]/).pop() : 'Export cancelled')
   } catch (e) {
     fail('Ebook export failed')(e)
   }
 }
+const boxSet = initBoxSet({
+  api,
+  data: () => data,
+  path: () => bookPath,
+  inSeries: () => (series && !series.problem ? series.title : null),
+  save: () => saveAll(),
+  pickImage,
+  export: (kind, set) => (kind === 'pdf' ? exportPdf(WHOLE_BOOK, pdfOptions(), set) : kind === 'docx' ? exportDocx(WHOLE_BOOK, set) : exportEpub(WHOLE_BOOK, set)),
+  toast,
+  esc
+})
+function openBoxSet(): void {
+  if (!data) return
+  closePanels()
+  panel('boxp', true)
+  boxSet.render()
+}
+$('#fbox').onclick = openBoxSet
+$('#xbox').onclick = (): void => panel('boxp', false)
 $('#xepub').onclick = (): void => void exportEpub()
 $('#xpdf').onclick = (): void => void exportPdf()
 $('#xdocx').onclick = (): void => void exportDocx()
@@ -5104,6 +5132,8 @@ api.onMenu((a: MenuAction) => {
       return void openAi()
     case 'series':
       return openSeries()
+    case 'box-set':
+      return openBoxSet()
     case 'timeline':
       return toggleTimeline()
     case 'undo':
