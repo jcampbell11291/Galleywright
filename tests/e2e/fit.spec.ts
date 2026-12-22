@@ -30,6 +30,9 @@ test.afterAll(async () => {
   await appRef?.close()
 })
 
+// Dozens of screens at three sizes: slow on a small machine.
+test.beforeEach(() => test.setTimeout(180_000))
+
 const T = (fn: string, ...args: unknown[]) =>
   page.evaluate(([f, a]) => (window as any).__galleyTest[f as string](...(a as unknown[])), [fn, args] as const)
 
