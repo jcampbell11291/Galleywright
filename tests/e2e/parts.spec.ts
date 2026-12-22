@@ -152,8 +152,9 @@ test('drags a scene to a place among a chapter’s scenes', async () => {
 test('a sidebar redraw between pressing and dropping loses neither the drag nor a click', async () => {
   const names = (): Promise<string[]> => page.locator('#tree .row.scn .nm').allTextContents()
   const at = async (name: string): Promise<{ x: number; y: number }> => {
-    // Asked for in one go: a redraw between finding the row and measuring it would leave nothing to measure.
-    const b = await page.locator('#tree .row.scn').evaluateAll((rows, n) => rows.find((r) => r.textContent!.includes(n))!.getBoundingClientRect().toJSON(), name)
+    // In one evaluate, not a locator's: that finds the rows and then measures them in a second step, and
+    // a row redrawn in between measures 0,0, so the press would land on the toolbar.
+    const b = await page.evaluate((n) => [...document.querySelectorAll('#tree .row.scn')].find((r) => r.textContent!.includes(n))!.getBoundingClientRect().toJSON(), name)
     return { x: b.x + 60, y: b.y + 4 }
   }
   expect((await names()).slice(0, 3)).toEqual(['One', 'Three', 'Two'])
