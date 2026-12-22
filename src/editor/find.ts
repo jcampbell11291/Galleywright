@@ -8,6 +8,7 @@ import { Decoration, DecorationSet } from 'prosemirror-view'
 import type { DocJSON } from '../core/model'
 import { readDoc, schema } from './editor'
 import { textBlocks } from './proof'
+import { ownMark, trackTransaction } from './track'
 
 export interface FindQuery {
   text: string
@@ -52,16 +53,16 @@ export function searchDoc(doc: PMNode, q: FindQuery): Match[] {
 }
 
 /** Replace every match in a scene. Plain replacement text keeps the formatting of what it replaces. */
-export function replaceAllIn(json: DocJSON, q: FindQuery, replacement: string): { doc: DocJSON; count: number } {
+export function replaceAllIn(json: DocJSON, q: FindQuery, replacement: string, by: string | null = null): { doc: DocJSON; count: number } {
   const state = EditorState.create({ schema, doc: readDoc(json).doc })
   const hits = searchDoc(state.doc, q)
   if (!hits.length) return { doc: json, count: 0 }
   const tr = state.tr
   for (const h of [...hits].reverse()) {
-    const marks = state.doc.resolve(h.from + 1).marks().filter((m) => m.type !== schema.marks.comment)
+    const marks = state.doc.resolve(h.from + 1).marks().filter(ownMark)
     tr.replaceWith(h.from, h.to, replacement ? schema.text(replacement, marks) : Fragment.empty)
   }
-  return { doc: state.apply(tr).doc.toJSON() as DocJSON, count: hits.length }
+  return { doc: state.apply(trackTransaction(state, tr, by)).doc.toJSON() as DocJSON, count: hits.length }
 }
 
 /* ---------- highlights in the open scene ---------- */

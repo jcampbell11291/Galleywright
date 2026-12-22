@@ -54,6 +54,17 @@ anyway**.
   number, and whether chapter numbers start again in each part. The File panel
   can export one part. Headings like "Part Two" in a draft you import become
   parts when a chapter follows them.
+- **Track changes** (*Track* in the toolbar, Ctrl+Shift+E, per book): new
+  words are marked and deleted ones stay, struck out, until you accept or
+  reject them. Paragraph breaks, page breaks and pictures added or removed are
+  tracked too; formatting and paragraph styles are not. A bar over the text
+  says who changed what and when, goes to the next change anywhere in the
+  book, and accepts or rejects one change, all in the scene or all in the
+  book. Find and replace is tracked as well. Everything outside the editor
+  (pages, exports, word counts, search, spelling) reads the text as if the
+  changes were accepted. While tracking is on, or a scene has changes waiting,
+  edits by an AI assistant are marked with its name in another colour, word by
+  word, instead of replacing your text.
 - **Footnotes and endnotes**: *Note* in the toolbar (Ctrl+Alt+F) puts a
   numbered mark at the cursor and opens a bar to type the note. Book setup →
   Notes prints them at the foot of the page, at the end of each chapter, or in a

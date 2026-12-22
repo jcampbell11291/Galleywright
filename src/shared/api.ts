@@ -79,6 +79,7 @@ export type MenuAction =
   | 'export-text'
   | 'export-epub'
   | 'find'
+  | 'track'
   | 'replace'
   | 'show-folder'
   | 'setup'

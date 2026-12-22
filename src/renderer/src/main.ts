@@ -85,6 +85,10 @@ import { clearImages, getImage, setImage } from '../../layout/images'
 import { parseImportFile } from '../../core/import'
 import { MATTER, isPart, matterIndex, matterInfo, numbering, partEnd, partName, partsOf, type MatterKind } from '../../core/model'
 import { markupToDoc } from '../../editor/textops'
+import { isHistoryTransaction } from 'prosemirror-history'
+import { ME, readBrk } from '../../core/track'
+import { ownMark, plainSlice, trackTransaction } from '../../editor/track'
+import { initReview } from './review'
 import { initPlan } from './plan'
 import { initChapterPlan } from './chplan'
 import { loadPlans, onPlans, planFromOutside, plansDirty, savePlans, summaryOf } from './plans'
@@ -313,7 +317,7 @@ function setSceneDoc(id: string, json: DocJSON, opts: { history: boolean; extern
     endA += overlap
     endB += overlap
   }
-  const tr = st.tr.replace(start, endA, target.slice(start, endB))
+  const tr = st.tr.replace(start, endA, target.slice(start, endB)).setMeta('notrack', true)
   // Its own undo step, never merged into typing just before it.
   if (opts.history) closeHistory(tr)
   else tr.setMeta('addToHistory', false)
@@ -655,16 +659,24 @@ function applyVars(): void {
 // A contents page is made from the chapter list, so its scene takes no text.
 const locked = (): boolean => !!(data && cur.scene && (data.scenes[cur.scene]?.unreadable || chapterOfScene(cur.scene)?.matter === 'toc'))
 
+/** Who new changes are tracked as, or null when they aren't tracked. */
+const tracker = (): string | null => (P().track ? ME : null)
+/** Undo, a step the app itself takes, and changes made elsewhere go in as they are. */
+const untracked = (tr: Transaction): boolean => isHistoryTransaction(tr) || !!tr.getMeta('notrack') || !!tr.getMeta('external') || tr.getMeta('addToHistory') === false
 function mountEditor(): void {
   view = new EditorView($('#ed'), {
     state: EditorState.create({ schema }),
     editable: () => !locked(),
     attributes: { spellcheck: 'false', lang: 'en', 'aria-label': 'Scene text' },
+    // The text goes out, and comes in, as it reads now: without tracked changes in it.
+    transformCopied: plainSlice,
+    transformPasted: plainSlice,
     dispatchTransaction(tr) {
       if (!view) return
       // A scene whose file couldn't be read is shown locked: nothing may change it.
       if (tr.docChanged && locked()) return
       const prev = view.state
+      if (tr.docChanged && !untracked(tr)) tr = trackTransaction(prev, tr, data ? tracker() : null)
       const next = prev.apply(tr)
       view.updateState(next)
       if (!cur.scene || !data) return
@@ -1390,6 +1402,27 @@ $('#bundo').onclick = (): void => undoAny()
 $('#bredo').onclick = (): void => redoAny()
 $('#isplit').onclick = (): void => splitScene()
 
+const review = initReview({
+  data: () => data,
+  open: () => {
+    const scene = sceneNow()
+    return view && scene && !chapterView && !locked() ? { scene, state: view.state } : null
+  },
+  sceneOrder: () => bookSceneOrder(),
+  go: (id, from, to) => {
+    if (id !== cur.scene || chapterView) openScene(id)
+    if (!view) return
+    const size = view.state.doc.content.size
+    const at = (p: number) => view!.state.doc.resolve(Math.min(size, p))
+    view.dispatch(view.state.tr.setSelection(TextSelection.between(at(from), at(to))).scrollIntoView())
+    view.focus()
+  },
+  setDoc: (id, doc, history) => setSceneDoc(id, doc, { history }),
+  structural: (label, fn, docsFor) => structural(label, fn, docsFor),
+  projectChanged: () => projectChanged(),
+  toast: (m, u) => toast(m, u),
+  undoStructure: undoStruct
+})
 function syncToolbar(): void {
   if (!view) return
   const st = view.state
@@ -1400,6 +1433,7 @@ function syncToolbar(): void {
   for (const b of $$('.tools [data-al]')) b.classList.toggle('on', b.dataset.al === al)
   syncImageBar()
   syncNoteBar()
+  review.sync()
   $<HTMLButtonElement>('#bundo').disabled = !canUndo()
   $<HTMLButtonElement>('#bredo').disabled = !canRedo()
   void st
@@ -1753,6 +1787,8 @@ function splitScene(): void {
       const st = view!.state
       const tail = st.doc.slice(cut, st.doc.content.size).content
       const json = schema.node('doc', null, tail.size ? tail : Fragment.from(schema.node('paragraph'))).toJSON() as DocJSON
+      // The scene starts at this paragraph now, so a tracked break before it is settled.
+      if (json.content?.[0]?.attrs && readBrk(json.content[0].attrs.brk)) json.content[0].attrs.brk = ''
       // The cut is part of the structural step, not the scene's own typing history.
       const tr = st.tr.replace(cut, st.doc.content.size, cut === 0 ? new Slice(Fragment.from(schema.node('paragraph')), 0, 0) : Slice.empty)
       view!.dispatch(tr.setMeta('addToHistory', false))
@@ -4127,7 +4163,7 @@ function fReplaceOne(): void {
   const m = fAll[i]
   const r = $<HTMLInputElement>('#fr').value
   const st = view.state
-  const marks = st.doc.resolve(m.from + 1).marks()
+  const marks = st.doc.resolve(m.from + 1).marks().filter((x) => x.type === schema.marks.comment || ownMark(x))
   const tr = st.tr.replaceWith(m.from, m.to, r ? schema.text(r, marks) : Fragment.empty)
   tr.setSelection(TextSelection.create(tr.doc, m.from + r.length))
   closeHistory(tr)
@@ -4143,7 +4179,7 @@ async function fReplaceAll(): Promise<void> {
   for (const id of bookSceneOrder()) {
     const sc = data.scenes[id]
     if (!sc || sc.unreadable) continue
-    const out = replaceAllIn(sc.doc, q, r)
+    const out = replaceAllIn(sc.doc, q, r, tracker())
     if (!out.count) continue
     changes.push([id, out.doc])
     n += out.count
@@ -4827,6 +4863,8 @@ api.onMenu((a: MenuAction) => {
       return void saveAll()
     case 'snapshot':
       return void takeSnapshot('')
+    case 'track':
+      return review.toggle()
     case 'snapshots':
       return toggleSnaps()
     case 'goals':

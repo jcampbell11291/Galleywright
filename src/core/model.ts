@@ -2,6 +2,7 @@
 // can be used by the main process, the page and the unit tests alike.
 import { ulid } from 'ulid'
 import { cleanGoals, defaultGoals, type Goals } from './goals'
+import { accepted } from './track'
 
 export const APP_ID = 'galleywright'
 export const APP_NAME = 'Galleywright'
@@ -392,6 +393,8 @@ export interface ProjectFile {
   cover?: string
   /** Words this book's spell check accepts (added with "Add to dictionary"). */
   dictionary: string[]
+  /** Track changes: edits to the text are marked, to accept or reject later. */
+  track?: boolean
   /** Set when the book is part of a series. */
   series?: SeriesLink
   /** What the series' plot was when this book left it, kept so it isn't lost. */
@@ -750,6 +753,7 @@ export function migrateProject(raw: unknown): ProjectFile {
       : defaultLabels(),
     ...(typeof p.cover === 'string' && IMAGE_RE.test(p.cover) ? { cover: p.cover } : {}),
     dictionary: Array.isArray(p.dictionary) ? p.dictionary.filter((w): w is string => typeof w === 'string' && !!w.trim()).slice(0, 20000) : [],
+    ...(p.track === true ? { track: true } : {}),
     ...(cleanLink(p.series) ? { series: cleanLink(p.series) } : {}),
     ...(cleanLeft(p.leftSeries) ? { leftSeries: cleanLeft(p.leftSeries) } : {}),
     created: typeof p.created === 'string' ? p.created : now(),
@@ -1055,7 +1059,9 @@ export function mentions(entry: GlossaryEntry, data: ProjectData): { chapter: Ch
 
 /* ---------- text helpers ---------- */
 
-export function docText(doc: DocJSON, sep = '\n'): string {
+/** The text's words, one line per paragraph, as they read with tracked changes accepted. */
+export function docText(json: DocJSON, sep = '\n'): string {
+  const doc = accepted(json).doc
   const out: string[] = []
   const walk = (n: DocJSON): string => {
     if (n.type === 'text') return n.text || ''

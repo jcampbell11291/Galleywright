@@ -3,6 +3,7 @@
 // so pagination and Word export work on the whole book at once.
 import { DOMSerializer } from 'prosemirror-model'
 import { chapterHead, chapterLabel, isPart, matterInfo, numbering, partLabel, partName, partsOf, type DocJSON, type ProjectData } from '../core/model'
+import { accepted } from '../core/track'
 import { docFromJSON, schema } from '../editor/editor'
 
 export interface BlockRef {
@@ -163,7 +164,9 @@ export function bookBlocks(data: ProjectData, doc: Document = document, scope: B
         refs.push({ chapter: ch.id, scene: ref.id, index: -1 })
       }
       if (!scene || scene.unreadable) return
-      const pm = docFromJSON(scene.doc)
+      // Pending tracked changes print as if accepted; `index` still points at the scene's own blocks.
+      const text = accepted(scene.doc)
+      const pm = docFromJSON(text.doc)
       let olN = 0
       pm.forEach((node, _off, i) => {
         const el = ser.serializeNode(node, { document: doc }) as HTMLElement
@@ -196,7 +199,7 @@ export function bookBlocks(data: ProjectData, doc: Document = document, scope: B
           notes.push(p)
         }
         blocks.push(el)
-        refs.push({ chapter: ch.id, scene: ref.id, index: i })
+        refs.push({ chapter: ch.id, scene: ref.id, index: text.index[i] ?? i })
       })
     })
     if (!notes.length || place === 'foot') return
@@ -229,6 +232,6 @@ export function noteTexts(json: DocJSON): string[] {
     }
     for (const c of n.content || []) walk(c)
   }
-  walk(json)
+  walk(accepted(json).doc)
   return out
 }
