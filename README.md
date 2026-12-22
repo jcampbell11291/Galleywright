@@ -162,7 +162,8 @@ anyway**.
   back to an earlier day.
 - **Quiet writing**: the toolbar and word counts fade while you type and come
   back when you move the mouse; the sidebar slides in from the left edge
-  unless you pin it; light and dark themes; typewriter scrolling.
+  unless you pin it (in a narrow window ☰ opens it over the page); light and
+  dark themes; typewriter scrolling.
 - **Margin comments**: select a passage and press Comment (Ctrl+Alt+M). Notes
   sit beside the text, are saved with the scene, and never reach the printed
   page or the exports.

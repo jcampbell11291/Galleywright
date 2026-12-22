@@ -62,3 +62,58 @@ test('the top bar stays one row in a half-screen window', async () => {
   expect((await bar()).h).toBeLessThan(60)
   await page.setViewportSize({ width: 1400, height: 800 })
 })
+
+test('the sidebar button opens the sidebar over the page in a half-screen window', async () => {
+  const side = page.locator('.binder')
+  const btn = page.locator('#bbinder')
+  const pinned = () => page.evaluate(() => (window as any).__galleyTest.state().data.project.view.binder)
+  // Pinned or not in a wide window, the button works the same in a narrow one.
+  for (const pin of [true, false]) {
+    await page.setViewportSize({ width: 1400, height: 800 })
+    if ((await pinned()) !== pin) await btn.click()
+    for (const width of [900, 853, 760]) {
+      await page.setViewportSize({ width, height: 800 })
+      await expect(side).toBeHidden()
+      await btn.click()
+      await expect(side).toBeVisible()
+      await expect(btn).toHaveAttribute('aria-expanded', 'true')
+      // The top of it isn't under the bar, and it stays when the mouse moves off it.
+      await expect(page.locator('#bgoal')).toBeInViewport()
+      const [top, barBottom] = await page.evaluate(() => [document.querySelector('.binder')!.getBoundingClientRect().top, document.querySelector('#bar')!.getBoundingClientRect().bottom])
+      expect(top).toBeGreaterThanOrEqual(barBottom - 1)
+      await page.locator('#tree .row').first().hover()
+      await page.mouse.move(width - 60, 500)
+      await expect(side).toBeVisible()
+      if (process.env.GALLEY_SHOT) await page.screenshot({ path: `${process.env.GALLEY_SHOT}-side-${width}.png` })
+      await btn.click()
+      await expect(side).toBeHidden()
+      // Esc, a click on the page, and choosing a scene close it too.
+      await btn.click()
+      await page.keyboard.press('Escape')
+      await expect(side).toBeHidden()
+      await btn.click()
+      await page.mouse.click(width - 60, 500)
+      await expect(side).toBeHidden()
+      await btn.click()
+      await page.locator('#tree .row.scn').first().click()
+      await expect(side).toBeHidden()
+    }
+    // The left edge brings it in for as long as the mouse is on it.
+    await page.mouse.move(3, 400)
+    await expect(side).toBeVisible()
+    await page.mouse.move(150, 400)
+    await page.mouse.move(600, 400, { steps: 5 })
+    await expect(side).toBeHidden()
+    expect(await pinned()).toBe(pin)
+    // Back in a wide window it is as it was left.
+    await page.setViewportSize({ width: 1400, height: 800 })
+    if (pin) await expect(side).toBeVisible()
+    else await expect(side).toBeHidden()
+  }
+  // Adding a scene from it goes to the new scene's title.
+  await page.setViewportSize({ width: 853, height: 800 })
+  await btn.click()
+  await page.click('#addsc')
+  await expect(side).toBeHidden()
+  await page.setViewportSize({ width: 1400, height: 800 })
+})

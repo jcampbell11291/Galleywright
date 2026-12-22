@@ -1017,12 +1017,12 @@ document.addEventListener('mousemove', (e) => {
   if (Math.abs(e.clientX - lastMouse[0]) + Math.abs(e.clientY - lastMouse[1]) > 6) document.body.classList.remove('quiet')
   lastMouse = [e.clientX, e.clientY]
 })
-// With the sidebar unpinned, it slides in when the mouse reaches the left edge.
+// With the sidebar unpinned, or no room to pin it, it slides in when the mouse reaches the left edge.
 const binderEl = $('.binder')
 $('#edge').addEventListener('mouseenter', () => {
-  if (data && !P().view.binder) binderEl.classList.add('peek')
+  if (data && (!P().view.binder || narrow.matches)) binderEl.classList.add('peek')
 })
-binderEl.addEventListener('mouseleave', () => binderEl.classList.remove('peek'))
+binderEl.addEventListener('mouseleave', () => drawer || binderEl.classList.remove('peek'))
 
 function typewriter(): void {
   if (!view || !data || !P().view.typewriter) return
@@ -1701,6 +1701,7 @@ $('#tree').addEventListener('click', (e) => {
   if (ds) return void deleteScene(ds.dataset.delS!)
   const r = t.closest('.row') as HTMLElement | null
   if (!r) return
+  if (drawer) setDrawer(false)
   if (app.classList.contains('pages')) setMode('both')
   if (r.dataset.s && e.shiftKey) return openSecond(r.dataset.s)
   if (r.dataset.s) openScene(r.dataset.s, 0)
@@ -3349,14 +3350,45 @@ function setMode(m: 'write' | 'both' | 'pages'): void {
 function setBinder(on: boolean): void {
   P().view.binder = on
   app.classList.toggle('nobinder', !on)
-  $('#bbinder').classList.toggle('on', on)
+  setDrawer(false)
   requestAnimationFrame(scale)
   if (findOpen()) requestAnimationFrame(placeFind)
 }
+/** Too narrow to pin the sidebar beside the page (the same width as in app.css). */
+const narrow = matchMedia('(max-width:900px)')
+/** In a narrow window the sidebar button opens it over the page instead. Not saved: the pin is for wide windows. */
+let drawer = false
+function setDrawer(on: boolean): void {
+  const btn = $('#bbinder')
+  const viaKeys = btn.matches(':focus-visible')
+  drawer = on
+  if (!on && binderEl.contains(document.activeElement)) btn.focus()
+  binderEl.classList.toggle('peek', on)
+  const shown = narrow.matches ? on : !!data && P().view.binder
+  btn.classList.toggle('on', shown)
+  btn.setAttribute('aria-expanded', String(shown))
+  if (on && viaKeys) (document.querySelector<HTMLElement>('#tree .row.cur') ?? document.querySelector<HTMLElement>('#tree .row'))?.focus()
+}
+function toggleBinder(): void {
+  if (!data) return
+  if (narrow.matches) return setDrawer(!drawer)
+  setBinder(!P().view.binder)
+  projectChanged()
+}
+narrow.addEventListener('change', () => setDrawer(false))
+// It closes once you go back to the page: a click outside it, a new scene's title taking the focus, or Esc.
+const leftDrawer = (e: Event): void => {
+  if (drawer && !(e.target as HTMLElement).closest?.('.binder, #bbinder, dialog, .toast')) setDrawer(false)
+}
+document.addEventListener('pointerdown', leftDrawer)
+document.addEventListener('focusin', leftDrawer)
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && drawer && !document.querySelector('dialog[open]')) setDrawer(false)
+})
 $('#vwrite').onclick = (): void => (closeSecond(), setMode('write'), projectChanged())
 $('#vboth').onclick = (): void => (closeSecond(), setMode('both'), projectChanged())
 $('#vpages').onclick = (): void => (closeSecond(), setMode('pages'), projectChanged())
-$('#bbinder').onclick = (): void => (setBinder(!P().view.binder), projectChanged())
+$('#bbinder').onclick = toggleBinder
 /** The button each panel was opened from with the keyboard, to go back to. */
 const openedFrom = new Map<string, HTMLElement>()
 const panel = (id: string, on: boolean): void => {
@@ -5276,7 +5308,7 @@ api.onMenu((a: MenuAction) => {
     case 'chapter-plan':
       return $('#chplanb').click()
     case 'toggle-binder':
-      return (setBinder(!P().view.binder), projectChanged())
+      return toggleBinder()
     case 'add-chapter':
       return addChapter()
     case 'add-scene':
