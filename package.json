@@ -1,7 +1,7 @@
 {
   "name": "galleywright",
   "productName": "Galleywright",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "A free, open-source word processor for writing books that shows every page as it will print.",
   "license": "GPL-3.0-or-later",
   "author": "James Campbell",

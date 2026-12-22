@@ -1625,8 +1625,17 @@ function labelDot(id: string): string {
   const l = data?.scenes[id]?.label ? P().labels?.find((x) => x.id === data!.scenes[id].label) : undefined
   return l ? `<i class="lab" style="background:${esc(l.color)}" title="${esc(l.name)}"></i>` : ''
 }
+/** The mouse button is down on a sidebar row. Replacing the rows then would lose the click or the drag, so a redraw waits. */
+let treeHeld = false
+let treeStale = false
+function releaseTree(): void {
+  treeHeld = false
+  if (treeStale) renderTree()
+}
 function renderTree(): void {
   if (!data) return
+  treeStale = treeHeld
+  if (treeHeld) return
   const total = bookWordCount(data)
   $('#gwords').textContent = total.toLocaleString()
   const target = +P().target || 0
@@ -1860,6 +1869,11 @@ function dropKind(r: HTMLElement, e: DragEvent): 'before' | 'after' | 'into' | n
   if (r.classList.contains('ch')) return 'into'
   return lower ? 'after' : 'before'
 }
+$('#tree').addEventListener('mousedown', (e) => (treeHeld = e.button === 0))
+// After the click that follows it. A drag ends with dragend instead.
+document.addEventListener('mouseup', () => treeHeld && setTimeout(releaseTree), true)
+// In case the button came up where the page couldn't hear it.
+document.addEventListener('mousemove', (e) => treeHeld && !e.buttons && releaseTree())
 $('#tree').addEventListener('dragstart', (e) => {
   const r = (e.target as HTMLElement).closest('.row') as HTMLElement | null
   if (!r) return
@@ -1872,6 +1886,7 @@ $('#tree').addEventListener('dragend', () => {
   $$('#tree .row').forEach((r) => r.classList.remove('dragging'))
   clearDrop()
   drag = null
+  releaseTree()
 })
 $('#tree').addEventListener('dragover', (e) => {
   const r = (e.target as HTMLElement).closest('.row') as HTMLElement | null
@@ -1886,6 +1901,7 @@ $('#tree').addEventListener('drop', (e) => {
   e.preventDefault()
   const r = (e.target as HTMLElement).closest('.row') as HTMLElement | null
   const d = drag
+  treeHeld = false
   // Worked out while `drag` still says what is being dropped.
   const k = r && dropKind(r, e)
   clearDrop()
