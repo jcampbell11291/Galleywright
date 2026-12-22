@@ -8,7 +8,7 @@ export interface AiConnection {
   command: string
   /** Its arguments: ["--mcp"] (development adds the app folder first). */
   args: string[]
-  /** The plain server script, for apps that would rather run it with Node; empty in the Store version, where they can't read it. */
+  /** The plain server script, for apps that would rather run it with Node. */
   script: string
   /** The book open in the app now, if any. */
   book: string
@@ -29,12 +29,6 @@ export const AI_APPS: { id: AiApp; label: string }[] = [
   { id: 'codex', label: 'Codex CLI' },
   { id: 'node', label: 'Any app, run with Node.js' }
 ]
-
-/** The ways to connect that work with this copy of the app. */
-export const aiAppsFor = (c: AiConnection): typeof AI_APPS => AI_APPS.filter((a) => a.id !== 'node' || !!c.script)
-
-/** The fixed name Windows gives the Store version, whatever folder its current version is in. */
-export const storeAlias = (localAppData: string): string => `${localAppData}\\Microsoft\\WindowsApps\\Galleywright.exe`
 
 /** The name every config uses for the server. Gemini CLI asks for no underscores. */
 export const SERVER_NAME = 'galleywright'

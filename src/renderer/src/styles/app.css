@@ -1,7 +1,7 @@
 :root{color-scheme:light dark;
- --desk:light-dark(#ebe9e4,#161618);--paper:light-dark(#fdfcf9,#222124);--ink:light-dark(#1d1c1a,#e4e1da);--mute:light-dark(#75716a,#928e87);
+ --desk:light-dark(#ebe9e4,#161618);--paper:light-dark(#fdfcf9,#222124);--ink:light-dark(#1d1c1a,#e4e1da);--mute:light-dark(#625e57,#a39f98);
  --line:light-dark(#dad7cf,#323134);--soft:light-dark(#f4f2ed,#1c1b1e);--bg:light-dark(#fdfcf9,#1c1b1e);--pink:light-dark(#f1e1da,#3a2621);
- --view:light-dark(#3f3d3a,#0e0e0f);--acc:light-dark(#b3412e,#d7694f);--ui:"Instrument Sans",system-ui,sans-serif}
+ --view:light-dark(#3f3d3a,#0e0e0f);--acc:light-dark(#b3412e,#d7694f);--onacc:light-dark(#fff,#161618);--ui:"Instrument Sans",system-ui,sans-serif}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0}
@@ -12,7 +12,7 @@ button:hover{background:var(--soft);color:var(--ink)}
 button:disabled{opacity:.4;cursor:default}
 button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 button.on{background:var(--soft);color:var(--ink);border-color:var(--line)}
-button.pri{background:var(--acc);color:#fff;font-weight:600}
+button.pri{background:var(--acc);color:var(--onacc);font-weight:600}
 /* A long name that doesn't fit ends in … instead of being cut mid-letter. */
 select,input{text-overflow:ellipsis}
 select,input[type=text],input[type=number],input[type=search],input[type=date]{background:var(--bg);border:1px solid var(--line);border-radius:7px;min-height:32px;padding:0 8px;font-size:14px}
@@ -534,8 +534,8 @@ body.refpin #refp{box-shadow:none;transition:none;z-index:14;top:var(--barh,46px
 .sndiff p.same{color:var(--mute)}
 .sndiff .skip{color:var(--mute);font-style:italic;font-size:13px;margin:0 0 .6em}
 .note del,.note ins{padding:0 2px}
-.note del{text-decoration:line-through;color:#d0423b}
-.note ins{text-decoration:underline;color:#2f9e44}
+.note del{text-decoration:line-through;color:light-dark(#b8322b,#ec7a73)}
+.note ins{text-decoration:underline;color:light-dark(#1f7a33,#5fc274)}
 
 /* find and replace */
 .findbar{position:fixed;top:64px;right:24px;max-width:calc(100% - 16px);z-index:19;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.16);padding:6px;display:flex;flex-direction:column;gap:4px;width:min(440px,calc(100% - 48px))}

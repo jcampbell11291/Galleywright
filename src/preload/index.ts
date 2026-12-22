@@ -25,6 +25,7 @@ const api: GalleyApi = {
   },
   platform: process.platform,
   testMode: process.argv.includes('--galley-e2e'),
+  storeVersion: process.argv.includes('--galley-store'),
   createProject: (data) => call('project:create', data),
   openProjectDialog: () => call('project:open-dialog'),
   openRecent: (p) => call('project:open-recent', p),

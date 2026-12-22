@@ -11,6 +11,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { load } from 'js-yaml'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const read = (f) => readFileSync(path.join(root, f), 'utf8')
@@ -28,13 +29,18 @@ if (problems.length && !forTest) {
 }
 for (const p of problems) console.log('For testing only. ' + p)
 
+// The installer's settings, without the AI features' files: the Store version has none.
+const base = load(read('electron-builder.yml'))
+base.files.push('!out/mcp/**')
+base.extraResources = base.extraResources.filter((r) => !/mcp/.test(r.from))
+
 const { build, Platform, Arch } = await import('electron-builder')
 await build({
   projectDir: root,
   targets: Platform.WINDOWS.createTarget('appx', Arch.x64),
   publish: 'never',
   config: {
-    extends: 'electron-builder.yml',
+    ...base,
     ...(version.startsWith('0.') ? { extraMetadata: { version: '1.0.0' } } : {}),
     appx: {
       ...id,
@@ -44,7 +50,6 @@ await build({
       languages: ['en-US'],
       minVersion: '10.0.17763.0',
       maxVersionTested: '10.0.26100.0',
-      customManifestPath: 'appxmanifest.xml',
       artifactName: 'Galleywright-${version}-store' + (problems.length ? '-test' : '') + '.msix'
     }
   }

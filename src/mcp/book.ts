@@ -75,45 +75,6 @@ export function appDataDir(): string {
   return path.join(base, 'Galleywright')
 }
 
-/** The folder name Windows gives the Store version: "<publisher number><publisher>.Galleywright_<hash>". */
-const STORE_PACKAGE = /(^|\.)Galleywright_[a-z0-9]{13}$/i
-
-/**
- * Every place the app may keep its data. The Microsoft Store version thinks it
- * writes to %APPDATA%\Galleywright, but Windows keeps the new files in a
- * private folder of the package, which other programs (Claude Desktop, Node)
- * don't see at the usual place. They can read it where it really is.
- */
-export async function appDataDirs(): Promise<string[]> {
-  const usual = appDataDir()
-  if (process.env.GALLEY_USERDATA || process.platform !== 'win32') return [usual]
-  return [usual, ...(await storeDataDirs(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')))]
-}
-
-/** The Store version's data folders under this local app data folder. */
-export async function storeDataDirs(localAppData: string): Promise<string[]> {
-  const packages = path.join(localAppData, 'Packages')
-  const names = await fs.readdir(packages).catch(() => [] as string[])
-  return names.filter((n) => STORE_PACKAGE.test(n)).map((n) => path.join(packages, n, 'LocalCache', 'Roaming', 'Galleywright'))
-}
-
-/** The recent books in these data folders, the last opened first, each once. */
-export async function recentBooks(dirs: string[]): Promise<BookRef[]> {
-  const all: BookRef[] = []
-  for (const d of dirs)
-    try {
-      const list = JSON.parse(await fs.readFile(path.join(d, 'recent.json'), 'utf8'))
-      if (Array.isArray(list))
-        for (const r of list)
-          if (r && typeof r.path === 'string') all.push({ path: r.path, title: typeof r.title === 'string' ? r.title : path.basename(r.path), opened: String(r.opened || '') })
-    } catch {
-      /* the app hasn't opened a book from here yet */
-    }
-  // With one list this keeps its order: the app puts the last opened book first.
-  if (dirs.length > 1) all.sort((a, b) => b.opened.localeCompare(a.opened))
-  return all.filter((r, i) => all.findIndex((x) => x.path === r.path) === i)
-}
-
 /* ---------- which assistant is calling ---------- */
 
 let agent = 'Claude'
@@ -163,9 +124,7 @@ export interface BookRef {
 export async function listBooks(): Promise<BookRef[]> {
   const out: BookRef[] = []
   // Series on network shares are followed only where the writer chose a folder (see trustFolder in store.ts).
-  // The last one is where a folder trusted from here is written: the usual place.
-  const dirs = await appDataDirs()
-  for (const d of [...dirs].reverse()) useTrustFile(path.join(d, 'trusted-network-folders.json'))
+  useTrustFile(path.join(appDataDir(), 'trusted-network-folders.json'))
   const conf = configured()
   if (conf) {
     await trustFolder(conf)
@@ -177,7 +136,15 @@ export async function listBooks(): Promise<BookRef[]> {
         if (n.endsWith('.galley') && (await isProjectFolder(p))) out.push({ path: p, title: await titleOf(p), opened: '' })
       }
   }
-  for (const r of await recentBooks(dirs)) if (!out.some((b) => b.path === r.path) && (await isProjectFolder(r.path))) out.push(r)
+  try {
+    const list = JSON.parse(await fs.readFile(path.join(appDataDir(), 'recent.json'), 'utf8'))
+    if (Array.isArray(list))
+      for (const r of list)
+        if (r && typeof r.path === 'string' && !out.some((b) => b.path === r.path) && (await isProjectFolder(r.path)))
+          out.push({ path: r.path, title: typeof r.title === 'string' ? r.title : path.basename(r.path), opened: String(r.opened || '') })
+  } catch {
+    /* the app hasn't opened a book on this computer yet */
+  }
   return out
 }
 

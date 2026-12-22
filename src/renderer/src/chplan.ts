@@ -57,7 +57,7 @@ export function initChapterPlan(host: ChapterPlanHost) {
 
   const view = new EditorView($('#cpled'), {
     state: EditorState.create({ schema }),
-    attributes: { spellcheck: 'true', lang: 'en', 'aria-label': 'Plan', 'data-ownundo': '' },
+    attributes: { spellcheck: 'true', lang: 'en', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Plan', 'data-ownundo': '' },
     dispatchTransaction(tr) {
       const next = view.state.apply(tr)
       view.updateState(next)

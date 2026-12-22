@@ -30,7 +30,7 @@ import {
   type SeriesLink,
   type Snapshot
 } from '../core/model'
-import { lmStudioLink, mergeGeminiSettings, storeAlias, type AiConnection, type AiOptions } from '../shared/aiapps'
+import { lmStudioLink, mergeGeminiSettings, type AiConnection, type AiOptions } from '../shared/aiapps'
 import type { BookLibrary, BoxBook, ExternalChange, LeftSeriesResult, MenuAction, OpenedProject, PdfRequest, RecentBook } from '../shared/api'
 import {
   assertBook,
@@ -79,6 +79,10 @@ const preloadPath = path.join(here, '../preload/index.cjs')
 // Development and test switches. The installed app ignores them, so nothing in
 // the environment can point it at another page or skip its dialogs.
 const rendererUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL || undefined
+// The Microsoft Store version has no AI features: no Claude Desktop extension, no
+// setup for other AI apps and no --mcp (scripts/store-package.mjs leaves their
+// files out as well). GALLEY_STORE=1 shows it that way in development.
+const storeVersion = process.windowsStore || (!app.isPackaged && process.env.GALLEY_STORE === '1')
 // For automated tests only: skip native dialogs and use this folder instead.
 const testDir = app.isPackaged ? undefined : process.env.GALLEY_E2E_DIR || undefined
 if (testDir) {
@@ -321,7 +325,7 @@ function createWindow(): void {
       // Spelling and grammar are checked on this computer by Harper instead,
       // so Chromium never downloads dictionaries or sends words anywhere.
       spellcheck: false,
-      additionalArguments: testDir ? ['--galley-e2e'] : []
+      additionalArguments: [...(testDir ? ['--galley-e2e'] : []), ...(storeVersion ? ['--galley-store'] : [])]
     }
   })
   win.once('ready-to-show', () => win?.show())
@@ -470,9 +474,13 @@ function buildMenu(): void {
         { type: 'separator' },
         { label: 'Series…', click: send('series') },
         { label: 'Box set…', click: send('box-set') },
-        { type: 'separator' },
-        { label: 'Connect Claude Desktop…', click: send('connect-claude') },
-        { label: 'Connect other AI apps…', click: send('connect-ai') }
+        ...(storeVersion
+          ? []
+          : ([
+              { type: 'separator' },
+              { label: 'Connect Claude Desktop…', click: send('connect-claude') },
+              { label: 'Connect other AI apps…', click: send('connect-ai') }
+            ] as MenuItemConstructorOptions[]))
       ]
     },
     {
@@ -548,8 +556,6 @@ const mcpbPath = (): string => (app.isPackaged ? path.join(process.resourcesPath
 /**
  * Save the extension where the writer chooses (Downloads to start with), to add
  * in Claude Desktop's settings. Returns the file, or null if they cancelled.
- * It isn't kept in the app's data folder: in the Store version Windows hides
- * that folder from Claude Desktop.
  */
 async function saveClaudeExtension(): Promise<string | null> {
   let dst: string | undefined
@@ -579,11 +585,6 @@ const mcpScript = (): string => (app.isPackaged ? path.join(process.resourcesPat
  * to run it with their own Node. The page turns these into each app's config.
  */
 function aiConnection(): AiConnection {
-  // The Store version runs from a folder that is named after its version and
-  // that other programs can't start it from. Windows gives them a fixed name
-  // for it instead (the alias in build/appxmanifest.xml). They can't read the
-  // plain script there either, so that way of connecting isn't offered.
-  if (process.windowsStore) return { command: storeAlias(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')), args: ['--mcp'], script: '', book: projectDir || '' }
   const script = mcpScript()
   // In development the program is electron itself, which needs the app's folder first.
   const args = app.isPackaged ? ['--mcp'] : [app.getAppPath(), '--mcp']
@@ -695,15 +696,17 @@ function handlers(): void {
   ipcMain.handle('snap:read', async (_e, scene: string, id: string) => readSnapshot(await requireProject(), scene, id))
   onBook('snap:write', async (dir, snap: Snapshot) => writeSnapshot(dir, snap))
   onBook('snap:trash', async (dir, scene: string, id: string) => trashSnapshot(dir, scene, id))
-  ipcMain.handle('claude:save-extension', () => saveClaudeExtension())
-  ipcMain.handle('ai:connection', () => aiConnection())
-  ipcMain.handle('ai:add-gemini', (_e, o?: AiOptions) => addToGemini(o))
-  ipcMain.handle('ai:open-lmstudio', async (_e, o?: AiOptions) => {
-    const link = lmStudioLink(aiConnection(), aiOptions(o))
-    if (testDir) return link
-    await shell.openExternal(link)
-    return link
-  })
+  if (!storeVersion) {
+    ipcMain.handle('claude:save-extension', () => saveClaudeExtension())
+    ipcMain.handle('ai:connection', () => aiConnection())
+    ipcMain.handle('ai:add-gemini', (_e, o?: AiOptions) => addToGemini(o))
+    ipcMain.handle('ai:open-lmstudio', async (_e, o?: AiOptions) => {
+      const link = lmStudioLink(aiConnection(), aiOptions(o))
+      if (testDir) return link
+      await shell.openExternal(link)
+      return link
+    })
+  }
   ipcMain.handle('ai:copy', (_e, text: string) => clipboard.writeText(String(text)))
   ipcMain.handle('project:create', async (_e, data: ProjectData): Promise<OpenedProject | null> => {
     const name = safeName(data.project.title) + PROJECT_EXT
@@ -1049,7 +1052,7 @@ function handlers(): void {
 
 /* ---------- start ---------- */
 
-if (process.argv.includes('--mcp')) void runMcp()
+if (process.argv.includes('--mcp') && !storeVersion) void runMcp()
 else if (!app.requestSingleInstanceLock()) app.quit()
 else {
   // No window here, the hidden one that prints included, ever goes to another page.
