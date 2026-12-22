@@ -56,6 +56,24 @@ test('groups chapters into named parts', async () => {
   await expect(page.locator('#toast')).toContainText('no scenes')
 })
 
+test('add buttons fit their labels, however narrow the sidebar', async () => {
+  // 260 is the sidebar's own width; the rest allow for scrollbars and larger text.
+  for (const width of [260, 240, 220, 180]) {
+    const bad = await page.evaluate((w) => {
+      const side = document.querySelector<HTMLElement>('.binder')!
+      side.style.boxSizing = 'border-box'
+      side.style.width = `${w}px`
+      const right = side.getBoundingClientRect().right
+      const out = [...side.querySelectorAll<HTMLElement>('.badd button')]
+        .filter((b) => b.scrollWidth > b.clientWidth || b.getBoundingClientRect().right > right)
+        .map((b) => b.textContent)
+      side.style.boxSizing = side.style.width = ''
+      return out
+    }, width)
+    expect(bad, `sidebar ${width}px wide`).toEqual([])
+  }
+})
+
 test('prints each part on a right-hand page of its own', async () => {
   await page.locator('#ed .ProseMirror').click()
   await page.keyboard.type('A line under the name.')

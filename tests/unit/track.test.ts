@@ -2,7 +2,7 @@
 // rejecting gives the text from before.
 import { baseKeymap } from 'prosemirror-commands'
 import { Fragment, Node as PMNode, Slice } from 'prosemirror-model'
-import { AllSelection, EditorState, TextSelection, type Command, type Transaction } from 'prosemirror-state'
+import { AllSelection, EditorState, NodeSelection, TextSelection, type Command, type Transaction } from 'prosemirror-state'
 import { describe, expect, it } from 'vitest'
 import { countWords, docText, newProject, type DocJSON } from '../../src/core/model'
 import { changesIn, hasChanges, resolveDoc } from '../../src/core/track'
@@ -39,6 +39,27 @@ describe('tracked edits', () => {
     expect(accept(s)).toBe('Hawk never ran.')
     expect(reject(s)).toBe('Hawk ran.')
     expect(s.selection.from).toBe(11)
+  })
+
+  it('keeps a new note selected while its words are typed', () => {
+    const note = (s: EditorState, text: string, from: number, to = from): EditorState =>
+      edit(s, (tr) => {
+        tr.replaceWith(from, to, schema.nodes.note.create({ text }))
+        tr.setSelection(NodeSelection.create(tr.doc, from))
+      })
+    // Once with a change earlier in the paragraph, which moves everything after it.
+    for (const start of [sel(open('Hawk ran.'), 5), sel(type(sel(open('Hawk ran.'), 1), 'So '), 8)]) {
+      const at = start.selection.from
+      let s = note(start, '', at)
+      for (const text of ['A', 'A n']) {
+        expect(s.selection).toBeInstanceOf(NodeSelection)
+        expect(s.selection.from).toBe(at)
+        const tr = s.tr.setNodeMarkup(at, null, { text })
+        tr.setSelection(NodeSelection.create(tr.doc, at))
+        s = s.apply(trackTransaction(s, tr, 'me'))
+      }
+      expect((s.selection as NodeSelection).node.attrs.text).toBe('A n')
+    }
   })
 
   it('keeps deleted words, and really deletes words just added', () => {
