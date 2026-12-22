@@ -243,7 +243,7 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
       if (m?.kind === 'title') {
         cur.chap = ''
         cur.paras.push(para('BookTitle', run((b.textContent || '').trim()), `<w:spacing w:before="${sinkTw * 2}"/>`))
-        if ((b.dataset.author || '').trim()) cur.paras.push(para('BookAuthor', run((b.dataset.author || '').trim(), { sc: 1 })))
+        if ((b.dataset.author || '').trim()) cur.paras.push(para('BookAuthor', run((b.dataset.author || '').trim(), S.capsTitle ? { sc: 1 } : {})))
       }
       if (m?.kind === 'part') {
         // One heading, so Word's contents and navigation pane list the part by its whole name.
@@ -432,11 +432,11 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
     st('SectionHeading', 'Section Heading', `<w:keepNext/><w:jc w:val="center"/><w:spacing w:before="${line}" w:after="${Math.round(line / 2)}"/><w:outlineLvl w:val="1"/>`, `<w:i/><w:sz w:val="${hp(S.size * 1.1)}"/>`, 'Normal', 'BodyFirst') +
     st('BlockQuote', 'Block Quote', `<w:ind w:left="${Math.round(1.6 * em)}" w:right="${Math.round(1.6 * em)}"/><w:spacing w:before="${Math.round(line / 2)}" w:after="${Math.round(line / 2)}"/>`, `<w:sz w:val="${hp(S.size * 0.94)}"/>`, 'Normal', 'BodyFirst') +
     st('Epigraph', 'Epigraph', `<w:keepNext/><w:ind w:left="${S.opening === 'modern' ? 0 : Math.round(2.2 * em)}" w:right="${Math.round(2.2 * em)}"/><w:jc w:val="left"/>`, '<w:i/>', 'Normal', 'EpigraphSource') +
-    st('EpigraphSource', 'Epigraph Source', `<w:ind w:left="${Math.round(2.2 * em)}" w:right="${Math.round(2.2 * em)}"/><w:jc w:val="right"/><w:spacing w:after="${line}"/>`, '<w:smallCaps/>', 'Normal', 'BodyFirst') +
+    st('EpigraphSource', 'Epigraph Source', `<w:ind w:left="${Math.round(2.2 * em)}" w:right="${Math.round(2.2 * em)}"/><w:jc w:val="right"/><w:spacing w:after="${line}"/>`, S.capsTitle ? '<w:smallCaps/>' : '', 'Normal', 'BodyFirst') +
     st('SceneBreak', 'Scene Break', `<w:jc w:val="center"/><w:spacing w:before="${Math.round(line / 2)}" w:after="${Math.round(line / 2)}"/>`, '', 'Normal', 'BodyFirst') +
     st('BookTitle', 'Book Title', '<w:jc w:val="center"/><w:ind w:firstLine="0"/>' + exact(S.size * 2.2 * 1.2), `<w:sz w:val="${hp(S.size * 2.2)}"/><w:szCs w:val="${hp(S.size * 2.2)}"/>`, 'Normal', 'BookAuthor') +
     st('PartTitle', 'Part Title', `<w:keepNext/><w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:line="${Math.round(S.size * 1.9 * 1.25 * 20)}" w:lineRule="exact"/><w:outlineLvl w:val="0"/>`, `<w:sz w:val="${hp(S.size * 1.1)}"/>`, 'Normal', 'BodyFirst') +
-    st('BookAuthor', 'Book Author', `<w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:before="${line}" w:after="${line * 3}"/>`, `<w:spacing w:val="30"/><w:sz w:val="${hp(S.size * 1.1)}"/>`, 'Normal', 'MatterCenter') +
+    st('BookAuthor', 'Book Author', `<w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:before="${line}" w:after="${line * 3}"/>`, `${S.capsTitle ? '<w:spacing w:val="30"/>' : ''}<w:sz w:val="${hp(S.size * 1.1)}"/>`, 'Normal', 'MatterCenter') +
     st('MatterCenter', 'Title Page Text', '<w:jc w:val="center"/><w:ind w:firstLine="0"/>', '', 'Normal', 'MatterCenter') +
     st('Copyright', 'Copyright Page', `<w:jc w:val="left"/><w:ind w:firstLine="0"/><w:spacing w:after="${Math.round(S.size * 0.8 * 20)}" w:line="${Math.round(S.size * 0.8 * 1.45 * 20)}" w:lineRule="exact"/>`, `<w:sz w:val="${hp(S.size * 0.8)}"/><w:szCs w:val="${hp(S.size * 0.8)}"/>`, 'Normal', 'Copyright') +
     st('Dedication', 'Dedication', '<w:jc w:val="center"/><w:ind w:firstLine="0"/>', '<w:i/>', 'Normal', 'Dedication') +

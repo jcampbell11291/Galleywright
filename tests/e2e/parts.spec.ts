@@ -58,6 +58,7 @@ test('groups chapters into named parts', async () => {
   await page.click('#addpart')
   await expect.poll(order).toEqual(['[The Body]', 'Raid', 'Briefing', '[]', 'Autopsy', 'Arrest'])
   await expect(page.locator('#tree .row.part .nm')).toHaveText(['Part One: The Body', 'Part Two'])
+  await expect(page.locator('#tree .row.part .nm').first()).toHaveCSS('font-variant-caps', 'normal')
   await expect(page.locator('#tree .inpart .row.ch .nm')).toHaveText(['1. Raid', '2. Briefing', '3. Autopsy', '4. Arrest'])
   // A part's page takes text, but no more scenes, and has no scene fields.
   await expect(page.locator('#stitle')).toBeHidden()
@@ -126,6 +127,7 @@ test('shows parts in the plan and adds one at the end', async () => {
   if (shots) await page.screenshot({ path: path.join(shots, 'parts-plan.png') })
   await page.click('#plcards')
   await expect(page.locator('.ppart')).toHaveText(['Part One', 'Part Two: The Trial'])
+  if (shots) await page.screenshot({ path: path.join(shots, 'parts-cards.png') })
   await page.click('#ploutline')
   await expect(page.locator('.opart')).toHaveCount(2)
   await page.click('#plstruct')
