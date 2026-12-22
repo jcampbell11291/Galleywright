@@ -435,6 +435,7 @@ function buildMenu(): void {
         { label: 'Story timeline', accelerator: 'CmdOrCtrl+Shift+Y', click: send('timeline') },
         { label: 'Comment', accelerator: 'CmdOrCtrl+Alt+M', click: send('add-comment') },
         { label: 'Note (footnote or endnote)', accelerator: 'CmdOrCtrl+Alt+F', click: send('add-note') },
+        { label: 'Track changes', accelerator: 'CmdOrCtrl+Shift+E', click: send('track') },
         { type: 'separator' },
         { label: 'Take snapshot of this scene', accelerator: 'CmdOrCtrl+5', click: send('snapshot') },
         { label: 'Snapshots…', accelerator: 'CmdOrCtrl+Shift+5', click: send('snapshots') },

@@ -19,6 +19,7 @@ import {
   MATTER,
   LABEL_COLORS,
   newThread,
+  type DocJSON,
   type MatterKind,
   type PlotThread,
   ID_RE,
@@ -52,6 +53,9 @@ import {
   type SeriesView,
   type TimelineEvent
 } from '../core/model'
+import { changesIn, hasChanges } from '../core/track'
+import { readDoc } from '../editor/editor'
+import { rewriteTracked } from '../editor/track'
 import { commentQuotes, docToMarkup, markComment, markupToDoc, moveComments, replaceText } from '../editor/textops'
 import { writeSeriesInfo, isProjectFolder, trustFolder, useTrustFile, listSnapshots, readProjectFolder, readScene, writeCase, writeEntry, writeEvent, writeProject, writeScene, writeSnapshot } from '../main/store'
 import { dailyTarget, dayKey, goalLine, history, pace, streak } from '../core/goals'
@@ -283,7 +287,8 @@ export async function readSeriesTool(book?: string): Promise<string> {
 function sceneText(d: ProjectData, ch: ChapterEntry, scene: SceneFile, index: number): string {
   const quotes = commentQuotes(scene.doc)
   const head = `[${refOf(d.project.binder, scene.id)}] ${chapterName(d, ch)}, scene ${index + 1} of ${ch.scenes.length}${scene.title ? `: ${scene.title}` : ''} · ${sceneWords(scene)} words · ${scene.status} · id ${scene.id}`
-  const out = [head, '', docToMarkup(scene.doc)]
+  const n = changesIn(scene.doc).length
+  const out = [head, ...(n ? [`(${n} tracked change${n === 1 ? '' : 's'} waiting for the writer; the text below reads as if accepted.)`] : []), '', docToMarkup(scene.doc)]
   if (scene.comments.length) {
     out.push('', '--- Margin comments ---')
     for (const c of scene.comments) {
@@ -382,15 +387,20 @@ async function saveScene(dir: string, s: SceneFile): Promise<void> {
   await writeScene(dir, s)
 }
 
+const TRACKED = ' The writer is tracking changes, so this is marked in the text for them to accept or reject.'
+/** Who an assistant's edits are tracked as: with tracking on, or when the scene already has changes waiting. */
+const trackedAs = (d: ProjectData, scene: SceneFile): string | null => (d.project.track || hasChanges(scene.doc) ? agent : null)
+
 export async function replaceInScene(a: { scene: string; find: string; replace: string; all?: boolean; book?: string }): Promise<string> {
   const d = await load(a.book)
   const { scene } = findScene(d, a.scene)
-  const r = replaceText(scene.doc, a.find, a.replace, !!a.all)
+  const tracking = trackedAs(d, scene)
+  const r = replaceText(scene.doc, a.find, a.replace, !!a.all, tracking)
   await guard(d.dir, scene, 'edited it')
   scene.doc = r.doc
   await saveScene(d.dir, scene)
   lastWrote.set(wroteKey(d.dir, scene.id), docToMarkup(scene.doc))
-  return `Changed ${r.count} place${r.count === 1 ? '' : 's'} in scene ${refOf(d.project.binder, scene.id)}. A snapshot of the earlier text is in the scene's Snapshots.`
+  return `Changed ${r.count} place${r.count === 1 ? '' : 's'} in scene ${refOf(d.project.binder, scene.id)}. A snapshot of the earlier text is in the scene's Snapshots.${tracking ? TRACKED : ''}`
 }
 
 export async function writeSceneTool(a: { scene: string; text: string; title?: string; book?: string }): Promise<string> {
@@ -398,7 +408,11 @@ export async function writeSceneTool(a: { scene: string; text: string; title?: s
   const { scene } = findScene(d, a.scene)
   await guard(d.dir, scene, 'rewrote it')
   // Markup has no comments in it: put each back on its words, if they are still there.
-  const moved = moveComments(scene.doc, markupToDoc(a.text))
+  // Tracked changes keep the words they are on, so there they stay put.
+  const tracking = trackedAs(d, scene)
+  const moved = tracking
+    ? { doc: rewriteTracked(readDoc(scene.doc).doc, readDoc(markupToDoc(a.text)).doc, tracking).toJSON() as DocJSON, kept: new Set(scene.comments.map((c) => c.id)) }
+    : moveComments(scene.doc, markupToDoc(a.text))
   scene.doc = moved.doc
   if (typeof a.title === 'string') scene.title = a.title
   // The app keeps a comment whose words were deleted, marked so; the writer's own are never dropped here either.
@@ -407,7 +421,7 @@ export async function writeSceneTool(a: { scene: string; text: string; title?: s
   await saveScene(d.dir, scene)
   lastWrote.set(wroteKey(d.dir, scene.id), docToMarkup(scene.doc))
   const lost = loose.length ? ` The words these margin comments by the writer were on are gone; the comments are kept: ${loose.map((c) => c.text || '(empty)').join('; ')}.` : ''
-  return `Rewrote scene ${refOf(d.project.binder, scene.id)} (${sceneWords(scene)} words). The previous text is saved as a snapshot.${lost}`
+  return `Rewrote scene ${refOf(d.project.binder, scene.id)} (${sceneWords(scene)} words). The previous text is saved as a snapshot.${tracking ? TRACKED : ''}${lost}`
 }
 
 /** Planning details of a scene: synopsis, point of view, status and label. The text is not touched. */

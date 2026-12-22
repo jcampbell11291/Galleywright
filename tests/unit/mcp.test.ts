@@ -5,6 +5,7 @@ import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { changesIn, resolveDoc } from '../../src/core/track'
 import { newChapter, newEntry, newProject, newScene, type ProjectData } from '../../src/core/model'
 import { readDoc } from '../../src/editor/editor'
 import { docToMarkup, markupToDoc, replaceText } from '../../src/editor/textops'
@@ -101,6 +102,30 @@ describe('MCP book tools', () => {
     expect(o.project.binder).toHaveLength(3)
     expect(o.project.binder[1].scenes).toHaveLength(2)
     expect(docToMarkup(o.scenes[o.project.binder[1].scenes[0].id].doc)).toBe('New scene text.')
+  })
+
+  it('marks its edits as tracked changes while the writer tracks changes, or has some waiting', async () => {
+    let o = await readProjectFolder(dir)
+    o.project.track = true
+    await writeFile(path.join(dir, 'project.json'), JSON.stringify(o.project))
+    const id = o.project.binder[0].scenes[0].id
+    const before = docToMarkup(o.scenes[id].doc)
+    const word = before.split(' ')[0]
+    expect(await B.replaceInScene({ scene: '1.1', find: word, replace: 'Changed', all: true })).toContain('tracking changes')
+    // Turned off, but this scene still has changes waiting.
+    o = await readProjectFolder(dir)
+    expect(o.project.track).toBe(true)
+    delete o.project.track
+    await writeFile(path.join(dir, 'project.json'), JSON.stringify(o.project))
+    expect(await B.writeSceneTool({ scene: '1.1', text: before.replace(word, 'Changed') + '\n\nOne more line.' })).toContain('tracking changes')
+    o = await readProjectFolder(dir)
+    const doc = o.scenes[id].doc
+    expect(docToMarkup(doc)).toMatch(/One more line\.$/)
+    expect(docToMarkup(resolveDoc(doc, false).doc)).toBe(before)
+    expect(new Set(changesIn(doc).map((c) => c.by))).toEqual(new Set(['Claude']))
+    expect(await B.readSceneTool('1.1')).toMatch(/tracked changes waiting/)
+    // Another scene, with tracking off, is just changed.
+    expect(await B.writeSceneTool({ scene: '1.2', text: 'Plain.' })).not.toContain('tracking')
   })
 
   it('groups chapters under a part', async () => {

@@ -2,6 +2,7 @@
 // (see renderer/src/proof.worker.ts); this file turns its answers into
 // ProseMirror decorations and keeps them in step with the text.
 import type { Node as PMNode } from 'prosemirror-model'
+import { isStruck } from './track'
 import { Plugin, PluginKey, type EditorState } from 'prosemirror-state'
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
 
@@ -61,6 +62,7 @@ export function textBlocks(doc: PMNode): { text: string; pos: number[] }[] {
     let text = ''
     const pos: number[] = []
     node.forEach((child, off) => {
+      if (isStruck(child)) return
       const start = p + 1 + off
       if (child.isText) {
         const t = child.text || ''

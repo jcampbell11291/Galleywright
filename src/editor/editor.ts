@@ -156,13 +156,15 @@ export function makeState(json: DocJSON, extra: Plugin[] = []): EditorState {
 
 export function setBlock(kind: BlockKind): Command {
   const n = schema.nodes
+  // A tracked paragraph break stays tracked when the paragraph's style changes.
+  const brk = (old: PMNode): { brk: string } => ({ brk: old.attrs.brk })
   switch (kind) {
     case 'h2':
-      return setBlockType(n.heading)
+      return setBlockType(n.heading, brk)
     case 'bq':
-      return setBlockType(n.blockquote)
+      return setBlockType(n.blockquote, brk)
     case 'epi':
-      return setBlockType(n.paragraph, { style: 'epi' })
+      return setBlockType(n.paragraph, (old: PMNode) => ({ style: 'epi', ...brk(old) }))
     case 'attr':
     case 'verse':
     case 'letter':
@@ -170,9 +172,9 @@ export function setBlock(kind: BlockKind): Command {
     case 'ol':
     case 'msgin':
     case 'msgout':
-      return setBlockType(n.paragraph, { style: kind })
+      return setBlockType(n.paragraph, (old: PMNode) => ({ style: kind, ...brk(old) }))
     default:
-      return setBlockType(n.paragraph, { style: 'p' })
+      return setBlockType(n.paragraph, (old: PMNode) => ({ style: 'p', ...brk(old) }))
   }
 }
 

@@ -247,6 +247,23 @@ body.cplanon .app,body.cplanon .foot,body.cplanon .plan{margin-right:min(420px,1
 #ed .ProseMirror sup.fn::after{content:counter(fn)}
 #ed .ProseMirror sup.fn.empty{background:var(--pink)}
 #ed .ProseMirror sup.fn.ProseMirror-selectednode{outline:2px solid var(--acc);outline-offset:1px}
+.trkbar{position:sticky;top:6px;z-index:4;display:flex;gap:6px;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 4px 14px rgba(0,0,0,.1);padding:4px 6px 4px 12px;margin:-40px -20px 18px;font-size:13px}
+.trkbar[hidden]{display:none}
+.trkbar #trkwhat{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trkbar #trkcount{color:var(--mute);white-space:nowrap}
+.trkbar button,.trkbar select{min-height:28px;min-width:0;padding:0 7px;font-size:13px}
+.trkbar select{width:62px}
+/* Tracked changes in the text: the writer's own, and an assistant's */
+#ed{--tme:light-dark(#1f6f54,#7fc7a8);--tai:light-dark(#5a48a8,#b3a5f0)}
+#ed ins.tc{color:var(--tme);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+#ed del.tc{color:var(--tme);text-decoration:line-through;opacity:.65}
+#ed ins.tc.ai,#ed del.tc.ai{color:var(--tai)}
+#ed [data-brk]{--tc:var(--tme)}
+#ed [data-brk][data-by=ai]{--tc:var(--tai)}
+#ed :is(p,h2,blockquote)[data-brk]::before{content:'¶';color:var(--tc);font-style:normal;font-weight:400;margin-right:.25em}
+#ed :is(p,h2,blockquote)[data-brk=del]::before{text-decoration:line-through;opacity:.65}
+#ed :is(figure,hr)[data-brk]{outline:2px solid var(--tc);outline-offset:3px}
+#ed :is(figure,hr)[data-brk=del]{outline-style:dashed;opacity:.5}
 .notebar{position:sticky;bottom:8px;z-index:4;display:flex;gap:8px;align-items:flex-start;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.14);padding:8px;margin:8px 0;font-size:13px}
 .notebar[hidden]{display:none}
 .notebar textarea{flex:1;font:14px/1.4 var(--ui);min-height:3.2em;resize:vertical;border:1px solid var(--line);border-radius:6px;padding:4px 6px;background:var(--paper);color:var(--ink)}

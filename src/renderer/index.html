@@ -44,6 +44,7 @@
  <button id="iglo" title="Add the selected name to the glossary (Ctrl+Shift+G)">+ Glossary</button>
  <button id="ipb" title="Insert a page break (Ctrl+Enter)">Page break</button>
  <button id="iimg" title="Insert a picture: a map, a document, a chapter illustration">Picture</button>
+ <button id="btrack" title="Track changes: mark what is added and deleted, to accept or reject later (Ctrl+Shift+E)" aria-pressed="false">Track</button>
  <button id="inote" title="Add a footnote or endnote here (Ctrl+Alt+F)">Note</button>
  <span class="sep"></span>
  <button id="bundo" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
@@ -78,6 +79,7 @@
  <section class="writer" aria-label="Manuscript">
   <div class="wwrap">
   <div class="sheet">
+   <div class="trkbar" id="trkbar" hidden aria-label="Tracked changes"><span id="trkwhat"></span><span id="trkcount"></span><button id="trkprev" title="Previous change" aria-label="Previous change">‹</button><button id="trknext" title="Next change" aria-label="Next change">›</button><button id="trkyes">Accept</button><button id="trkno">Reject</button><select id="trkall" aria-label="All changes"><option value="">All…</option><option value="accept-scene">Accept all in this scene</option><option value="reject-scene">Reject all in this scene</option><option value="accept-book">Accept all in the book</option><option value="reject-book">Reject all in the book</option></select></div>
    <div class="chead">
     <div class="cno" id="cno"></div>
     <div class="crow">

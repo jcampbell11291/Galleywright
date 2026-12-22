@@ -22,6 +22,10 @@ const classes = (...c: (string | false | null | undefined)[]): Record<string, st
   const v = c.filter(Boolean).join(' ')
   return v ? { class: v } : {}
 }
+// Track changes: "ins|who|when" or "del|who|when" when the paragraph break before
+// this block (or the picture or page break itself) was added or deleted.
+const brkAttr = { default: '', validate: 'string' }
+const brkOut = (n: PMNode): Record<string, string> => (n.attrs.brk ? { 'data-brk': String(n.attrs.brk).slice(0, 3), 'data-by': String(n.attrs.brk).split('|')[1] === 'me' ? 'me' : 'ai' } : {})
 const alignClass = (n: PMNode): string | false => !!n.attrs.align && 'al-' + n.attrs.align
 
 export const schema = new Schema({
@@ -30,7 +34,7 @@ export const schema = new Schema({
     paragraph: {
       group: 'block',
       content: 'inline*',
-      attrs: { style: { default: 'p' as ParaStyle, validate: 'string' }, align: alignAttr },
+      attrs: { style: { default: 'p' as ParaStyle, validate: 'string' }, align: alignAttr, brk: brkAttr },
       parseDOM: [
         {
           tag: 'p',
@@ -41,13 +45,13 @@ export const schema = new Schema({
         },
         { tag: 'div', getAttrs: (el) => ({ align: readAlign(el as HTMLElement) }) }
       ],
-      toDOM: (n): DOMOutputSpec => ['p', classes(n.attrs.style !== 'p' && n.attrs.style, alignClass(n)), 0]
+      toDOM: (n): DOMOutputSpec => ['p', { ...classes(n.attrs.style !== 'p' && n.attrs.style, alignClass(n)), ...brkOut(n) }, 0]
     },
     heading: {
       group: 'block',
       content: 'inline*',
       defining: true,
-      attrs: { align: alignAttr },
+      attrs: { align: alignAttr, brk: brkAttr },
       parseDOM: [
         { tag: 'h2', getAttrs: (el) => ({ align: readAlign(el as HTMLElement) }) },
         { tag: 'h3' },
@@ -55,15 +59,15 @@ export const schema = new Schema({
         { tag: 'h5' },
         { tag: 'h6' }
       ],
-      toDOM: (n): DOMOutputSpec => ['h2', classes(alignClass(n)), 0]
+      toDOM: (n): DOMOutputSpec => ['h2', { ...classes(alignClass(n)), ...brkOut(n) }, 0]
     },
     blockquote: {
       group: 'block',
       content: 'inline*',
       defining: true,
-      attrs: { align: alignAttr },
+      attrs: { align: alignAttr, brk: brkAttr },
       parseDOM: [{ tag: 'blockquote', getAttrs: (el) => ({ align: readAlign(el as HTMLElement) }) }],
-      toDOM: (n): DOMOutputSpec => ['blockquote', classes(alignClass(n)), 0]
+      toDOM: (n): DOMOutputSpec => ['blockquote', { ...classes(alignClass(n)), ...brkOut(n) }, 0]
     },
     // A picture from the book's images folder, at a share of the text width,
     // or on a page of its own (a map, a document). Its caption prints under it.
@@ -72,7 +76,7 @@ export const schema = new Schema({
       atom: true,
       selectable: true,
       draggable: true,
-      attrs: { src: { default: '', validate: 'string' }, size: { default: 100, validate: 'number' }, page: { default: false, validate: 'boolean' }, caption: { default: '', validate: 'string' } },
+      attrs: { src: { default: '', validate: 'string' }, size: { default: 100, validate: 'number' }, page: { default: false, validate: 'boolean' }, caption: { default: '', validate: 'string' }, brk: brkAttr },
       parseDOM: [
         {
           tag: 'figure.img[data-img]',
@@ -109,7 +113,8 @@ export const schema = new Schema({
             'data-img': n.attrs.src,
             'data-size': String(n.attrs.size),
             'data-page': n.attrs.page ? '1' : '0',
-            style: `width:${n.attrs.page ? 100 : n.attrs.size}%`
+            style: `width:${n.attrs.page ? 100 : n.attrs.size}%`,
+            ...brkOut(n)
           },
           ...kids
         ]
@@ -119,8 +124,9 @@ export const schema = new Schema({
       group: 'block',
       atom: true,
       selectable: true,
+      attrs: { brk: brkAttr },
       parseDOM: [{ tag: 'hr.pb' }],
-      toDOM: (): DOMOutputSpec => ['hr', { class: 'pb' }]
+      toDOM: (n): DOMOutputSpec => ['hr', { class: 'pb', ...brkOut(n) }]
     },
     text: { group: 'inline' },
     // A footnote or endnote: a numbered mark in the text, with the note's
@@ -143,6 +149,22 @@ export const schema = new Schema({
     }
   },
   marks: {
+    // Tracked changes come first, so they wrap the words' own formatting.
+    ins: {
+      attrs: { by: { validate: 'string' }, at: { default: '', validate: 'string' } },
+      inclusive: false,
+      excludes: 'ins del',
+      parseDOM: [{ tag: 'ins.tc', getAttrs: (el) => ({ by: (el as HTMLElement).dataset.by || 'me', at: (el as HTMLElement).dataset.at || '' }) }],
+      toDOM: (m): DOMOutputSpec => ['ins', { class: m.attrs.by === 'me' ? 'tc' : 'tc ai', 'data-by': m.attrs.by, 'data-at': m.attrs.at }, 0]
+    },
+    del: {
+      attrs: { by: { validate: 'string' }, at: { default: '', validate: 'string' } },
+      inclusive: false,
+      excludes: 'ins del',
+      // Before plain <del>, which is struck-through text.
+      parseDOM: [{ tag: 'del.tc', priority: 60, getAttrs: (el) => ({ by: (el as HTMLElement).dataset.by || 'me', at: (el as HTMLElement).dataset.at || '' }) }],
+      toDOM: (m): DOMOutputSpec => ['del', { class: m.attrs.by === 'me' ? 'tc' : 'tc ai', 'data-by': m.attrs.by, 'data-at': m.attrs.at }, 0]
+    },
     strong: {
       parseDOM: [
         { tag: 'b' },

@@ -18,7 +18,9 @@
 import { Fragment, Node as PMNode } from 'prosemirror-model'
 import { EditorState } from 'prosemirror-state'
 import { IMAGE_RE, type DocJSON } from '../core/model'
+import { accepted } from '../core/track'
 import { readDoc, schema } from './editor'
+import { isStruck, ownMark, trackTransaction } from './track'
 
 type MarkName = 'strong' | 'em' | 'underline' | 'strike' | 'smallcaps'
 const ALIGN_TAG: Record<string, string> = { c: 'center', l: 'left', r: 'right' }
@@ -111,7 +113,8 @@ function inlineToMarkup(block: PMNode): string {
 
 /** A scene's document as markup text. */
 export function docToMarkup(json: DocJSON): string {
-  const doc = readDoc(json).doc
+  // As it reads with tracked changes accepted.
+  const doc = readDoc(accepted(json).doc).doc
   const blocks: string[] = []
   doc.forEach((b) => {
     if (b.type === schema.nodes.page_break) return void blocks.push('[page break]')
@@ -256,6 +259,7 @@ export function findAll(doc: PMNode, words: string): Hit[] {
       const at: number[] = []
       node.forEach((ch, off) => {
         const p = pos + 1 + off
+        if (isStruck(ch)) return
         if (ch.isText) for (let i = 0; i < ch.text!.length; i++) (text += ch.text![i], at.push(p + i))
         else (text += '\n', at.push(p))
       })
@@ -277,8 +281,8 @@ function locate(doc: PMNode, words: string, all: boolean): Hit[] {
   return hits
 }
 
-/** Replace words in a scene. Returns the new document and how many places changed. */
-export function replaceText(json: DocJSON, find: string, replace: string, all = false): { doc: DocJSON; count: number } {
+/** Replace words in a scene, as tracked changes by `by` if given. Returns the new document and how many places changed. */
+export function replaceText(json: DocJSON, find: string, replace: string, all = false, by: string | null = null): { doc: DocJSON; count: number } {
   if (/\n[ \t]*\n/.test(replace)) throw new Error('The replacement has a blank line in it. To change paragraphs, use write_scene with the whole scene.')
   let state = EditorState.create({ schema, doc: readDoc(json).doc })
   const hits = locate(state.doc, find, all)
@@ -287,10 +291,10 @@ export function replaceText(json: DocJSON, find: string, replace: string, all = 
     if (!hasMarkup(replace)) {
       // Plain words keep the formatting of the text they replace.
       const marks = state.doc.resolve(h.from).marksAcross(state.doc.resolve(h.to)) || state.doc.resolve(h.from + 1).marks()
-      tr.replaceWith(h.from, h.to, replace ? schema.text(replace, marks.filter((m) => m.type !== schema.marks.comment)) : Fragment.empty)
+      tr.replaceWith(h.from, h.to, replace ? schema.text(replace, marks.filter(ownMark)) : Fragment.empty)
     } else tr.replaceWith(h.from, h.to, Fragment.from(parseInline(replace)))
   }
-  state = state.apply(tr)
+  state = state.apply(trackTransaction(state, tr, by))
   return { doc: state.doc.toJSON() as DocJSON, count: hits.length }
 }
 
@@ -332,6 +336,7 @@ export function commentQuotes(json: DocJSON): Map<string, string> {
   const out = new Map<string, string>()
   readDoc(json).doc.descendants((node) => {
     if (!node.isText) return true
+    if (isStruck(node)) return false
     for (const m of node.marks) if (m.type === schema.marks.comment) out.set(m.attrs.id, (out.get(m.attrs.id) || '') + node.text)
     return false
   })
