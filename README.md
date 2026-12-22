@@ -276,6 +276,23 @@ series folder* links it again.
 Saving is automatic, a moment after you stop typing, and every write goes to a
 temporary file first and is then renamed, so a crash never leaves half a file.
 
+## Privacy
+
+Galleywright has no accounts, ads, tracking, crash reporting or update checks.
+Your book stays on your computer unless you share it or connect an AI app.
+
+- **AI apps**: if you connect one, what it reads from your book goes to that
+  AI's company, unless the AI runs on your own computer.
+- **Synced folders**: a book kept in a OneDrive or Google Drive folder is
+  uploaded by that service.
+- **Read aloud** offers only the voices installed in Windows. A third-party
+  voice you have added may work online.
+- **At start-up on Windows**, Chromium (which the app is built on) asks the
+  network whether a computer named "wpad" exists, as part of Windows' proxy
+  settings. That says nothing about you or your book.
+- **Photos**: books exported with photos before version 0.4.2 can hold hidden
+  details, such as where a photo was taken. Export them again before sharing.
+
 ## Building from source
 
 Needs Node.js 22.
