@@ -122,7 +122,8 @@ sup.fn{font-size:.62em;line-height:0;vertical-align:super;font-variant-numeric:l
 .print .page{color:#000;background:none}
 .print .page.fillpage{overflow:visible}
 .print .opener.modern .slug{color:#000}
-.print .flow p.toce::after,.print .page .fns::before{opacity:1}
+.print .flow p.toce::after{opacity:1;border-bottom-color:#808080}
+.print .page .fns::before{opacity:1}
 .pdfx .flow figure.img.missing img{background:#eee}
 /* Large print: nothing smaller than the text, and no small capitals. */
 .large .page :is(.hd,.ft,.fns),.large .flow :is(p.attr,p.epi,p.fnote,p.msgin,p.msgout,blockquote,figcaption),.large .opener .slug,.large .page.m-copyright .flow{font-size:1em}
