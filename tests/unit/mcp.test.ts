@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { changesIn, resolveDoc } from '../../src/core/track'
-import { newChapter, newEntry, newProject, newScene, type ProjectData } from '../../src/core/model'
+import { migrateSnapshot, newChapter, newEntry, newProject, newScene, type ProjectData } from '../../src/core/model'
 import { readDoc } from '../../src/editor/editor'
 import { docToMarkup, markupToDoc, replaceText } from '../../src/editor/textops'
 import * as B from '../../src/mcp/book'
@@ -221,6 +221,8 @@ describe('MCP book tools', () => {
     const all = await B.listTimeline({})
     const lines = all.split('\n').filter((l) => l.startsWith('- '))
     expect(lines.map((l) => l.split(' · ')[1])).toEqual(['Shots fired [Crime]', 'Folio reported missing', 'Tanner buys the ink'])
+    expect(all.indexOf('Events without a date')).toBeGreaterThan(all.indexOf('Folio reported missing'))
+    expect(all.indexOf('Events without a date')).toBeLessThan(all.indexOf('Tanner buys the ink'))
     expect(lines[0]).toContain('2026-03-03 (Tuesday) 23:42')
     expect(lines[1]).toContain('09:15')
     expect(lines[1]).toContain('scenes 1.2 · cases: The stolen folio · with: Hawk')
@@ -274,6 +276,7 @@ describe('the assistant’s name', () => {
   it('comes from the connecting app, or GALLEY_AI_NAME', () => {
     delete process.env.GALLEY_AI_NAME
     expect(B.setAgentFromClient('claude-ai')).toBe('Claude')
+    expect(B.setAgentFromClient('local-agent-mode-Galleywright')).toBe('Claude')
     expect(B.setAgentFromClient('gemini-cli-mcp-client')).toBe('Gemini')
     expect(B.setAgentFromClient('LM Studio')).toBe('LM Studio')
     expect(B.setAgentFromClient('Visual Studio Code')).toBe('Copilot')
@@ -298,6 +301,20 @@ describe('the assistant’s name', () => {
     B.setAgentFromClient('claude-ai')
     await B.replaceInScene({ scene: '1.1', find: 'sprinted', replace: 'ran' })
     expect((await listSnapshots(dir, sc.id)).map((x) => x.agent)).toEqual(['Claude', 'Gemini'])
+  })
+  it('says when an edit shares the snapshot of the edit before it', async () => {
+    B.setAgentFromClient('claude-ai')
+    const first = await B.replaceInScene({ scene: '1.1', find: 'Hawk ran.', replace: 'Hawk sprinted.' })
+    expect(first).toContain('A snapshot of the earlier text')
+    expect(await B.replaceInScene({ scene: '1.1', find: 'sprinted', replace: 'jogged' })).toContain('No new snapshot')
+    expect(await B.writeSceneTool({ scene: '1.1', text: 'Hawk walked.' })).toContain('No new snapshot')
+    const after = await readProjectFolder(dir)
+    expect(await listSnapshots(dir, after.project.binder[0].scenes[0].id)).toHaveLength(1)
+  })
+  it('shows Claude for snapshots and comments made under its relay name', () => {
+    const s = migrateSnapshot({ by: 'claude', agent: 'local-agent-mode-Galleywright', name: 'Before local-agent-mode-Galleywright edited it' }, 'a', 'b')
+    expect(s).toMatchObject({ agent: 'Claude', name: 'Before Claude edited it' })
+    expect(migrateSnapshot({ by: 'me', name: 'Before local-agent-mode-X' }, 'a', 'b').name).toBe('Before local-agent-mode-X')
   })
 })
 

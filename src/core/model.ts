@@ -502,8 +502,14 @@ export function newSnapshot(scene: SceneFile, name: string, by: Snapshot['by'] =
   return s
 }
 
+/** What the Claude desktop app calls itself when it passes a local extension on, e.g. "local-agent-mode-Galleywright". */
+const CLAUDE_RELAY = /^local-agent-mode(-\S*)?$/i
+
 /** An assistant's name as stored: short, one line, or nothing. */
-export const agentName = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.replace(/\s+/g, ' ').trim().slice(0, 40) : undefined)
+export const agentName = (v: unknown): string | undefined => {
+  const n = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 40) : ''
+  return CLAUDE_RELAY.test(n) ? 'Claude' : n || undefined
+}
 
 /** Who to name for a comment or snapshot an assistant made. */
 export const agentLabel = (x: { agent?: string }): string => x.agent || 'Claude'
@@ -515,7 +521,8 @@ export function migrateSnapshot(raw: unknown, scene: string, id: string): Snapsh
     schema: SCHEMA,
     id,
     scene,
-    name: typeof s.name === 'string' ? s.name.slice(0, 200) : '',
+    // Copies made through the Claude desktop app in 0.4.1 or older can say "Before local-agent-mode-Galleywright edited it".
+    name: typeof s.name === 'string' ? (s.by === 'claude' ? s.name.replace(/^(Before|Snapshot by) local-agent-mode\S*/, '$1 Claude') : s.name).slice(0, 200) : '',
     created: typeof s.created === 'string' ? s.created : now(),
     by: s.by === 'claude' ? 'claude' : 'me',
     ...(s.by === 'claude' && agentName(s.agent) ? { agent: agentName(s.agent) } : {}),

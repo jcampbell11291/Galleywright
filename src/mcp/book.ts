@@ -92,7 +92,7 @@ export function setAgentFromClient(clientName?: string, clientTitle?: string): s
   if (forced) return (agent = forced)
   const n = (clientName || '').toLowerCase()
   const known: [RegExp, string][] = [
-    [/claude/, 'Claude'],
+    [/claude|^local-agent-mode/, 'Claude'],
     [/gemini/, 'Gemini'],
     [/lm[\s-]?studio|lmstudio/, 'LM Studio'],
     [/chatgpt|openai|codex/, 'ChatGPT'],
@@ -368,19 +368,26 @@ export async function search(query: string, opts: { regex?: boolean; book?: stri
  * Keep a copy of the scene before the assistant changes it. One copy covers a
  * run of edits: a new one is taken if that assistant's last copy is over 30
  * minutes old, or if the text isn't as the assistant left it, so what the
- * writer typed in between is always in a copy.
+ * writer typed in between is always in a copy. Says whether it took one.
  */
 /** Each scene's text as this server last wrote it, by book folder and scene. */
 const lastWrote = new Map<string, string>()
 const wroteKey = (dir: string, id: string): string => `${dir}\n${id}`
 
-async function guard(dir: string, scene: SceneFile, why: string): Promise<void> {
+async function guard(dir: string, scene: SceneFile, why: string): Promise<boolean> {
   const list = await listSnapshots(dir, scene.id)
   const last = list[0]
   const ours = lastWrote.get(wroteKey(dir, scene.id)) === docToMarkup(scene.doc)
-  if (ours && last && last.by === 'claude' && (last.agent || 'Claude') === agent && Date.now() - Date.parse(last.created) < 30 * 60 * 1000) return
+  if (ours && last && last.by === 'claude' && (last.agent || 'Claude') === agent && Date.now() - Date.parse(last.created) < 30 * 60 * 1000) return false
   await writeSnapshot(dir, newSnapshot(scene, `Before ${agent} ${why}`, 'claude', agent))
+  return true
 }
+
+const kept = (took: boolean): string =>
+  took
+    ? "A snapshot of the earlier text is in the scene's Snapshots."
+    : "No new snapshot: the scene's latest one is from earlier in this run of edits. Use take_snapshot to keep a version in between."
+
 
 async function saveScene(dir: string, s: SceneFile): Promise<void> {
   s.updated = now()
@@ -396,17 +403,17 @@ export async function replaceInScene(a: { scene: string; find: string; replace: 
   const { scene } = findScene(d, a.scene)
   const tracking = trackedAs(d, scene)
   const r = replaceText(scene.doc, a.find, a.replace, !!a.all, tracking)
-  await guard(d.dir, scene, 'edited it')
+  const took = await guard(d.dir, scene, 'edited it')
   scene.doc = r.doc
   await saveScene(d.dir, scene)
   lastWrote.set(wroteKey(d.dir, scene.id), docToMarkup(scene.doc))
-  return `Changed ${r.count} place${r.count === 1 ? '' : 's'} in scene ${refOf(d.project.binder, scene.id)}. A snapshot of the earlier text is in the scene's Snapshots.${tracking ? TRACKED : ''}`
+  return `Changed ${r.count} place${r.count === 1 ? '' : 's'} in scene ${refOf(d.project.binder, scene.id)}. ${kept(took)}${tracking ? TRACKED : ''}`
 }
 
 export async function writeSceneTool(a: { scene: string; text: string; title?: string; book?: string }): Promise<string> {
   const d = await load(a.book)
   const { scene } = findScene(d, a.scene)
-  await guard(d.dir, scene, 'rewrote it')
+  const took = await guard(d.dir, scene, 'rewrote it')
   // Markup has no comments in it: put each back on its words, if they are still there.
   // Tracked changes keep the words they are on, so there they stay put.
   const tracking = trackedAs(d, scene)
@@ -421,7 +428,7 @@ export async function writeSceneTool(a: { scene: string; text: string; title?: s
   await saveScene(d.dir, scene)
   lastWrote.set(wroteKey(d.dir, scene.id), docToMarkup(scene.doc))
   const lost = loose.length ? ` The words these margin comments by the writer were on are gone; the comments are kept: ${loose.map((c) => c.text || '(empty)').join('; ')}.` : ''
-  return `Rewrote scene ${refOf(d.project.binder, scene.id)} (${sceneWords(scene)} words). The previous text is saved as a snapshot.${tracking ? TRACKED : ''}${lost}`
+  return `Rewrote scene ${refOf(d.project.binder, scene.id)} (${sceneWords(scene)} words). ${kept(took)}${tracking ? TRACKED : ''}${lost}`
 }
 
 /** Planning details of a scene: synopsis, point of view, status and label. The text is not touched. */
@@ -707,7 +714,13 @@ export async function listTimeline(a: { case?: string; entry?: string; book?: st
     list = list.filter((e) => e.entries.includes(g.id))
   }
   if (!list.length) return Object.keys(d.events).length ? 'No timeline events match.' : 'The story timeline is empty.'
-  return ['Story timeline, in story order (dates are the story’s, not when the reader sees them):', ...list.map((e) => eventLine(d, e))].join('\n')
+  const dated = list.filter((e) => e.date)
+  const loose = list.filter((e) => !e.date)
+  const out: string[] = []
+  if (dated.length) out.push('Story timeline, in story order (dates are the story’s, not when the reader sees them):', ...dated.map((e) => eventLine(d, e)))
+  if (loose.length)
+    out.push(`${dated.length ? '\n' : ''}Events without a date. They are not placed among the dated ones, so go by their own words for when they happen:`, ...loose.map((e) => eventLine(d, e)))
+  return out.join('\n')
 }
 
 function findEvent(d: ProjectData, ref: string): TimelineEvent {
