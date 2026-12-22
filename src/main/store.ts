@@ -9,7 +9,7 @@
 //     research/timeline/<id>.json  story timeline events
 //     snapshots/<scene>/<id>.json  saved copies of a scene's text
 //     planning/<chapter>.json  a chapter's plan (and _book.json, the book's); never printed
-//     trash/<id>.json         scenes and entries that were deleted
+//     trash/<id>.json         scenes and entries that were deleted (cases, events and more: see listTrash)
 //
 // A book in a series also reads and writes its series folder (see SeriesFile in
 // core/model.ts): shared glossary lists' entries and shared case files live
@@ -886,4 +886,85 @@ export async function writePlan(dir: string, p: PlanDoc): Promise<void> {
     unreadPlans.delete(path.resolve(file))
   }
   await writeBookFile(file, JSON.stringify(clean, null, 1))
+}
+
+/* ---------- planning items in the trash ---------- */
+
+export type CaseRows = 'suspects' | 'evidence' | 'clues' | 'questions' | 'timeline'
+export const CASE_ROWS: CaseRows[] = ['suspects', 'evidence', 'clues', 'questions', 'timeline']
+
+/** A planning item in a trash/ folder that can be put back. */
+export type TrashItem = {
+  /** Its file's name in the trash folder, without ".json". */
+  ref: string
+  file: string
+  /** It is in the series' trash: it was shared, and goes back to every book. */
+  series: boolean
+  /** About when it was put there. */
+  at: string
+} & (
+  | { kind: 'entry'; value: GlossaryEntry }
+  | { kind: 'case'; value: CaseFile }
+  | { kind: 'event'; value: TimelineEvent }
+  | { kind: 'row'; caseId: string; rows: CaseRows; value: Record<string, unknown> & { id: string } }
+  | { kind: 'plan'; value: PlanDoc }
+)
+
+async function trashJson(root: string, base: string, value: unknown): Promise<void> {
+  const trash = path.join(root, 'trash')
+  await fs.mkdir(trash, { recursive: true })
+  await writeAtomic(await freeName(path.join(trash, base)), JSON.stringify(value, null, 1))
+}
+
+/** Keep a row that is about to be taken out of a case, in the trash of the folder that holds the case. */
+export async function trashCaseRow(dir: string, c: CaseFile, rows: CaseRows, row: { id: string }): Promise<void> {
+  const b = c.series ? await bookSeries(dir, () => true) : null
+  await trashJson(b ? b.sdir : dir, `row-${c.id}-${row.id}`, { case: c.id, rows, row })
+}
+
+/** Keep a copy of a plan as it is, before its document is replaced or edited. */
+export async function trashPlanCopy(dir: string, p: PlanDoc): Promise<void> {
+  await trashJson(dir, `plan-${p.id}.${new Date().toISOString().replace(/[:.]/g, '-')}`, p)
+}
+
+const TRASH_ID = '[0-9A-HJKMNP-TV-Z]{26}'
+const TRASH_ITEM_RE = new RegExp(`^(event-|case-)?(${TRASH_ID})(?:-\\d+)?$`)
+const TRASH_ROW_RE = new RegExp(`^row-(${TRASH_ID})-(.+)$`)
+const TRASH_PLAN_RE = /^plan-([A-Za-z0-9_-]{1,64})\.[\dTZ-]+$/
+
+/**
+ * Glossary entries, cases, case rows, timeline events and earlier plans in the
+ * book's trash and its series', newest first. Deleted scenes, snapshots and
+ * copies of damaged files are there too, and are left out.
+ */
+export async function listTrash(dir: string): Promise<TrashItem[]> {
+  const out: TrashItem[] = []
+  const b = await bookSeries(dir)
+  for (const root of b ? [dir, b.sdir] : [dir]) {
+    const trash = path.join(root, 'trash')
+    for (const n of await fs.readdir(trash).catch(() => [] as string[])) {
+      if (!n.endsWith('.json')) continue
+      const ref = n.slice(0, -5)
+      const item = TRASH_ITEM_RE.exec(ref)
+      const row = TRASH_ROW_RE.exec(ref)
+      const plan = TRASH_PLAN_RE.exec(ref)
+      if (!item && !row && !plan) continue
+      const file = path.join(trash, n)
+      try {
+        const raw = JSON.parse(await fs.readFile(file, 'utf8'))
+        // Moving a file there changes its ctime, not its mtime.
+        const base = { ref, file, series: root !== dir, at: (await fs.stat(file)).ctime.toISOString() }
+        if (plan) out.push({ ...base, kind: 'plan', value: migratePlan(raw, plan[1]) })
+        else if (row) {
+          if (CASE_ROWS.includes(raw?.rows) && typeof raw.row?.id === 'string') out.push({ ...base, kind: 'row', caseId: row[1], rows: raw.rows, value: raw.row })
+        } else if (item![1] === 'event-') out.push({ ...base, kind: 'event', value: migrateEvent(raw, item![2]) })
+        else if (item![1] === 'case-') out.push({ ...base, kind: 'case', value: { ...migrateCase(raw, item![2]), series: base.series || undefined } })
+        // Scenes are kept under a bare id too; only entries belong to a list.
+        else if (typeof raw?.list === 'string') out.push({ ...base, kind: 'entry', value: migrateEntry(raw, item![2]) })
+      } catch {
+        /* damaged or half-synced: left where it is */
+      }
+    }
+  }
+  return out.sort((x, y) => y.at.localeCompare(x.at) || y.ref.localeCompare(x.ref))
 }

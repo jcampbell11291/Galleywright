@@ -86,7 +86,7 @@ import { AI_APPS, configFor, type AiApp, type AiConnection, type AiOptions } fro
 import { loadFont } from './fonts'
 import { clearImages, getImage, setImage } from '../../layout/images'
 import { parseImportFile } from '../../core/import'
-import { MATTER, defaultTitle, dropRepeats, ownTitle, isPart, matterIndex, matterInfo, numbering, partEnd, partName, partsOf, setNumbered, typedNumber, type MatterKind } from '../../core/model'
+import { MATTER, defaultTitle, dropRepeats, ownTitle, staleTitle, storyEnd, isPart, matterIndex, matterInfo, numbering, partEnd, partName, partsOf, setNumbered, typedNumber, type MatterKind } from '../../core/model'
 import { markupToDoc } from '../../editor/textops'
 import { isHistoryTransaction } from 'prosemirror-history'
 import { ME, readBrk } from '../../core/track'
@@ -565,6 +565,7 @@ const SPEC: [string, Field[]][] = [
       ['opening', 'Style', 'sel', [['modern', 'Modern: large numeral, time and place'], ['classic', 'Classic: centered label, drop cap']]],
       ['sink', 'Drop from top of page, %', 'num', { min: 0, max: 60, step: 5 }],
       ['recto', 'Start chapters on a right-hand page', 'chk'],
+      ['capsTitle', 'Title, and time and place, in capitals', 'chk'],
       ['leadin', 'First line in small caps', 'chk'],
       ['chLabel', 'Chapter label (classic)', 'sel', [['words', 'Chapter One'], ['num', 'Chapter 1'], ['bare', 'One'], ['digit', '1'], ['none', 'No label']]],
       ['dropcap', 'First letter (classic)', 'sel', [['none', 'Normal'], ['2', 'Drop cap, 2 lines'], ['3', 'Drop cap, 3 lines'], ['4', 'Drop cap, 4 lines'], ['raised', 'Raised cap']]],
@@ -1107,8 +1108,11 @@ function syncSceneHead(): void {
   $('.chead').classList.toggle('partp', part)
   ct.placeholder = part ? 'Part name (optional)' : mi ? (mi.plain ? `${mi.label} (no title is printed)` : mi.label) : ch.kind === 'chapter' ? titleShown(ch) : 'Chapter title'
   ct.hidden = mi?.kind === 'title'
-  $('#mnote').hidden = !mi
-  $('#mnote').textContent = mi ? (part && !S().partPage ? PART_QUIET : MATTER_NOTE[mi.kind]) : ''
+  const num = numbers().get(ch.id)
+  const stale = staleTitle(ch, num)
+  const note = mi ? (part && !S().partPage ? PART_QUIET : MATTER_NOTE[mi.kind]) : stale ? `This is Chapter ${num} now, so the title “${stale}” isn’t shown or printed. Clear it, or untick Numbered to use it.` : ''
+  $('#mnote').hidden = !note
+  $('#mnote').textContent = note
   const si = ch.scenes.findIndex((s) => s.id === sc.id)
   $('#sname').textContent = `Scene ${si + 1} of ${ch.scenes.length}`
   $('#cno').textContent = ch.kind === 'chapter' ? String(numbers().get(ch.id)) : ''
@@ -1120,7 +1124,7 @@ function syncSceneHead(): void {
 /** Every chapter's and part's number, by id. */
 const numbers = (): Map<string, number> => numbering(P().binder, S().partRestart)
 /** A chapter's title, unless it only repeats its number. */
-const own = (ch: ChapterEntry): string => ownTitle(ch, numbers().get(ch.id))
+const own = ownTitle
 /** A chapter's title, or "Chapter 8" for a numbered one without. Never saved, so it follows the chapter's place. */
 const titleShown = (ch: ChapterEntry): string =>
   own(ch) || (ch.kind === 'chapter' ? `Chapter ${numbers().get(ch.id)}` : matterInfo(ch.matter)?.label || 'Untitled section')
@@ -2472,6 +2476,10 @@ async function deleteListNow(id: string): Promise<boolean | void> {
 }
 async function removeEntry(id: string): Promise<void> {
   await api.trashEntry(id).catch(fail('Couldn’t move the entry to trash'))
+  dropEntry(id)
+}
+/** Take an entry out of the window; its file is in the trash already. */
+function dropEntry(id: string): void {
   dirtyEntries.delete(id)
   delete data!.entries[id]
   if (curEntry === id) refHome()
@@ -2650,6 +2658,9 @@ async function deleteCaseNow(id: string): Promise<boolean | void> {
   const where = c.series ? 'It is shared with the series, so it goes from every book in the series. Its file moves to the series’ trash folder' : 'Its file moves to the book’s trash folder'
   if ((await ask(`Delete the case “${c.title}”? ${where}, and Ctrl+Z brings it back.`, 'Delete')) === null) return false
   await api.trashCase(id).catch(fail('Couldn’t move the case to trash'))
+  dropCase(id)
+}
+function dropCase(id: string): void {
   dirtyCases.delete(id)
   delete data!.cases[id]
   if (curCase === id) {
@@ -3032,15 +3043,18 @@ function addEventNow(o: Partial<TimelineEvent>): TimelineEvent | undefined {
   $<HTMLInputElement>(`#tllist [data-ev="${cssq(e.id)}"] [data-tf="title"]`)?.focus()
   return e
 }
+function dropEvent(id: string): void {
+  dirtyEvents.delete(id)
+  delete data!.events[id]
+  if (curEv === id) curEv = ''
+  renderTimelineAll()
+}
 function deleteEvent(id: string): void {
   const e = data?.events[id]
   if (!e) return
   void structural('delete timeline event', async () => {
     await api.trashEvent(id).catch(fail('Couldn’t move the event to trash'))
-    dirtyEvents.delete(id)
-    delete data!.events[id]
-    if (curEv === id) curEv = ''
-    renderTimelineAll()
+    dropEvent(id)
   }).then(() => toast(`Deleted “${e.title || 'Untitled event'}” from the timeline.`, undoStruct))
 }
 function eventChanged(e: TimelineEvent): void {
@@ -3923,6 +3937,7 @@ async function onExternal(c: ExternalChange): Promise<void> {
     if (!planFromOutside(c.value)) toast('An assistant changed a chapter plan while you were typing in it. Your version stays and is saved over it.')
     return
   }
+  if (c.kind === 'trashed') return trashedOutside(c.what, c.id)
   if (c.kind !== 'scene' && c.kind !== 'snapshot') {
     structUndo.length = 0
     structRedo.length = 0
@@ -4026,6 +4041,28 @@ async function onExternal(c: ExternalChange): Promise<void> {
       return
     }
   }
+}
+
+/** An assistant moved something to the trash. It is a step of its own in the app's undo, which brings it back. */
+async function trashedOutside(what: 'entry' | 'case' | 'event', id: string): Promise<void> {
+  const d = data!
+  const x = what === 'entry' ? d.entries[id] : what === 'case' ? d.cases[id] : d.events[id]
+  if (!x) return // deleted here
+  const name = ('name' in x ? x.name : x.title) || 'Untitled'
+  const label = { entry: 'glossary entry', case: 'case', event: 'timeline event' }[what]
+  if ((what === 'entry' ? dirtyEntries : what === 'case' ? dirtyCases : dirtyEvents).has(id))
+    return void toast(`${someone()} deleted the ${label} “${name}” while you were editing it; your version stays.`)
+  await structural(`delete ${label}`, () => {
+    if (what === 'case') dropCase(id)
+    else if (what === 'event') dropEvent(id)
+    else {
+      dropEntry(id)
+      refreshMatcher()
+      renderGlossary()
+    }
+    renderRef()
+  })
+  toast(`${someone()} moved the ${label} “${name}” to the trash.`, undoStruct)
 }
 
 /* ---------- saving ---------- */
@@ -4307,8 +4344,7 @@ async function importDraft(): Promise<void> {
       dirtyScenes.add(s.id)
     }
     // Before any back matter (acknowledgments, about the author…) at the end.
-    let at = P().binder.length
-    while (at > 0 && matterInfo(P().binder[at - 1].matter)?.side === 'back') at--
+    const at = storyEnd(P().binder)
     P().binder.splice(at, 0, ...chapters)
     dropRepeats(P().binder, S().partRestart, chapters)
     afterBinderChange()

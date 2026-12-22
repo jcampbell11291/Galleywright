@@ -72,6 +72,8 @@ export type ExternalChange =
   | { kind: 'case'; id: string; value: CaseFile }
   | { kind: 'event'; id: string; value: TimelineEvent }
   | { kind: 'snapshot'; id: string; value?: undefined }
+  /** An entry, case or timeline event was moved to the trash folder. */
+  | { kind: 'trashed'; id: string; what: 'entry' | 'case' | 'event' }
   /** A chapter's plan, or the book's (planning/<id>.json). */
   | { kind: 'plan'; id: string; value: PlanDoc }
   /** series.json changed: its plot, books or shared lists (`lists`: the shared lists now). */

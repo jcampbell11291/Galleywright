@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { chapterRefs, newChapter, newProject, newScene, ownTitle, setNumbered, typedNumber, type ChapterEntry, type MatterKind, type ProjectData } from '../../src/core/model'
+import { chapterRefs, newChapter, newProject, newScene, ownTitle, setNumbered, staleTitle, storyEnd, typedNumber, type ChapterEntry, type MatterKind, type ProjectData } from '../../src/core/model'
 import { markupToDoc } from '../../src/editor/textops'
 import { createProjectFolder, readProjectFolder, writeProject } from '../../src/main/store'
 import * as B from '../../src/mcp/book'
@@ -217,10 +217,14 @@ describe('titles that repeat the label', () => {
     const o = await B.outline()
     expect(o).toMatch(/## B1\. Acknowledgments · /)
     expect(o).toMatch(/## B2\. About the author · /)
-    // Titled by hand to match its place, it shows once; moved, the title no longer matches and shows.
-    expect(ownTitle({ title: 'Chapter Four', kind: 'chapter' }, 4)).toBe('')
-    expect(ownTitle({ title: 'Chapter Four', kind: 'chapter' }, 5)).toBe('Chapter Four')
-    expect(ownTitle({ title: 'Chapter 4', kind: 'unnumbered' }, undefined)).toBe('Chapter 4')
+    // Titled by hand to match its place, it shows once; moved, it goes by its new place, and the writer is told.
+    const four = { title: 'Chapter Four', kind: 'chapter' } as const
+    expect([ownTitle(four), staleTitle(four, 4), staleTitle(four, 5)]).toEqual(['', '', 'Chapter Four'])
+    for (const title of ['Chapter 4: The tape', 'Chapter 4 The tape', 'Chapter and verse', 'Chapter 1972', 'Four', '1984']) expect(ownTitle({ title, kind: 'chapter' })).toBe(title)
+    expect(ownTitle({ title: 'Chapter 4', kind: 'unnumbered' })).toBe('Chapter 4')
+    expect(await B.updateChapter({ chapter: '3', title: 'Chapter 4' })).toContain('of Chapter 3 [3]. Its title “Chapter 4” is only a number')
+    expect((await readProjectFolder(dir)).project.binder[2].title).toBe('Chapter 4')
+    expect(await B.outline()).toMatch(/## 3\. Chapter 3 · /)
   })
   it('counts a part and draws the plot grid the same way, back matter or not', async () => {
     await make(false, (d) => void d.project.binder.splice(4))
@@ -235,5 +239,29 @@ describe('titles that repeat the label', () => {
     const g = await B.plotGrid({})
     expect(g.indexOf('[2.4]')).toBeLessThan(g.indexOf('## Not in a part'))
     expect(g.indexOf('## Not in a part')).toBeLessThan(g.indexOf('[3.1]'))
+  })
+})
+
+describe('the end of the story', () => {
+  const end = (...b: ChapterEntry[]): number => storyEnd(b)
+  it('is before the back matter, wherever the back matter is', () => {
+    const [c, ack, about, ded] = [ch('A'), ch('', { matter: 'acknowledgments' }), ch('', { matter: 'about' }), ch('', { matter: 'dedication' })]
+    expect(end(ded, c, ack, about)).toBe(2)
+    expect(end(c, ack, ch('B'), ch('C'))).toBe(1)
+    expect(end(c, ch('B'))).toBe(2)
+    // An also-by page at the front isn't the end.
+    expect(end(ch('', { matter: 'alsoby' }), c)).toBe(2)
+    expect(end(ded, ack)).toBe(1)
+    expect(end()).toBe(0)
+  })
+  it('takes new chapters and parts even in a book with chapters after its back matter', async () => {
+    await make(false, (d) => void d.project.binder.splice(3))
+    await B.addMatter({ kind: 'acknowledgments' })
+    const p = (await readProjectFolder(dir)).project
+    p.binder.push(...p.binder.splice(2, 1))
+    await writeProject(dir, p)
+    await B.addPart({ title: 'Two' })
+    await B.createChapter({ title: 'New' })
+    expect((await readProjectFolder(dir)).project.binder.map((c) => c.matter || c.title)).toEqual(['', '', 'part', 'New', 'acknowledgments', ''])
   })
 })

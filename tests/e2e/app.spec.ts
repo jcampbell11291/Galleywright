@@ -75,12 +75,29 @@ test('splits a scene at the cursor into a second file', async () => {
 test('imports a v1 book as a new .galley book', async () => {
   await T('importDraft')
   await expect(page.locator('#ctitle')).toHaveValue('Bad Debts')
+  // Shown as typed, as in the sidebar.
+  await expect(page.locator('#ctitle')).toHaveCSS('text-transform', 'none')
+  await expect(page.locator('#cslug')).toHaveCSS('font-variant-caps', 'normal')
   const book = path.join(dir, 'The Ledger of Harrow City.galley')
   const proj = JSON.parse(readFileSync(path.join(book, 'project.json'), 'utf8'))
   expect(proj.binder.map((c: { title: string }) => c.title)).toEqual(['Bad Debts', 'The Bridge Toll'])
   expect(proj.binder[0].scenes.length).toBe(2)
   await T('render')
   expect(await T('pages')).toBeGreaterThanOrEqual(3)
+  const printed = page.locator('#pages .opener .ct').first()
+  await expect(printed).toHaveCSS('text-transform', 'none')
+  const slug = page.locator('#pages .opener .slug').first()
+  if (await slug.count()) await expect(slug).toHaveCSS('font-variant-caps', 'normal')
+  // Book setup can put the capitals back on the page, not in the title box.
+  const caps = (on: boolean) => page.evaluate((v) => {
+    const b = document.querySelector<HTMLInputElement>('#s-capsTitle')!
+    if (b.checked !== v) b.click()
+  }, on)
+  await caps(true)
+  await expect(printed).toHaveCSS('text-transform', 'uppercase')
+  await expect(page.locator('#ctitle')).toHaveCSS('text-transform', 'none')
+  await caps(false)
+  await expect(printed).toHaveCSS('text-transform', 'none')
   await page.mouse.move(500, 300)
   await page.mouse.move(520, 330)
   await page.screenshot({ path: path.join(dir, 'app.png') })
@@ -467,6 +484,33 @@ test('story timeline: events in story order, linked to scenes, cases and charact
   // Claude adds one through the MCP server: it shows up.
   await B.createEvent({ title: 'Claude’s event', date: '2026-03-02', scenes: ['1.1'] })
   await expect(page.locator('#tllist .tevh .tt')).toHaveText(['Ashgrove signs the debt', 'Claude’s event', 'Nell finds the ledger'], { timeout: 10000 })
+  // It moves things to the trash: they leave the window too, no save brings
+  // them back, and Ctrl+Z or restoring does, links and all.
+  await B.moveToTrash({ kind: 'event', item: 'Claude’s event' })
+  await expect(page.locator('#tllist .tev')).toHaveCount(2, { timeout: 10000 })
+  await page.click('#toastu')
+  await expect(page.locator('#tllist .tev')).toHaveCount(3)
+  await T('saveNow')
+  // One being edited at that moment stays, with what was typed.
+  await page.locator('#tllist .tevh', { hasText: 'Claude’s event' }).click()
+  const evId = (Object.values((await state()).data.events) as any[]).find((e) => e.title === 'Claude’s event').id
+  await page.locator('#tllist .tev.open [data-tf="title"]').fill('Claude’s event, retold')
+  await B.moveToTrash({ kind: 'event', item: evId })
+  await expect.poll(() => existsSync(path.join(BOOK(), 'research', 'timeline', evId + '.json')), { timeout: 10000 }).toBe(true)
+  await expect(page.locator('#tllist .tevh', { hasText: 'retold' })).toHaveCount(1)
+  await page.locator('#tllist .tev.open [data-tf="title"]').fill('Claude’s event')
+  await page.locator('#tllist .tev.open [data-tclose]').click()
+  await T('saveNow')
+  await B.moveToTrash({ kind: 'case', item: 'The Ashgrove debt' })
+  await expect.poll(async () => Object.values((await state()).data.cases).some((c: any) => c.title === 'The Ashgrove debt'), { timeout: 10000 }).toBe(false)
+  await B.moveToTrash({ kind: 'entry', item: 'Nell' })
+  await expect.poll(async () => Object.values((await state()).data.entries).some((e: any) => e.name === 'Nell'), { timeout: 10000 }).toBe(false)
+  await T('saveNow')
+  expect(existsSync(path.join(BOOK(), 'research', 'cases', nell.cases[0] + '.json'))).toBe(false)
+  await B.restoreFromTrash({ item: 'The Ashgrove debt' })
+  await B.restoreFromTrash({ item: 'Nell' })
+  await expect.poll(async () => { const d = (await state()).data; return !!d.cases[nell.cases[0]] && !!d.entries[nell.entries[0]] }, { timeout: 10000 }).toBe(true)
+  await expect(page.locator('#tllist .tev', { hasText: 'Nell finds the ledger' })).toContainText('The Ashgrove debt')
   // Delete, then Ctrl+Z brings it back.
   await page.locator('#tllist .tevh', { hasText: 'Ashgrove signs the debt' }).click()
   await page.locator('#tllist .tev.open [data-tdel]').click()

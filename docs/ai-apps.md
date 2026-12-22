@@ -5,7 +5,8 @@ local MCP servers can use them, not just Claude Desktop. The tools are the
 same everywhere: read and search the manuscript, add margin comments, edit or
 add scenes and chapters, and keep the glossary and case files up to date.
 Every scene an assistant changes gets a snapshot of the earlier text first,
-and nothing is ever deleted.
+and nothing is deleted for good: planning items an assistant removes go to the
+book's trash folder, and it can put them back.
 
 The quickest way is in the app: **Book → Connect other AI apps…** (or the
 button of the same name in the File panel). Pick your app and Galleywright

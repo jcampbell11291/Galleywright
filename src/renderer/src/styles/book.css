@@ -21,12 +21,16 @@
 .opener.classic{text-align:center}
 .opener.classic .cn{font-variant:small-caps;letter-spacing:.14em;margin-bottom:calc(var(--lh) * .6)}
 .opener.classic .ct{font-size:1.75em;line-height:1.15}
-.opener.classic .slug{margin-top:calc(var(--lh) * .5);font-size:.87em;font-variant:all-small-caps;letter-spacing:.14em}
+.opener.classic .slug{margin-top:calc(var(--lh) * .5);font-size:.87em}
 .opener.modern{text-align:left}
 .opener.modern .num{font-size:7.5em;line-height:1;font-weight:400}
 .opener.modern .rule{width:3.2em;height:1px;background:currentColor;margin:1.33em 0 1.2em}
-.opener.modern .ct{font-size:1.2em;line-height:1.3;letter-spacing:.24em;text-transform:uppercase;font-weight:500}
-.opener.modern .slug{margin-top:.67em;font-size:.87em;line-height:1.4;font-variant:all-small-caps;letter-spacing:.14em;color:#3a3631}
+.opener.modern .ct{font-size:1.2em;line-height:1.3;letter-spacing:.02em;font-weight:500}
+.opener.modern .slug{margin-top:.67em;font-size:.87em;line-height:1.4;color:#3a3631}
+/* Titles are set as typed unless the book asks for capitals. */
+.tcaps .opener .ct{text-transform:uppercase;letter-spacing:.14em}
+.tcaps .opener.modern .ct{letter-spacing:.24em}
+.tcaps .opener .slug{font-variant:all-small-caps;letter-spacing:.14em}
 .opener.modern + p.epi,.opener.modern + p.epi + p.attr{margin-left:0}
 
 .flow p.dc::first-letter{-webkit-initial-letter:var(--dcn);initial-letter:var(--dcn);margin-inline-end:.07em;font-weight:400}

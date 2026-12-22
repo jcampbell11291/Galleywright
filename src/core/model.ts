@@ -38,6 +38,8 @@ export interface BookSettings {
   recto: boolean
   dropcap: 'none' | '2' | '3' | '4' | 'raised'
   leadin: boolean
+  /** Chapter titles, and the time and place under them, in capitals. Off: as typed. */
+  capsTitle: boolean
   orn: string
   headVerso: HeadSource
   headRecto: HeadSource
@@ -196,6 +198,22 @@ export function partEnd(binder: ChapterEntry[], at: number): number {
   while (i < binder.length && !isPart(binder[i]) && matterInfo(binder[i].matter)?.side !== 'back') i++
   return i
 }
+/**
+ * Where the story ends and the back matter starts: where new chapters go. Chapters
+ * that already sit after the back matter don't draw new ones there. Only back matter
+ * after a chapter counts, since some books put an also-by page at the front.
+ */
+export function storyEnd(binder: ChapterEntry[]): number {
+  const first = binder.findIndex((c) => !c.matter)
+  const back = (c: ChapterEntry): boolean => matterInfo(c.matter)?.side === 'back'
+  if (first >= 0) {
+    const i = binder.findIndex((c, i) => i > first && back(c))
+    return i < 0 ? binder.length : i
+  }
+  let i = binder.length
+  while (i > 0 && back(binder[i - 1])) i--
+  return i
+}
 /** Each numbered chapter's number, and each part's, by id. */
 export function numbering(binder: ChapterEntry[], restart = false): Map<string, number> {
   const out = new Map<string, number>()
@@ -225,19 +243,25 @@ export function typedNumber(title: string): { n: number; rest: string } | null {
   return null
 }
 /**
- * A chapter's title to show beside its number `n`: '' where the title is only that
- * number again ("Chapter 4" on Chapter 4), which would print twice. "Chapter 4: The
- * tape" is a title, and stays whole.
+ * A chapter's title to show beside its number: '' where a numbered chapter's title is
+ * only a chapter number. That is its own number again, which would print twice, or the
+ * one it had before it moved ("Chapter 4" on what is now Chapter 3). The saved title
+ * stays, and staleTitle says when it differs. "Chapter 4: The tape" is a title, and
+ * stays whole.
  */
-export function ownTitle(ch: Pick<ChapterEntry, 'title' | 'kind'>, n: number | undefined): string {
+export function ownTitle(ch: Pick<ChapterEntry, 'title' | 'kind'>): string {
   const t = ch.title.trim()
-  const typed = ch.kind === 'chapter' && n ? typedNumber(t) : null
-  return typed && typed.n === n && !typed.rest ? '' : t
+  const typed = ch.kind === 'chapter' ? typedNumber(t) : null
+  return typed && !typed.rest ? '' : t
 }
-/** Clear new chapters' titles that only repeat their number, so the number follows the chapter when it moves. */
+/** A numbered chapter's title that is only a number other than its own `n`, so the writer can be told it isn't shown; '' otherwise. */
+export function staleTitle(ch: Pick<ChapterEntry, 'title' | 'kind'>, n: number | undefined): string {
+  return !ownTitle(ch) && ch.title.trim() && typedNumber(ch.title)?.n !== n ? ch.title.trim() : ''
+}
+/** Clear new chapters' titles that only repeat their number. One with another number is the writer's to sort out, so it is kept. */
 export function dropRepeats(binder: ChapterEntry[], restart: boolean, fresh: ChapterEntry[]): void {
   const nums = numbering(binder, restart)
-  for (const c of fresh) c.title = ownTitle(c, nums.get(c.id))
+  for (const c of fresh) if (!staleTitle(c, nums.get(c.id))) c.title = ownTitle(c)
 }
 /** Give a chapter a number, or take it away. A number typed in its title goes, or it would print twice. */
 export function setNumbered(ch: ChapterEntry, on: boolean): void {
@@ -685,6 +709,7 @@ export const DEFAULT_SETTINGS: BookSettings = {
   recto: false,
   dropcap: 'none',
   leadin: true,
+  capsTitle: false,
   orn: '❦',
   headVerso: 'author',
   headRecto: 'chapter',
@@ -783,6 +808,7 @@ const SETTING_RULES: Record<keyof BookSettings, Check> = {
   recto: { bool: true },
   dropcap: { one: ['none', '2', '3', '4', 'raised'] },
   leadin: { bool: true },
+  capsTitle: { bool: true },
   orn: { one: ORNAMENTS },
   headVerso: { one: HEADS },
   headRecto: { one: HEADS },
