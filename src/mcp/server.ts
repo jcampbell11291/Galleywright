@@ -18,7 +18,7 @@ const INSTRUCTIONS = `Galleywright is the author's book-writing app. These tools
 - Start with get_outline. Chapters are numbered by position in the outline; scenes are referred to as "chapter.scene", e.g. "3.2". Prologues and other unnumbered sections count as positions too, so use the [x.y] references the outline shows.
 - Scene text uses light markup: blank lines between paragraphs, *italic*, **bold**, "## " headings, "> " block quotes, [epigraph], [source], [page break], [center], and paragraph tags [verse], [letter], [bullet], [numbered], [text in] (a text message received) and [text out] (one sent). A line like "[image 01J….png 60%] Caption" is a picture the writer placed: keep it as it is when you rewrite a scene. [^Words of the note] right after a word is a footnote or endnote (plain text; write a ] inside it as \\]): keep notes when you rewrite, and add one only when the writer asks. Write a literal asterisk as \\*.
 - Prefer margin comments (add_comment) for suggestions, notes and continuity problems. Change the author's text only when they ask you to.
-- For small edits use replace_in_scene; use write_scene only to rewrite a whole scene. Every scene you change gets a snapshot of the earlier text first, which the author can compare and restore in the app.
+- For small edits use replace_in_scene; use write_scene only to rewrite a whole scene. Before your first edit to a scene, a snapshot of its text is saved, which the author can compare and restore in the app. Edits that follow within 30 minutes share it, unless the author changed the text in between.
 - The app saves about a second after the author types, so very recent typing may not be in the files yet.
 - Planning lives apart from the manuscript text: chapter and whole-book plans (read_plan, write_plan), each scene's synopsis, point of view, status and label (update_scene_info, create_label), the plot grid of scenes against plotlines (read_plot_grid, create_plotline, update_scene_info), and planned chapters and scenes made without text (create_chapter, create_scene). Reorder with move_chapter and move_scene, then run get_outline again, since references follow positions.
 - Also here: chapter headings and running heads (update_chapter), front and back matter (add_front_back_matter), parts that group chapters (add_part; they count as positions in the outline too), writing goals and progress (get_goals, read only), the story timeline (list_timeline), and for a book in a series its shared plot and threads (read_series, update_series).
@@ -75,7 +75,7 @@ export function makeServer(): McpServer {
     'replace_in_scene',
     {
       title: 'Edit words in a scene',
-      description: 'Replace an exact passage (within one paragraph) with new words. Fails if the passage is not found or appears more than once (unless all is true). Takes a snapshot first.',
+      description: 'Replace an exact passage (within one paragraph) with new words. Fails if the passage is not found or appears more than once (unless all is true). Takes a snapshot before the first of a run of edits.',
       inputSchema: { scene: sceneRef, find: z.string().describe('Exact text to replace, as read_scene shows it.'), replace: z.string().describe('New text. May use inline markup; no blank lines.'), all: z.boolean().optional(), book },
       annotations: WR
     },
@@ -86,7 +86,7 @@ export function makeServer(): McpServer {
     'write_scene',
     {
       title: 'Rewrite a scene',
-      description: 'Replace a whole scene’s text with new markup text. Takes a snapshot first. Margin comments stay on their words; your own are dropped if their words are gone, the writer’s are kept.',
+      description: 'Replace a whole scene’s text with new markup text. Takes a snapshot before the first of a run of edits. Margin comments stay on their words; your own are dropped if their words are gone, the writer’s are kept.',
       inputSchema: { scene: sceneRef, text: z.string(), title: z.string().optional().describe('Scene title (shown only in the sidebar).'), book },
       annotations: { ...WR, destructiveHint: true }
     },
@@ -313,7 +313,7 @@ export function makeServer(): McpServer {
     'list_timeline',
     {
       title: 'Story timeline',
-      description: 'Events in the order they happen in the story (not reading order), with their scenes, cases and glossary entries. Use it to check continuity: alibis, travel times, what a character could know when.',
+      description: 'Events in the order they happen in the story (not reading order), then the events that have no date in a list of their own, with their scenes, cases and glossary entries. Use it to check continuity: alibis, travel times, what a character could know when.',
       inputSchema: { case: z.string().optional().describe('Only events of this case.'), entry: z.string().optional().describe('Only events involving this glossary entry.'), book },
       annotations: RO
     },
