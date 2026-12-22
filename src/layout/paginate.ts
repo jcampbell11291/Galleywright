@@ -272,8 +272,8 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
       const m = matterInfo(b.dataset.matter as MatterKind)
       matter = undefined
       if (pg.flow.childElementCount) newPage()
-      // A title page is always a right-hand page.
-      if ((S.recto || m?.kind === 'title') && pg.n % 2 === 0) {
+      // A title page, or a part's page, is always a right-hand page.
+      if ((S.recto || m?.kind === 'title' || m?.kind === 'part') && pg.n % 2 === 0) {
         pg.blank = true
         newPage()
       }
@@ -293,6 +293,19 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
         ta.className = 'ta'
         ta.textContent = (b.dataset.author || '').trim()
         t.append(tt, ta)
+        pg.flow.append(t)
+      }
+      if (m?.kind === 'part') {
+        const t = document.createElement('div')
+        t.className = 'partpage'
+        t.dataset.i = String(i)
+        for (const [cls, text] of [['pn', b.dataset.label], ['pt', b.textContent]] as const) {
+          if (!(text || '').trim()) continue
+          const d = document.createElement('div')
+          d.className = cls
+          d.textContent = text!.trim()
+          t.append(d)
+        }
         pg.flow.append(t)
       }
       if (m?.plain) {

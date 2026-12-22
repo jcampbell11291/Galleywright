@@ -10,8 +10,12 @@ import vm from 'node:vm'
 import { BOOK_PLAN, newPlan, planWords, type PlanDoc } from '../core/planning'
 import { readPlans, writeAtomic, writePlan } from '../main/store'
 import {
+  isPart,
   matterInfo,
   matterIndex,
+  numbering,
+  partEnd,
+  partName,
   MATTER,
   LABEL_COLORS,
   newThread,
@@ -184,11 +188,8 @@ const refOf = (b: ChapterEntry[], sid: string): string => {
 }
 
 function chapterName(d: ProjectData, ch: ChapterEntry): string {
-  let n = 0
-  for (const c of d.project.binder) {
-    if (c.kind === 'chapter') n++
-    if (c === ch) break
-  }
+  const n = numbering(d.project.binder, d.project.settings.partRestart).get(ch.id) ?? 0
+  if (isPart(ch)) return partName(n, ch.title, 'num')
   const label = ch.kind === 'chapter' ? chapterLabel(n, 'num') : matterInfo(ch.matter)?.label ?? 'Unnumbered section'
   return ch.title.trim() ? `${label}: ${ch.title.trim()}` : label
 }
@@ -432,9 +433,12 @@ export async function updateSceneInfo(a: { scene: string; synopsis?: string; pov
   return `Updated the planning details of scene ${refOf(d.project.binder, scene.id)}.`
 }
 
+const NOT_IN_PART = 'That is a part’s page, which takes no scenes. Use one of the chapters after it.'
+
 export async function createScene(a: { chapter: string; text?: string; title?: string; after?: number; book?: string }): Promise<string> {
   const d = await load(a.book)
   const ch = findChapter(d, a.chapter)
+  if (isPart(ch)) throw new Error(NOT_IN_PART)
   const s = newScene(a.title || '', a.text ? markupToDoc(a.text) : undefined)
   // A scene added with no text is planned, not written.
   if (!a.text?.trim()) s.status = 'outline'
@@ -851,6 +855,23 @@ export async function addMatter(a: { kind: string; text?: string; title?: string
   return `Added the ${mi.label.toLowerCase()} as section ${at + 1} (scene ${at + 1}.1, id ${s.id})${a.text?.trim() || !text ? '' : ', with starter text to replace'}. Chapter references after it have moved up by one.`
 }
 
+/** Start a part ("Part Two: The Body") before a chapter. The chapters after it, up to the next part, belong to it. */
+export async function addPart(a: { before: string; title?: string; text?: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const b = d.project.binder
+  const at = b.indexOf(findChapter(d, a.before))
+  const s = newScene('', a.text?.trim() ? markupToDoc(a.text) : undefined)
+  await writeScene(d.dir, s)
+  const ch = newChapter(a.title?.trim() || '', [s])
+  ch.kind = 'unnumbered'
+  ch.matter = 'part'
+  b.splice(at, 0, ch)
+  d.project.updated = now()
+  await writeProject(d.dir, d.project)
+  const n = partEnd(b, at) - at - 1
+  return `Added ${chapterName(d, ch)} at position ${at + 1}, with ${n} chapter${n === 1 ? '' : 's'} in it. Positions after it have moved up by one: run get_outline again.`
+}
+
 /** Move a chapter (or front or back matter) to another place in the book. */
 export async function moveChapter(a: { chapter: string; after: number; book?: string }): Promise<string> {
   const d = await load(a.book)
@@ -869,6 +890,8 @@ export async function moveScene(a: { scene: string; chapter?: string; after?: nu
   const d = await load(a.book)
   const { ch, scene, index } = findScene(d, a.scene)
   const to = a.chapter ? findChapter(d, a.chapter) : ch
+  if (to !== ch && isPart(to)) throw new Error(NOT_IN_PART)
+  if (isPart(ch)) throw new Error('That is the text on a part’s page. It stays with the part.')
   ch.scenes.splice(index, 1)
   const at = typeof a.after === 'number' ? Math.max(0, Math.min(to.scenes.length, Math.trunc(a.after))) : to.scenes.length
   to.scenes.splice(at, 0, { id: scene.id })

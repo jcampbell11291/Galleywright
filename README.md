@@ -42,6 +42,18 @@ anyway**.
   .docx, and is the ebook's own contents in EPUB. Title, copyright,
   dedication and epigraph pages carry no running head or page number. The
   standard manuscript leaves all of it out.
+- **Parts** (sidebar → "+ Part", optional): group chapters under named parts,
+  such as "Part One: The Body". A part starts at the open chapter and holds
+  the chapters after it, up to the next part or the back matter. Fold a part
+  in the sidebar, or drag it to move it with its chapters; removing it leaves
+  its chapters in the book. Each part prints a right-hand page of its own with
+  its number and name (type below it for a quotation), and is listed in the
+  contents with its chapters set in under it; ebooks nest them the same way.
+  Book setup → Parts of the book turns the pages off, so parts only organize
+  the sidebar and the plan, and picks "Part One", "Part I", "Part 1" or no
+  number, and whether chapter numbers start again in each part. The File panel
+  can export one part. Headings like "Part Two" in a draft you import become
+  parts when a chapter follows them.
 - **Footnotes and endnotes**: *Note* in the toolbar (Ctrl+Alt+F) puts a
   numbered mark at the cursor and opens a bar to type the note. Book setup →
   Notes prints them at the foot of the page, at the end of each chapter, or in a

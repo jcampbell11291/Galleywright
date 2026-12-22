@@ -21,7 +21,7 @@ const INSTRUCTIONS = `Galleywright is the author's book-writing app. These tools
 - For small edits use replace_in_scene; use write_scene only to rewrite a whole scene. Every scene you change gets a snapshot of the earlier text first, which the author can compare and restore in the app.
 - The app saves about a second after the author types, so very recent typing may not be in the files yet.
 - Planning lives apart from the manuscript text: chapter and whole-book plans (read_plan, write_plan), each scene's synopsis, point of view, status and label (update_scene_info, create_label), and planned chapters and scenes made without text (create_chapter, create_scene). Reorder with move_chapter and move_scene, then run get_outline again, since references follow positions.
-- Also here: chapter headings and running heads (update_chapter), front and back matter (add_front_back_matter), writing goals and progress (get_goals, read only), the story timeline (list_timeline), and for a book in a series its shared plot and threads (read_series, update_series).
+- Also here: chapter headings and running heads (update_chapter), front and back matter (add_front_back_matter), parts that group chapters (add_part; they count as positions in the outline too), writing goals and progress (get_goals, read only), the story timeline (list_timeline), and for a book in a series its shared plot and threads (read_series, update_series).
 - Nothing here deletes anything.`
 
 const book = z.string().optional().describe('Book title or folder. Leave out for the book the author opened most recently.')
@@ -169,10 +169,20 @@ export function makeServer(): McpServer {
     run(B.addMatter)
   )
   s.registerTool(
+    'add_part',
+    {
+      title: 'Start a part of the book',
+      description: 'Group chapters under a named part, such as "Part Two: The Body". The part starts before the chapter you give and holds every chapter after it, up to the next part or the back matter. Its number is worked out for you, so leave "Part Two" out of the title. Rename a part with update_chapter. Positions of later chapters move by one.',
+      inputSchema: { before: chapterRef, title: z.string().optional().describe('The part’s name, e.g. "The Body". Optional.'), text: z.string().optional().describe('What the part’s page says under its name, such as a quotation. Usually left out.'), book },
+      annotations: WR
+    },
+    run(B.addPart)
+  )
+  s.registerTool(
     'move_chapter',
     {
       title: 'Move a chapter',
-      description: 'Move a chapter (or front or back matter) to another place in the book. Chapter numbers and scene references change: run get_outline again afterwards.',
+      description: 'Move a chapter (or front or back matter) to another place in the book. Moving a part moves only where it starts, not its chapters. Chapter numbers and scene references change: run get_outline again afterwards.',
       inputSchema: { chapter: chapterRef, after: z.number().int().describe('Put it after this many of the other sections (0 = first).'), book },
       annotations: WR
     },

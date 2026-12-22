@@ -83,11 +83,14 @@ interface Chapter {
   unlisted?: boolean
   /** Front or back matter kind, for styling. */
   matter?: MatterKind
+  /** 1 for a chapter listed under its part. */
+  level: number
   /** The chapter's notes, as XHTML asides. */
   notes?: string[]
 }
 
 const EPUB_TYPE: Partial<Record<MatterKind, string>> = {
+  part: 'part',
   title: 'titlepage',
   copyright: 'copyright-page',
   dedication: 'dedication',
@@ -116,7 +119,7 @@ export function epubChapters(blocks: HTMLElement[], S: BookSettings, used: Set<s
   let skip = false
   const need = (): Chapter => {
     if (!ch) {
-      ch = { toc: '', body: [], type: 'chapter' }
+      ch = { toc: '', body: [], type: 'chapter', level: 0 }
       chapters.push(ch)
     }
     return ch
@@ -146,16 +149,22 @@ export function epubChapters(blocks: HTMLElement[], S: BookSettings, used: Set<s
         continue
       }
       ch = {
-        toc: m?.kind === 'title' ? 'Title page' : m?.plain ? m.label : [num ? `Chapter ${num}` : '', title].filter(Boolean).join(': ') || b.dataset.head || '',
+        toc: m?.kind === 'part' ? [b.dataset.label, title].filter(Boolean).join(': ') : m?.kind === 'title' ? 'Title page' : m?.plain ? m.label : [num ? `Chapter ${num}` : '', title].filter(Boolean).join(': ') || b.dataset.head || '',
         body: [],
         type: (m && EPUB_TYPE[m.kind]) || 'chapter',
         front: m?.side === 'front',
         unlisted: !!m && !m.listed,
-        matter: m?.kind
+        matter: m?.kind,
+        level: +(b.dataset.level || 0)
       }
       chapters.push(ch)
       if (m?.kind === 'title') {
         ch.body.push(`<section class="titlepage"><h1>${xml(title)}</h1>${(b.dataset.author || '').trim() ? `<p class="author">${xml((b.dataset.author || '').trim())}</p>` : ''}</section>`)
+        continue
+      }
+      if (m?.kind === 'part') {
+        const l = b.dataset.label
+        ch.body.push(`<h1 class="part">${l ? `<span class="pn">${xml(l)}</span>` : ''}${l && title ? '<br/>' : ''}${xml(title)}</h1>`)
         continue
       }
       if (m?.plain) continue
@@ -275,6 +284,10 @@ p.lead::first-line{font-variant:small-caps;letter-spacing:0.05em}
 .al-l{text-align:left;text-indent:0}
 .al-c{text-align:center;text-indent:0}
 .al-r{text-align:right;text-indent:0}
+section.m-part{text-align:center;margin-top:30%}
+section.m-part p{text-indent:0}
+h1.part{font-weight:normal;font-size:1.8em;line-height:1.3;margin:0 0 1.5em}
+h1.part .pn{font-size:0.6em;font-variant:small-caps;letter-spacing:0.14em}
 section.titlepage{text-align:center;margin-top:30%}
 section.titlepage p.author{text-indent:0;text-align:center;font-variant:small-caps;letter-spacing:0.1em}
 section.m-title p{text-indent:0;text-align:center}
@@ -299,8 +312,27 @@ section.notes h2{font-style:normal;font-variant:small-caps;letter-spacing:0.04em
 section.notes p{text-indent:0;margin:0 0 0.4em;text-align:left}
 nav ol{list-style:none;padding-left:0}
 nav li{margin:0.4em 0}
+nav ol ol{padding-left:1.4em}
 nav a{text-decoration:none}
 `
+}
+
+/**
+ * The contents as nested lists: a chapter with a level goes under the last
+ * entry above that level. A chapter whose part isn't in this export stays at the top.
+ */
+function nest<T extends { level: number }>(list: T[], item: (x: T, i: number, inner: string) => string): string {
+  const build = (from: number, to: number, base: number): string => {
+    let out = ''
+    for (let i = from; i < to; ) {
+      let j = i + 1
+      while (j < to && list[j].level > base && list[j].level > list[i].level) j++
+      out += item(list[i], i, j > i + 1 ? build(i + 1, j, base + 1) : '')
+      i = j
+    }
+    return out
+  }
+  return build(0, list.length, 0)
 }
 
 export async function buildEpub({ blocks, settings: S, title, author, id, lang = 'en', modified = new Date(), cover }: EpubInput): Promise<Uint8Array> {
@@ -342,15 +374,13 @@ export async function buildEpub({ blocks, settings: S, title, author, id, lang =
     page(
       'Contents',
       L,
-      `<nav epub:type="toc" id="toc"><h1>Contents</h1><ol>${listed.map((f, i) => `<li><a href="${f.href}">${xml(tocName(f, i))}</a></li>`).join('')}</ol></nav>` +
+      `<nav epub:type="toc" id="toc"><h1>Contents</h1><ol>${nest(listed, (f, i, inner) => `<li><a href="${f.href}">${xml(tocName(f, i))}</a>${inner && `<ol>${inner}</ol>`}</li>`)}</ol></nav>` +
         `<nav epub:type="landmarks" hidden=""><ol>${coverPic ? '<li><a epub:type="cover" href="text/cover.xhtml">Cover</a></li>' : ''}<li><a epub:type="titlepage" href="${titleHref}">Title page</a></li><li><a epub:type="toc" href="nav.xhtml#toc">Contents</a></li>${body ? `<li><a epub:type="bodymatter" href="${body.href}">Start</a></li>` : ''}</ol></nav>`
     ).replace('href="../styles/book.css"', 'href="styles/book.css"')
   )
   put(
     'OEBPS/toc.ncx',
-    `<?xml version="1.0" encoding="UTF-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="${xml(uid)}"/><meta name="dtb:depth" content="1"/><meta name="dtb:totalPageCount" content="0"/><meta name="dtb:maxPageNumber" content="0"/></head><docTitle><text>${xml(T)}</text></docTitle><navMap><navPoint id="np0" playOrder="1"><navLabel><text>Title page</text></navLabel><content src="${titleHref}"/></navPoint>${listed
-      .map((f, i) => `<navPoint id="np${i + 1}" playOrder="${i + 2}"><navLabel><text>${xml(tocName(f, i))}</text></navLabel><content src="${f.href}"/></navPoint>`)
-      .join('')}</navMap></ncx>`
+    `<?xml version="1.0" encoding="UTF-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="${xml(uid)}"/><meta name="dtb:depth" content="${Math.max(0, ...listed.map((f) => f.level)) + 1}"/><meta name="dtb:totalPageCount" content="0"/><meta name="dtb:maxPageNumber" content="0"/></head><docTitle><text>${xml(T)}</text></docTitle><navMap><navPoint id="np0" playOrder="1"><navLabel><text>Title page</text></navLabel><content src="${titleHref}"/></navPoint>${nest(listed, (f, i, inner) => `<navPoint id="np${i + 1}" playOrder="${i + 2}"><navLabel><text>${xml(tocName(f, i))}</text></navLabel><content src="${f.href}"/>${inner}</navPoint>`)}</navMap></ncx>`
   )
   // The contents page goes after the front matter, where a printed book has it.
   const spine = files.map((f) => f.id)

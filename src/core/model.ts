@@ -49,6 +49,12 @@ export interface BookSettings {
   swear: number
   /** Where notes print: at the foot of the page, at the end of each chapter, or at the end of the book. */
   notes: 'foot' | 'chapter' | 'book'
+  /** Print a page for each part of the book. Off: parts only organize the sidebar and the plan. */
+  partPage: boolean
+  /** What a part is called before its own name: Part One, Part I, Part 1 or nothing. */
+  partLabel: 'words' | 'roman' | 'num' | 'none'
+  /** Start chapter numbers at 1 again in each part. */
+  partRestart: boolean
 }
 
 export interface ViewState {
@@ -100,13 +106,14 @@ export function sniffImage(b: Uint8Array): 'png' | 'jpg' | 'gif' | 'webp' | null
  * Front and back matter. The title page and contents are made from the book
  * itself; the others are ordinary text the writer edits, laid out to suit.
  */
-export type MatterKind = 'title' | 'copyright' | 'dedication' | 'epigraph' | 'toc' | 'foreword' | 'prologue' | 'epilogue' | 'afterword' | 'acknowledgments' | 'about' | 'alsoby'
+export type MatterKind = 'part' | 'title' | 'copyright' | 'dedication' | 'epigraph' | 'toc' | 'foreword' | 'prologue' | 'epilogue' | 'afterword' | 'acknowledgments' | 'about' | 'alsoby'
 
 export interface MatterInfo {
   kind: MatterKind
   /** Shown in the sidebar and menu. */
   label: string
-  side: 'front' | 'back'
+  /** 'body' is for a part's page, which stands before the part's first chapter. */
+  side: 'front' | 'back' | 'body'
   /** Laid out as a page of its own with no chapter opening, running head or page number. */
   plain: boolean
   /** Listed in the table of contents. */
@@ -118,6 +125,13 @@ export interface MatterInfo {
 }
 
 const none = (): string => ''
+/**
+ * A part of the book, such as "Part Two: The Body". It is one entry in the
+ * binder, before the part's first chapter: every chapter after it, up to the
+ * next part or the back matter, belongs to it. Its scene holds whatever the
+ * part's page says under its name (usually nothing, or a quotation).
+ */
+export const PART: MatterInfo = { kind: 'part', label: 'Part', side: 'body', plain: true, listed: true, title: none, text: none }
 /** In the order they usually appear in a book. */
 export const MATTER: MatterInfo[] = [
   { kind: 'title', label: 'Title page', side: 'front', plain: true, listed: false, title: none, text: none },
@@ -142,7 +156,7 @@ export const MATTER: MatterInfo[] = [
   { kind: 'about', label: 'About the author', side: 'back', plain: false, listed: true, title: () => 'About the Author', text: (b) => `${b.author || 'The author'} lives in …` },
   { kind: 'alsoby', label: 'Also by', side: 'back', plain: false, listed: true, title: (b) => (b.author ? `Also by ${b.author}` : 'Also by the Author'), text: () => 'First book title\n\nSecond book title' }
 ]
-export const matterInfo = (k: MatterKind | undefined): MatterInfo | undefined => (k ? MATTER.find((m) => m.kind === k) : undefined)
+export const matterInfo = (k: MatterKind | undefined): MatterInfo | undefined => (k === 'part' ? PART : k ? MATTER.find((m) => m.kind === k) : undefined)
 
 /**
  * Where a new piece of front or back matter goes: front matter among the
@@ -160,6 +174,51 @@ export function matterIndex(binder: ChapterEntry[], kind: MatterKind): number {
   while (i < binder.length && binder[i].matter && matterInfo(binder[i].matter)!.side === 'front' && rank(binder[i].matter) <= rank(kind)) i++
   return i
 }
+
+export const isPart = (c: Pick<ChapterEntry, 'matter'> | undefined): boolean => c?.matter === 'part'
+/** The part each chapter belongs to, by chapter id. Chapters before the first part, and everything from the back matter on, are in none. */
+export function partsOf(binder: ChapterEntry[]): Map<string, ChapterEntry> {
+  const out = new Map<string, ChapterEntry>()
+  let part: ChapterEntry | undefined
+  for (const c of binder) {
+    if (isPart(c)) part = c
+    else if (matterInfo(c.matter)?.side === 'back') part = undefined
+    else if (part) out.set(c.id, part)
+  }
+  return out
+}
+/** Where a part's entry and its chapters end in the binder (the index after its last one). */
+export function partEnd(binder: ChapterEntry[], at: number): number {
+  let i = at + 1
+  while (i < binder.length && !isPart(binder[i]) && matterInfo(binder[i].matter)?.side !== 'back') i++
+  return i
+}
+/** Each numbered chapter's number, and each part's, by id. */
+export function numbering(binder: ChapterEntry[], restart = false): Map<string, number> {
+  const out = new Map<string, number>()
+  let ch = 0
+  let part = 0
+  for (const c of binder) {
+    if (isPart(c)) {
+      out.set(c.id, ++part)
+      if (restart) ch = 0
+    } else if (c.kind === 'chapter') out.set(c.id, ++ch)
+  }
+  return out
+}
+const roman = (n: number): string => {
+  let out = ''
+  for (const [v, s] of [[100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']] as [number, string][])
+    while (n >= v) ((out += s), (n -= v))
+  return out
+}
+/** What goes above a part's name on its page. A part with no name always gets its number, so its page isn't blank. */
+export function partLabel(n: number, title: string, style: BookSettings['partLabel']): string {
+  if (style === 'none' && title.trim()) return ''
+  return 'Part ' + (style === 'roman' ? roman(n) : style === 'num' ? n : titleCase(numberWords(n)))
+}
+/** A part's whole name on one line: "Part Two: The Body". */
+export const partName = (n: number, title: string, style: BookSettings['partLabel']): string => [partLabel(n, title, style), title.trim()].filter(Boolean).join(': ')
 
 /** A user-defined reference list, e.g. Characters, Places, Supernatural terms. */
 export interface GlossaryList {
@@ -520,7 +579,10 @@ export const DEFAULT_SETTINGS: BookSettings = {
   openerHead: false,
   openerFolio: true,
   swear: 10,
-  notes: 'foot'
+  notes: 'foot',
+  partPage: true,
+  partLabel: 'words',
+  partRestart: false
 }
 
 export const DEFAULT_VIEW: ViewState = { mode: 'both', layout: 'spread', zoom: 0, binder: false, typewriter: false }
@@ -614,7 +676,10 @@ const SETTING_RULES: Record<keyof BookSettings, Check> = {
   openerHead: { bool: true },
   openerFolio: { bool: true },
   swear: { num: [0, 100] },
-  notes: { one: ['foot', 'chapter', 'book'] }
+  notes: { one: ['foot', 'chapter', 'book'] },
+  partPage: { bool: true },
+  partLabel: { one: ['words', 'roman', 'num', 'none'] },
+  partRestart: { bool: true }
 }
 SETTING_RULES.trim = { one: TRIMS.map((t) => t[0]) }
 SETTING_RULES.font = { one: FONTS }
@@ -1031,11 +1096,13 @@ export function sceneLabel(scene: SceneFile | undefined, index: number): string 
   return t ? t + '…' : `Scene ${index + 1}`
 }
 
+function titleCase(s: string): string {
+  return s.replace(/(^|-|\s)([a-z])/g, (_m, a: string, b: string) => a + b.toUpperCase())
+}
 const ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ')
 const TENS = ',,twenty,thirty,forty,fifty,sixty,seventy,eighty,ninety'.split(',')
 export const numberWords = (n: number): string =>
   n < 20 ? ONES[n] : n < 100 ? TENS[(n / 10) | 0] + (n % 10 ? '-' + ONES[n % 10] : '') : String(n)
-const titleCase = (s: string): string => s.replace(/(^|-|\s)([a-z])/g, (_m, a: string, b: string) => a + b.toUpperCase())
 
 export function chapterLabel(n: number, style: BookSettings['chLabel']): string {
   switch (style) {

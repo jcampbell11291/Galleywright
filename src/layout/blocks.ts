@@ -2,7 +2,7 @@
 // shape the v1 page kept in its editor (h1 per chapter, hr.sb between scenes),
 // so pagination and Word export work on the whole book at once.
 import { DOMSerializer } from 'prosemirror-model'
-import { chapterHead, chapterLabel, matterInfo, type DocJSON, type ProjectData } from '../core/model'
+import { chapterHead, chapterLabel, isPart, matterInfo, numbering, partLabel, partName, partsOf, type DocJSON, type ProjectData } from '../core/model'
 import { docFromJSON, schema } from '../editor/editor'
 
 export interface BlockRef {
@@ -42,8 +42,11 @@ export function bookBlocks(data: ProjectData, doc: Document = document, scope: B
   const ser = DOMSerializer.fromSchema(schema)
   const blocks: HTMLElement[] = []
   const refs: BlockRef[] = []
-  let num = 0
-  const binder = data.project.binder
+  // Parts that print no page of their own are only for organizing the book.
+  const S = data.project.settings
+  const nums = numbering(data.project.binder, S.partRestart)
+  const inPart = S.partPage ? partsOf(data.project.binder) : new Map<string, never>()
+  const binder = S.partPage ? data.project.binder : data.project.binder.filter((c) => !isPart(c))
   const place: NotePlace = scope.notes ?? data.project.settings.notes ?? 'foot'
   const hasNotes = (id: string): boolean => {
     const s = data.scenes[id]
@@ -77,11 +80,11 @@ export function bookBlocks(data: ProjectData, doc: Document = document, scope: B
     }
   }
   binder.forEach((ch, ci) => {
-    if (ch.kind === 'chapter') num++
+    const num = (!isPart(ch) && nums.get(ch.id)) || 0
     if (scope.chapters && !scope.chapters.includes(ch.id)) return
     if (scope.scene && !ch.scenes.some((s) => s.id === scope.scene)) return
     const matter = matterInfo(ch.matter)
-    if (matter && scope.noMatter) return
+    if (matter && scope.noMatter && !isPart(ch)) return
     if (!notesDone && matter && AFTER_NOTES.includes(matter.kind)) pushBookNotes()
     const h = doc.createElement('h1')
     h.dataset.ch = ch.id
@@ -100,22 +103,24 @@ export function bookBlocks(data: ProjectData, doc: Document = document, scope: B
       h.textContent = data.project.title
       h.dataset.author = data.project.author
     }
+    if (isPart(ch)) h.dataset.label = partLabel(nums.get(ch.id)!, ch.title, S.partLabel)
+    // How deep it sits in the contents: chapters under their part.
+    if (inPart.has(ch.id)) h.dataset.level = '1'
     blocks.push(h)
     refs.push({ chapter: ch.id, scene: ch.scenes[0]?.id ?? null, index: -1 })
     if (matter?.kind === 'toc' && !scope.scene) {
       // One line per chapter after the contents page; the page layout fills in page numbers.
-      let n = num
       for (const c of binder.slice(ci + 1)) {
-        if (c.kind === 'chapter') n++
+        const n = nums.get(c.id) ?? 0
         const m = matterInfo(c.matter)
         if (m && !m.listed) continue
         const p = doc.createElement('p')
-        p.className = 'toce'
+        p.className = 'toce' + (isPart(c) ? ' part' : inPart.has(c.id) ? ' sub' : '')
         p.dataset.ch = c.id
         if (c.kind === 'chapter') p.dataset.num = String(n)
         const t = doc.createElement('span')
         t.className = 'tt'
-        t.textContent = tocLabel(c.title, c.kind === 'chapter' ? n : 0)
+        t.textContent = isPart(c) ? partName(n, c.title, S.partLabel) : tocLabel(c.title, c.kind === 'chapter' ? n : 0)
         const pn = doc.createElement('span')
         pn.className = 'tp'
         p.append(t, pn)
@@ -197,7 +202,7 @@ export function bookBlocks(data: ProjectData, doc: Document = document, scope: B
     if (!notes.length || place === 'foot') return
     if (place === 'book') {
       const t = ch.title.trim()
-      const name = ch.kind === 'chapter' ? `Chapter ${num}${t ? ': ' + t : ''}` : t || matter?.label || 'Untitled section'
+      const name = isPart(ch) ? partName(nums.get(ch.id)!, ch.title, S.partLabel) : ch.kind === 'chapter' ? `Chapter ${num}${t ? ': ' + t : ''}` : t || matter?.label || 'Untitled section'
       return void bookNotes.push({ name, notes })
     }
     const h2 = doc.createElement('h2')

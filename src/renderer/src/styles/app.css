@@ -91,6 +91,13 @@ button.goal:hover{background:var(--paper);border-color:var(--mute)}
 .row .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row .wc{color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
 .row.ch .nm{font-weight:600}
+.partp .srow{display:none}
+#cnumw[hidden]{display:none}
+.badd button{padding-left:6px;padding-right:6px;white-space:nowrap}
+.row.part{margin-top:6px}
+.row.part .nm{font-variant:small-caps;letter-spacing:.03em}
+.inpart .row.ch{padding-left:20px}
+.inpart .row.scn{padding-left:42px}
 .row.scn{padding-left:30px;font-size:14px}
 .row.scn .nm{color:var(--mute)}
 .row.scn.cur .nm,.row.scn.open .nm{color:var(--ink)}
@@ -144,6 +151,11 @@ button.goal:hover{background:var(--paper);border-color:var(--mute)}
 .sline.sch{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
 .sline.sch:first-of-type{border-top:0;margin-top:0}
 .sline.sch .snum{color:var(--ink);font-weight:600}
+.sline.spart{margin-top:18px;align-items:center}
+.sline.spart .snum{padding-top:0;font-weight:600;color:var(--ink)}
+.sline.spart input.stitle{flex:1;font-size:16px;font-weight:600;font-variant:small-caps;letter-spacing:.03em}
+.ppart{margin:18px 0 4px;font-size:17px;font-variant:small-caps;letter-spacing:.03em}
+.otab tr.opart td{font-size:16px;font-weight:600;font-variant:small-caps;padding-top:16px}
 .sline.ssc{padding-left:40px}
 .sline.ssc .snum{width:52px}
 .sline textarea{flex:1;min-width:0;box-sizing:border-box;resize:none;overflow:hidden;font:15px/1.45 var(--ui);border:1px solid transparent;background:none;border-radius:6px;padding:5px 7px;color:var(--ink)}
