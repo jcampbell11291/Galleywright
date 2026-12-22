@@ -317,6 +317,8 @@ function createWindow(): void {
       })
       items.push({ type: 'separator' })
     }
+    // Right-clicking a word in the text (not in a box to fill in) offers other words for it.
+    if (params.isEditable && params.formControlType === 'none') items.push({ label: 'Thesaurus', click: () => win?.webContents.send('menu', 'thesaurus') }, { type: 'separator' })
     if (params.isEditable) items.push({ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' })
     else if (params.selectionText) items.push({ role: 'copy' })
     if (items.length) Menu.buildFromTemplate(items).popup()
@@ -451,6 +453,7 @@ function buildMenu(): void {
       label: '&View',
       submenu: [
         { label: 'Read aloud', accelerator: 'F8', click: send('read-aloud') },
+        { label: 'Thesaurus', accelerator: 'Shift+F7', click: send('thesaurus') },
         { label: 'Check spelling and grammar', accelerator: 'F7', click: send('proof') },
         { type: 'separator' },
         { label: 'Write', accelerator: 'CmdOrCtrl+1', click: send('view-write') },

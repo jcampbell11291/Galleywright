@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { defineConfig } from 'electron-vite'
+import { buildThesaurus, OUT as THESAURUS } from './scripts/thesaurus.mjs'
 
 const pkg = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8'))
 
@@ -19,6 +20,11 @@ export default defineConfig({
     define: { __APP_VERSION__: JSON.stringify(pkg.version) },
     worker: { format: 'es' },
     plugins: [
+      {
+        // The thesaurus file is made from WordNet when it isn't there yet (npm run thesaurus makes it again).
+        name: 'galley-thesaurus',
+        config: () => void (existsSync(THESAURUS) || buildThesaurus())
+      },
       {
         // Only the development server needs the page to reach localhost.
         name: 'galley-csp',
