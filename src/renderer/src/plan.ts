@@ -1,7 +1,7 @@
 // The Plan view: the book's structure as an outline of chapters and scenes,
 // planned before they are written; the scenes as index cards on a corkboard;
-// or as rows in an outline table, with each scene's synopsis, point of view,
-// label and status. Cards can be dragged to reorder scenes. Nothing here is printed.
+// as rows in an outline table, with each scene's synopsis, point of view,
+// label and status; or as a plot grid, with a column for each plotline. Cards can be dragged to reorder scenes. Nothing here is printed.
 import { LABEL_COLORS, STATUSES, isPart, newChapter, newId, numbering, sceneLabel, sceneWords, type ChapterEntry, type ProjectData, type SceneFile, type SceneStatus } from '../../core/model'
 import { parseOutline, planEmpty, planWords } from '../../core/planning'
 import { getPlan, setSummary, summaryOf } from './plans'
@@ -33,8 +33,8 @@ export interface PlanHost {
   undoStructure(redo: boolean): void
 }
 
-type Mode = 'structure' | 'cards' | 'outline'
-const MODES: Mode[] = ['structure', 'cards', 'outline']
+type Mode = 'structure' | 'cards' | 'outline' | 'grid'
+const MODES: Mode[] = ['structure', 'cards', 'outline', 'grid']
 
 export function initPlan(host: PlanHost) {
   const $ = <T extends HTMLElement = HTMLElement>(s: string): T => document.querySelector(s) as T
@@ -92,6 +92,7 @@ export function initPlan(host: PlanHost) {
     for (const id of ['#plflabel', '#plfpov', '#plfstatus', '#pllabelsb']) $(id).hidden = mode === 'structure'
     $('#plcards').classList.toggle('on', mode === 'cards')
     $('#ploutline').classList.toggle('on', mode === 'outline')
+    $('#plgrid').classList.toggle('on', mode === 'grid')
   }
 
   function renderCards(): string {
@@ -145,6 +146,129 @@ export function initPlan(host: PlanHost) {
     return `<table class="otab"><thead><tr><th></th><th>Scene</th><th>Synopsis</th><th>Point of view</th><th>Label</th><th>Status</th><th>Words</th></tr></thead><tbody>${rows}</tbody></table>`
   }
 
+  /* ---------- Grid: what each scene does in each plotline ---------- */
+
+  const plotlines = () => (D().project.plotlines ??= [])
+  function renderGrid(): string {
+    const cols = plotlines()
+    if (!cols.length)
+      return (
+        `<div class="gempty"><p>A plot grid has a row for each scene and a column for each plotline: the main plot, a subplot, the case, a relationship. ` +
+        `Write what a scene does for each one, and the gaps show where a plotline goes quiet. Nothing here is printed.</p>` +
+        `<button id="gradd" class="pri">+ Plotline</button>${labels().length ? '<button id="grlabels">Start with my scene labels</button>' : ''}</div>`
+      )
+    const n = new Map(cols.map((p) => [p.id, 0]))
+    const rows = entries()
+      .map((ch) => {
+        const name = `${esc(host.chapterName(ch))}${!isPart(ch) && ch.title.trim() && ch.kind === 'chapter' ? ` · ${esc(ch.title.trim())}` : ''}`
+        const head = `<tr class="${isPart(ch) ? 'opart' : 'och'}"><td colspan="${cols.length + 2}"><span>${name}</span></td></tr>`
+        if (isPart(ch)) return head
+        return (
+          head +
+          ch.scenes
+            .map((r, si) => {
+              const s = D().scenes[r.id]
+              if (!s || s.unreadable) return ''
+              const lab = labelOf(s)
+              const dim = filtering() && !matches(s) ? ' class="dim"' : ''
+              return (
+                `<tr data-s="${esc(s.id)}"${dim}><th scope="row"><button class="ct" data-open="${esc(s.id)}" title="${esc(s.synopsis || 'Write this scene')}">${esc(sceneLabel(s, si))}</button>${lab ? `<i class="lab" style="background:${lab.color}"></i>` : ''}</th>` +
+                cols
+                  .map((p) => {
+                    const t = s.plots?.[p.id] || ''
+                    if (t) n.set(p.id, n.get(p.id)! + 1)
+                    return `<td class="${t ? 'has' : ''}" style="--lab:${p.color}"><textarea data-plot="${esc(p.id)}" rows="2" aria-label="${esc(p.name)} in ${esc(sceneLabel(s, si))}">${esc(t)}</textarea></td>`
+                  })
+                  .join('') +
+                '<td></td></tr>'
+              )
+            })
+            .join('')
+        )
+      })
+      .join('')
+    const heads = cols
+      .map(
+        (p, i) =>
+          `<th data-pl="${esc(p.id)}" style="--lab:${p.color}"><div class="ghd"><input type="color" value="${esc(p.color)}" aria-label="Colour of ${esc(p.name)}"><input type="text" value="${esc(p.name)}" maxlength="60" aria-label="Plotline name"></div>` +
+          `<div class="gha"><span class="gn">${n.get(p.id)} scene${n.get(p.id) === 1 ? '' : 's'}</span><button data-pm="-1" title="Move left" aria-label="Move ${esc(p.name)} left"${i ? '' : ' disabled'}>‹</button><button data-pm="1" title="Move right" aria-label="Move ${esc(p.name)} right"${i < cols.length - 1 ? '' : ' disabled'}>›</button><button data-pdel title="Delete this plotline" aria-label="Delete ${esc(p.name)}">×</button></div></th>`
+      )
+      .join('')
+    return `<table class="otab gtab"><thead><tr><th>Scene</th>${heads}<th class="gadd"><button id="gradd">+ Plotline</button></th></tr></thead><tbody>${rows}</tbody></table>`
+  }
+  function countColumn(id: string): void {
+    const n = entries().reduce((a, ch) => a + ch.scenes.filter((r) => D().scenes[r.id]?.plots?.[id]).length, 0)
+    const el = root.querySelector(`[data-pl="${id}"] .gn`)
+    if (el) el.textContent = `${n} scene${n === 1 ? '' : 's'}`
+  }
+  function onGridInput(el: HTMLInputElement): void {
+    const plot = el.dataset.plot
+    if (plot) {
+      const s = sceneFor(el)
+      if (!s) return
+      const plots = { ...s.plots, [plot]: el.value }
+      if (!el.value.trim()) delete plots[plot]
+      if (Object.keys(plots).length) s.plots = plots
+      else delete s.plots
+      el.closest('td')!.classList.toggle('has', !!plots[plot])
+      countColumn(plot)
+      return host.sceneChanged(s.id)
+    }
+    const p = plotlines().find((x) => x.id === (el.closest('[data-pl]') as HTMLElement | null)?.dataset.pl)
+    if (!p) return
+    if (el.type === 'color') {
+      p.color = el.value
+      el.closest('th')!.style.setProperty('--lab', p.color)
+    } else {
+      p.name = el.value
+      const th = el.closest('th')!
+      for (const [sel, what] of [['[data-pm="-1"]', `Move ${p.name} left`], ['[data-pm="1"]', `Move ${p.name} right`], ['[data-pdel]', `Delete ${p.name}`], ['[type=color]', `Colour of ${p.name}`]]) th.querySelector(sel)!.setAttribute('aria-label', what)
+    }
+    host.projectChanged()
+  }
+  /** Plotline buttons. True if the click was one of them. */
+  function gridClick(t: HTMLElement): boolean {
+    const change = (label: string, fn: () => void, then?: () => void): true => {
+      void host
+        .structural(label, () => {
+          fn()
+          host.projectChanged()
+        })
+        .then(() => {
+          render()
+          then?.()
+        })
+      return true
+    }
+    if (t.id === 'gradd') {
+      if (plotlines().length >= 50) return host.toast('A grid can have up to 50 plotlines.'), true
+      return change(
+        'add plotline',
+        () => plotlines().push({ id: newId(), name: 'New plotline', color: LABEL_COLORS[plotlines().length % LABEL_COLORS.length] }),
+        () => [...root.querySelectorAll<HTMLInputElement>('.ghd input[type=text]')].at(-1)?.select()
+      )
+    }
+    if (t.id === 'grlabels') return change('add plotlines', () => plotlines().push(...labels().map((l) => ({ ...l, id: newId() }))))
+    const id = (t.closest('[data-pl]') as HTMLElement | null)?.dataset.pl
+    const i = plotlines().findIndex((p) => p.id === id)
+    if (i < 0) return false
+    if (t.dataset.pm)
+      return change('move plotline', () => {
+        const [p] = plotlines().splice(i, 1)
+        plotlines().splice(i + +t.dataset.pm!, 0, p)
+      })
+    if ('pdel' in t.dataset) {
+      const p = plotlines()[i]
+      // What was written in the column stays with the scenes, so undo brings it all back.
+      return change(
+        'delete plotline',
+        () => plotlines().splice(i, 1),
+        () => host.toast(`Plotline “${p.name}” deleted. Ctrl+Z brings it back, with what you wrote in it.`)
+      )
+    }
+    return false
+  }
+
   function renderLabels(): void {
     $('#pllabels').innerHTML =
       labels()
@@ -158,8 +282,10 @@ export function initPlan(host: PlanHost) {
     const body = $('#plbody')
     // Keep the scroll position and the field being typed in across a redraw.
     const top = body.scrollTop
-    body.innerHTML = mode === 'structure' ? renderStructure() : mode === 'cards' ? renderCards() : renderOutline()
+    const left = body.scrollLeft
+    body.innerHTML = mode === 'structure' ? renderStructure() : mode === 'cards' ? renderCards() : mode === 'grid' ? renderGrid() : renderOutline()
     body.scrollTop = top
+    body.scrollLeft = left
     if (mode === 'structure') body.querySelectorAll<HTMLTextAreaElement>('.sline textarea').forEach(grow)
     if (!$('#pllabels').hidden) renderLabels()
   }
@@ -213,6 +339,7 @@ export function initPlan(host: PlanHost) {
   root.addEventListener('input', (e) => {
     const t = e.target as HTMLElement
     if (t.closest('.struct')) return onStructInput(t as HTMLInputElement)
+    if (t.closest('.gtab')) return onGridInput(t as HTMLInputElement)
     if (t.closest('#plbody')) onField(e)
   })
   root.addEventListener('change', (e) => {
@@ -243,6 +370,8 @@ export function initPlan(host: PlanHost) {
     if (t.id === 'staddpart') return void addPart()
     if (t.id === 'plcards') return setMode('cards')
     if (t.id === 'ploutline') return setMode('outline')
+    if (t.id === 'plgrid') return setMode('grid')
+    if (gridClick(t)) return
     if (t.id === 'plclose') return close()
     if (t.id === 'pllabelsb') {
       const box = $('#pllabels')

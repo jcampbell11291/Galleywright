@@ -425,11 +425,22 @@ export async function writeSceneTool(a: { scene: string; text: string; title?: s
 }
 
 /** Planning details of a scene: synopsis, point of view, status and label. The text is not touched. */
-export async function updateSceneInfo(a: { scene: string; synopsis?: string; pov?: string; status?: string; label?: string; book?: string }): Promise<string> {
+export async function updateSceneInfo(a: { scene: string; synopsis?: string; pov?: string; status?: string; label?: string; plots?: Record<string, string>; book?: string }): Promise<string> {
   const d = await load(a.book)
   const { scene } = findScene(d, a.scene)
   if (typeof a.synopsis === 'string') scene.synopsis = a.synopsis.trim()
   if (typeof a.pov === 'string') scene.pov = a.pov.trim()
+  if (a.plots) {
+    const plots = { ...scene.plots }
+    for (const [name, what] of Object.entries(a.plots)) {
+      const p = d.project.plotlines?.find((x) => x.id === name || x.name.toLowerCase() === name.trim().toLowerCase())
+      if (!p) throw new Error(`No plotline “${name}”. Plotlines in this book: ${(d.project.plotlines ?? []).map((x) => x.name).join(', ') || 'none'}. Add one with create_plotline.`)
+      if (what.trim()) plots[p.id] = what.trim()
+      else delete plots[p.id]
+    }
+    if (Object.keys(plots).length) scene.plots = plots
+    else delete scene.plots
+  }
   if (typeof a.status === 'string') {
     const st = STATUSES.find((x) => x.id === a.status || x.label.toLowerCase() === a.status!.toLowerCase())
     if (!st) throw new Error(`Status must be one of: ${STATUSES.map((x) => x.id).join(', ')}.`)
@@ -930,6 +941,40 @@ export async function createLabel(a: { name: string; color?: string; book?: stri
   d.project.updated = now()
   await writeProject(d.dir, d.project)
   return `Added the label “${name}” (${color}). Use update_scene_info to put it on scenes.`
+}
+
+/* ---------- the plot grid ---------- */
+
+export async function plotGrid(a: { book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const cols = d.project.plotlines ?? []
+  if (!cols.length) return 'This book’s plot grid has no plotlines yet. Add one with create_plotline.'
+  const lines = [`# Plot grid of ${d.project.title}`, `Plotlines: ${cols.map((p) => p.name).join(', ')}.`, '']
+  d.project.binder.forEach((ch, ci) => {
+    if (isPart(ch)) return void lines.push(`## ${chapterName(d, ch)}`)
+    ch.scenes.forEach((r, si) => {
+      const s = d.scenes[r.id]
+      if (!s) return
+      const has = cols.filter((p) => s.plots?.[p.id])
+      if (!has.length && ch.matter) return
+      lines.push(`- [${ci + 1}.${si + 1}] ${sceneLabel(s, si)}${has.length ? '' : ': nothing noted'}`, ...has.map((p) => `  - ${p.name}: ${s.plots![p.id].replace(/\s*\n\s*/g, ' ')}`))
+    })
+  })
+  return lines.join('\n')
+}
+export async function createPlotline(a: { name: string; color?: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const name = a.name.trim().slice(0, 60)
+  if (!name) throw new Error('The plotline needs a name.')
+  const cols = (d.project.plotlines ??= [])
+  const dup = cols.find((l) => l.name.toLowerCase() === name.toLowerCase())
+  if (dup) return `The plot grid already has “${dup.name}”.`
+  if (cols.length >= 50) throw new Error('A plot grid can have up to 50 plotlines.')
+  if (a.color && !/^#[0-9a-f]{6}$/i.test(a.color)) throw new Error('Colour must be #rrggbb, e.g. #3b6fb6.')
+  cols.push({ id: newId(), name, color: a.color?.toLowerCase() || LABEL_COLORS[cols.length % LABEL_COLORS.length] })
+  d.project.updated = now()
+  await writeProject(d.dir, d.project)
+  return `Added the plotline “${name}”. Fill it in with update_scene_info’s plots.`
 }
 
 /* ---------- writing goals ---------- */

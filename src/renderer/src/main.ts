@@ -218,6 +218,8 @@ interface Shape {
   glossaries: string
   /** The scene labels of the Plan view. */
   labels: string
+  /** The columns of its plot grid. */
+  plotlines: string
   scenes: Map<string, SceneFile>
   entries: Map<string, GlossaryEntry>
   cases: Map<string, CaseFile>
@@ -267,6 +269,7 @@ function shape(docsFor: string[] = []): Shape {
     binder: JSON.stringify(P().binder),
     glossaries: JSON.stringify(P().glossaries),
     labels: JSON.stringify(P().labels ?? []),
+    plotlines: JSON.stringify(P().plotlines ?? []),
     scenes,
     entries: new Map(Object.entries(d.entries)),
     cases: new Map(Object.entries(d.cases)),
@@ -278,6 +281,7 @@ const sameShape = (a: Shape, b: Shape): boolean =>
   a.binder === b.binder &&
   a.glossaries === b.glossaries &&
   a.labels === b.labels &&
+  a.plotlines === b.plotlines &&
   [...a.entries.keys()].join() === [...b.entries.keys()].join() &&
   [...a.cases.keys()].join() === [...b.cases.keys()].join() &&
   [...a.events.keys()].join() === [...b.events.keys()].join() &&
@@ -355,6 +359,7 @@ function applyShape(sh: Shape, from: Shape, label: string): void {
   const had = new Set(P().binder.flatMap((c) => c.scenes.map((r) => r.id)))
   P().binder = keepLater(JSON.parse(sh.binder) as ChapterEntry[], JSON.parse(from.binder), P().binder, ['scenes'])
   P().glossaries = keepLater(JSON.parse(sh.glossaries) as ProjectFile['glossaries'], JSON.parse(from.glossaries), P().glossaries)
+  P().plotlines = keepLater(JSON.parse(sh.plotlines) as NonNullable<ProjectFile['plotlines']>, JSON.parse(from.plotlines), P().plotlines ?? [])
   P().labels = keepLater(JSON.parse(sh.labels) as NonNullable<ProjectFile['labels']>, JSON.parse(from.labels), P().labels ?? [])
   for (const [id, sc] of sh.scenes)
     if (d.scenes[id] !== sc) {
@@ -3763,6 +3768,7 @@ async function onExternal(c: ExternalChange): Promise<void> {
       sc.title = c.value.title
       sc.status = c.value.status
       sc.synopsis = c.value.synopsis
+      sc.plots = c.value.plots
       sc.pov = c.value.pov
       sc.label = c.value.label
       plan.render()

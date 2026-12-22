@@ -309,7 +309,7 @@ describe('the stdio server', () => {
     expect(r0.result.serverInfo.name).toBe('galleywright')
     expect(r0.result.instructions).toContain('get_outline')
     const tools = await call('tools/list', {})
-    expect(tools.result.tools.map((t: { name: string }) => t.name)).toEqual(expect.arrayContaining(['get_outline', 'read_scene', 'replace_in_scene', 'add_comment', 'update_case', 'read_plan', 'write_plan', 'update_scene_info', 'update_chapter', 'add_front_back_matter', 'add_part', 'move_chapter', 'move_scene', 'create_label', 'get_goals', 'update_series', 'list_timeline']))
+    expect(tools.result.tools.map((t: { name: string }) => t.name)).toEqual(expect.arrayContaining(['get_outline', 'read_scene', 'replace_in_scene', 'add_comment', 'update_case', 'read_plan', 'write_plan', 'update_scene_info', 'update_chapter', 'add_front_back_matter', 'add_part', 'move_chapter', 'move_scene', 'create_label', 'read_plot_grid', 'create_plotline', 'get_goals', 'update_series', 'list_timeline']))
     const r = await call('tools/call', { name: 'read_scene', arguments: { scene: '1.1' } })
     expect(r.result.content[0].text).toContain('Hawk ran.')
     const bad = await call('tools/call', { name: 'read_scene', arguments: { scene: '9.9' } })
