@@ -54,6 +54,12 @@ anyway**.
   number, and whether chapter numbers start again in each part. The File panel
   can export one part. Headings like "Part Two" in a draft you import become
   parts when a chapter follows them.
+- **Themes** (top of *Book setup*): six looks to start from, one of them large
+  print, and your own. *Save this look* keeps the book's typeface, spacing,
+  openings, headers and part pages under a name, with the page size too if you
+  tick the box, for every book on this computer. A theme can be saved as a file
+  and added on another one. Using a theme can be undone from the message that
+  appears.
 - **Two scenes side by side** (*Side by side* in the top bar, Ctrl+Shift+2, or
   Shift+click a scene in the sidebar): another scene, or the same one at
   another place, opens in a second pane where the pages were. Both can be
