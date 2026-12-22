@@ -467,6 +467,23 @@ test('story timeline: events in story order, linked to scenes, cases and charact
   // Claude adds one through the MCP server: it shows up.
   await B.createEvent({ title: 'Claude’s event', date: '2026-03-02', scenes: ['1.1'] })
   await expect(page.locator('#tllist .tevh .tt')).toHaveText(['Ashgrove signs the debt', 'Claude’s event', 'Nell finds the ledger'], { timeout: 10000 })
+  // It moves things to the trash: they leave the window too, no save brings
+  // them back, and Ctrl+Z or restoring does, links and all.
+  await B.moveToTrash({ kind: 'event', item: 'Claude’s event' })
+  await expect(page.locator('#tllist .tev')).toHaveCount(2, { timeout: 10000 })
+  await page.click('#toastu')
+  await expect(page.locator('#tllist .tev')).toHaveCount(3)
+  await T('saveNow')
+  await B.moveToTrash({ kind: 'case', item: 'The Ashgrove debt' })
+  await expect.poll(async () => Object.values((await state()).data.cases).some((c: any) => c.title === 'The Ashgrove debt'), { timeout: 10000 }).toBe(false)
+  await B.moveToTrash({ kind: 'entry', item: 'Nell' })
+  await expect.poll(async () => Object.values((await state()).data.entries).some((e: any) => e.name === 'Nell'), { timeout: 10000 }).toBe(false)
+  await T('saveNow')
+  expect(existsSync(path.join(BOOK(), 'research', 'cases', nell.cases[0] + '.json'))).toBe(false)
+  await B.restoreFromTrash({ item: 'The Ashgrove debt' })
+  await B.restoreFromTrash({ item: 'Nell' })
+  await expect.poll(async () => { const d = (await state()).data; return !!d.cases[nell.cases[0]] && !!d.entries[nell.entries[0]] }, { timeout: 10000 }).toBe(true)
+  await expect(page.locator('#tllist .tev', { hasText: 'Nell finds the ledger' })).toContainText('The Ashgrove debt')
   // Delete, then Ctrl+Z brings it back.
   await page.locator('#tllist .tevh', { hasText: 'Ashgrove signs the debt' }).click()
   await page.locator('#tllist .tev.open [data-tdel]').click()

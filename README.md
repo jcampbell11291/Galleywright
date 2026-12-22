@@ -181,7 +181,9 @@ anyway**.
   is no API key, and the book never leaves your computer except as the text
   Claude reads in your chats. Every scene Claude changes gets a snapshot of the
   earlier text first, and its changes appear in the open app as they happen
-  (Ctrl+Z undoes them). The extension never deletes anything.
+  (Ctrl+Z undoes them). It can move timeline events, glossary
+  entries, case files and case rows to the book's trash folder when you ask, and
+  put them back; it can't delete scenes or chapters, or anything for good.
   Claude calls scenes by chapter and scene number: 8.4 is Chapter 8, scene 4,
   however many parts or front matter pages come before it. Parts are P1, P2…,
   front matter F1…, back matter B1… and other unnumbered sections U1….
@@ -250,7 +252,7 @@ My Book.galley/
   research/timeline/<id>.json  story timeline events
   snapshots/<scene>/<id>.json  saved copies of a scene
   planning/<chapter>.json  a chapter's plan (planning/_book.json: the book's)
-  trash/<id>.json       deleted scenes and entries, kept in case you want them back
+  trash/                deleted scenes, entries, cases and events, and earlier plans, kept in case you want them back
 ```
 
 A book in a series also uses a series folder, by default next to the book's:

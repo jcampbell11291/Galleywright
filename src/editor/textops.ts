@@ -275,18 +275,26 @@ export function findAll(doc: PMNode, words: string): Hit[] {
   return exact.length ? exact : scan(loose)
 }
 
-function locate(doc: PMNode, words: string, all: boolean): Hit[] {
+/** What the words are looked for in, for messages: a scene, or a plan's document. */
+export interface TextPlace {
+  name: string
+  read: string
+  rewrite: string
+}
+const IN_SCENE: TextPlace = { name: 'scene', read: 'read_scene', rewrite: 'write_scene with the whole scene' }
+
+function locate(doc: PMNode, words: string, all: boolean, place = IN_SCENE): Hit[] {
   const hits = findAll(doc, words)
-  if (!hits.length) throw new Error(`Couldn’t find “${plainOf(words).slice(0, 80)}” in the scene. Quote the text exactly as read_scene shows it, within one paragraph.`)
-  if (hits.length > 1 && !all) throw new Error(`“${plainOf(words).slice(0, 80)}” appears ${hits.length} times in the scene. Quote more of the sentence so it is unique, or set all to true.`)
+  if (!hits.length) throw new Error(`Couldn’t find “${plainOf(words).slice(0, 80)}” in the ${place.name}. Quote the text exactly as ${place.read} shows it, within one paragraph.`)
+  if (hits.length > 1 && !all) throw new Error(`“${plainOf(words).slice(0, 80)}” appears ${hits.length} times in the ${place.name}. Quote more of the sentence so it is unique, or set all to true.`)
   return hits
 }
 
 /** Replace words in a scene, as tracked changes by `by` if given. Returns the new document and how many places changed. */
-export function replaceText(json: DocJSON, find: string, replace: string, all = false, by: string | null = null): { doc: DocJSON; count: number } {
-  if (/\n[ \t]*\n/.test(replace)) throw new Error('The replacement has a blank line in it. To change paragraphs, use write_scene with the whole scene.')
+export function replaceText(json: DocJSON, find: string, replace: string, all = false, by: string | null = null, place = IN_SCENE): { doc: DocJSON; count: number } {
+  if (/\n[ \t]*\n/.test(replace)) throw new Error(`The replacement has a blank line in it. To change paragraphs, use ${place.rewrite}.`)
   let state = EditorState.create({ schema, doc: readDoc(json).doc })
-  const hits = locate(state.doc, find, all)
+  const hits = locate(state.doc, find, all, place)
   const tr = state.tr
   for (const h of [...hits].reverse()) {
     if (!hasMarkup(replace)) {

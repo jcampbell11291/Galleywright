@@ -2465,6 +2465,10 @@ async function deleteListNow(id: string): Promise<boolean | void> {
 }
 async function removeEntry(id: string): Promise<void> {
   await api.trashEntry(id).catch(fail('Couldn’t move the entry to trash'))
+  dropEntry(id)
+}
+/** Take an entry out of the window; its file is in the trash already. */
+function dropEntry(id: string): void {
   dirtyEntries.delete(id)
   delete data!.entries[id]
   if (curEntry === id) refHome()
@@ -2643,6 +2647,9 @@ async function deleteCaseNow(id: string): Promise<boolean | void> {
   const where = c.series ? 'It is shared with the series, so it goes from every book in the series. Its file moves to the series’ trash folder' : 'Its file moves to the book’s trash folder'
   if ((await ask(`Delete the case “${c.title}”? ${where}, and Ctrl+Z brings it back.`, 'Delete')) === null) return false
   await api.trashCase(id).catch(fail('Couldn’t move the case to trash'))
+  dropCase(id)
+}
+function dropCase(id: string): void {
   dirtyCases.delete(id)
   delete data!.cases[id]
   if (curCase === id) {
@@ -3025,15 +3032,18 @@ function addEventNow(o: Partial<TimelineEvent>): TimelineEvent | undefined {
   $<HTMLInputElement>(`#tllist [data-ev="${cssq(e.id)}"] [data-tf="title"]`)?.focus()
   return e
 }
+function dropEvent(id: string): void {
+  dirtyEvents.delete(id)
+  delete data!.events[id]
+  if (curEv === id) curEv = ''
+  renderTimelineAll()
+}
 function deleteEvent(id: string): void {
   const e = data?.events[id]
   if (!e) return
   void structural('delete timeline event', async () => {
     await api.trashEvent(id).catch(fail('Couldn’t move the event to trash'))
-    dirtyEvents.delete(id)
-    delete data!.events[id]
-    if (curEv === id) curEv = ''
-    renderTimelineAll()
+    dropEvent(id)
   }).then(() => toast(`Deleted “${e.title || 'Untitled event'}” from the timeline.`, undoStruct))
 }
 function eventChanged(e: TimelineEvent): void {
@@ -3916,6 +3926,7 @@ async function onExternal(c: ExternalChange): Promise<void> {
     if (!planFromOutside(c.value)) toast('An assistant changed a chapter plan while you were typing in it. Your version stays and is saved over it.')
     return
   }
+  if (c.kind === 'trashed') return trashedOutside(c.what, c.id)
   if (c.kind !== 'scene' && c.kind !== 'snapshot') {
     structUndo.length = 0
     structRedo.length = 0
@@ -4019,6 +4030,28 @@ async function onExternal(c: ExternalChange): Promise<void> {
       return
     }
   }
+}
+
+/** An assistant moved something to the trash. It is a step of its own in the app's undo, which brings it back. */
+async function trashedOutside(what: 'entry' | 'case' | 'event', id: string): Promise<void> {
+  const d = data!
+  const x = what === 'entry' ? d.entries[id] : what === 'case' ? d.cases[id] : d.events[id]
+  if (!x) return // deleted here
+  const name = ('name' in x ? x.name : x.title) || 'Untitled'
+  const label = { entry: 'glossary entry', case: 'case', event: 'timeline event' }[what]
+  if ((what === 'entry' ? dirtyEntries : what === 'case' ? dirtyCases : dirtyEvents).has(id))
+    return void toast(`${someone()} deleted the ${label} “${name}” while you were editing it; your version stays.`)
+  await structural(`delete ${label}`, () => {
+    if (what === 'case') dropCase(id)
+    else if (what === 'event') dropEvent(id)
+    else {
+      dropEntry(id)
+      refreshMatcher()
+      renderGlossary()
+    }
+    renderRef()
+  })
+  toast(`${someone()} moved the ${label} “${name}” to the trash.`, undoStruct)
 }
 
 /* ---------- saving ---------- */

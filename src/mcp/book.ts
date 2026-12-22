@@ -2,13 +2,14 @@
 // Galleywright book through the MCP server. Each call reads the files fresh,
 // so it sees whatever the app last saved, and every scene the assistant
 // changes gets a snapshot first, so the writer can compare and restore.
-// Nothing here deletes anything.
+// Nothing here deletes anything for good: planning items go to the book's
+// trash folder, and can be put back from it.
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import vm from 'node:vm'
 import { BOOK_PLAN, newPlan, planWords, type PlanDoc } from '../core/planning'
-import { readPlans, writeAtomic, writePlan } from '../main/store'
+import { CASE_ROWS, listTrash, readPlans, trashCase, trashCaseRow, trashEntry, trashEvent, trashPlanCopy, writePlan, type CaseRows, type TrashItem } from '../main/store'
 import {
   isPart,
   chapterRefs,
@@ -665,18 +666,33 @@ export async function readCase(a: { case: string; book?: string }): Promise<stri
   const d = await load(a.book)
   const c = findCase(d, a.case)
   const sc = (id: string): string => (id ? refOf(d.project.binder, id) : '')
-  const L: string[] = [`# ${c.title} [${c.status}] · id ${c.id}`, `Summary: ${c.summary}`, `Victim: ${c.victim}`, `When: ${c.when}`, `Where: ${c.where}`]
-  L.push('', '## Suspects', ...c.suspects.map((s) => `- ${s.name} [${s.status}] motive: ${s.motive}; alibi: ${s.alibi} · row ${s.id}`))
-  L.push('', '## Evidence', ...c.evidence.map((e) => `- ${e.item}; found: ${e.found}${e.scene ? `; scene ${sc(e.scene)}` : ''}; ${e.notes} · row ${e.id}`))
-  L.push('', '## Clues', ...c.clues.map((x) => `- (${x.kind}) ${x.text}; planted ${sc(x.planted) || '?'}; revealed ${sc(x.revealed) || '?'} · row ${x.id}`))
-  L.push('', '## Open questions', ...c.questions.map((q) => `- [${q.answered ? 'x' : ' '}] ${q.text} · row ${q.id}`))
-  L.push('', '## Timeline', ...c.timeline.map((t) => `- ${t.when}: ${t.what}${t.scene ? ` (scene ${sc(t.scene)})` : ''} · row ${t.id}`))
-  L.push('', '## Notes', c.notes)
+  const some = (...parts: [string, string][]): string => parts.filter(([, v]) => v.trim()).map(([k, v]) => k + v).join('; ')
+  const L: string[] = [`# ${c.title} [${c.status}] · id ${c.id}`]
+  for (const [k, v] of [['Summary', c.summary], ['Victim', c.victim], ['When', c.when], ['Where', c.where]]) if (v.trim()) L.push(`${k}: ${v}`)
+  // Only what is filled in: an empty field printed as "found: ;" reads like a mistake.
+  const section = (title: string, rows: { id: string }[], line: (i: number) => string): void => {
+    L.push('', `## ${title}`, ...(rows.length ? rows.map((r, i) => `- ${line(i) || '(empty)'} · row ${r.id}`) : ['(none)']))
+  }
+  section('Suspects', c.suspects, (i) => {
+    const s = c.suspects[i]
+    return `${s.name || '(no name)'} [${s.status}] ${some(['motive: ', s.motive], ['alibi: ', s.alibi])}`.trim()
+  })
+  section('Evidence', c.evidence, (i) => {
+    const e = c.evidence[i]
+    return some(['', e.item], ['found: ', e.found], ['scene ', sc(e.scene)], ['', e.notes])
+  })
+  section('Clues', c.clues, (i) => {
+    const x = c.clues[i]
+    return `(${x.kind}) ${some(['', x.text], ['planted ', sc(x.planted)], ['revealed ', sc(x.revealed)])}`.trim()
+  })
+  section('Open questions', c.questions, (i) => `[${c.questions[i].answered ? 'x' : ' '}] ${c.questions[i].text || '(empty)'}`)
+  section('Timeline', c.timeline, (i) => {
+    const t = c.timeline[i]
+    return some([t.when.trim() ? `${t.when}: ` : '', t.what || '(empty)'], ['scene ', sc(t.scene)])
+  })
+  L.push('', '## Notes', c.notes.trim() || '(none)')
   return L.join('\n')
 }
-
-type Rows = 'suspects' | 'evidence' | 'clues' | 'questions' | 'timeline'
-const ROWS: Rows[] = ['suspects', 'evidence', 'clues', 'questions', 'timeline']
 
 /** Scene references in case rows are stored as scene ids. */
 function sceneIds(d: ProjectData, row: Record<string, unknown>): Record<string, unknown> {
@@ -695,25 +711,37 @@ export interface CaseChanges {
   when?: string
   where?: string
   notes?: string
-  add?: Partial<Record<Rows, Record<string, unknown>[]>>
+  add?: Partial<Record<CaseRows, Record<string, unknown>[]>>
+  append_notes?: string
   update?: { row: string; fields: Record<string, unknown> }[]
+  remove?: string[]
   book?: string
 }
+
+/** Notes with a paragraph added at the end. */
+const withParagraph = (notes: string, add: string): string => (notes.trim() ? notes.replace(/\s+$/, '') + '\n\n' : '') + add.trim()
 
 function applyCase(d: ProjectData, c: CaseFile, a: CaseChanges): CaseFile {
   const raw = JSON.parse(JSON.stringify(c)) as Record<string, unknown>
   for (const k of ['title', 'status', 'summary', 'victim', 'when', 'where', 'notes'] as const) if (typeof a[k] === 'string') raw[k] = a[k]
-  for (const k of ROWS) for (const r of a.add?.[k] || []) (raw[k] as unknown[]).push({ ...sceneIds(d, r), id: newId() })
+  for (const k of CASE_ROWS) for (const r of a.add?.[k] || []) (raw[k] as unknown[]).push({ ...sceneIds(d, r), id: newId() })
   for (const u of a.update || []) {
-    const k = ROWS.find((k) => (raw[k] as { id: string }[]).some((r) => r.id === u.row))
+    const k = CASE_ROWS.find((k) => (raw[k] as { id: string }[]).some((r) => r.id === u.row))
     if (!k) throw new Error(`No row ${u.row} in this case.`)
     const rows = raw[k] as Record<string, unknown>[]
     const i = rows.findIndex((r) => r.id === u.row)
     rows[i] = { ...rows[i], ...sceneIds(d, u.fields), id: u.row }
   }
+  if (a.append_notes?.trim()) raw.notes = withParagraph(raw.notes as string, a.append_notes)
   const out = migrateCase(raw, c.id)
   out.updated = now()
   return out
+}
+
+const ROW_NAMES: Record<CaseRows, string> = { suspects: 'suspect', evidence: 'evidence', clues: 'clue', questions: 'question', timeline: 'case timeline row' }
+const rowText = (r: object): string => {
+  const x = r as Record<string, unknown>
+  return String(x.name || x.item || x.text || x.what || 'empty')
 }
 
 export async function createCase(a: CaseChanges): Promise<string> {
@@ -727,8 +755,20 @@ export async function updateCase(a: CaseChanges): Promise<string> {
   const d = await load(a.book)
   if (!a.case) throw new Error('Say which case.')
   const c = applyCase(d, findCase(d, a.case), a)
+  const gone: { rows: CaseRows; row: { id: string } }[] = []
+  for (const id of new Set(a.remove)) {
+    const rows = CASE_ROWS.find((k) => c[k].some((r) => r.id === id))
+    if (!rows) throw new Error(`No row ${id} in this case. Row ids are in read_case.`)
+    gone.push({ rows, row: c[rows].find((r) => r.id === id)! })
+  }
+  for (const { rows, row } of gone) {
+    await trashCaseRow(d.dir, c, rows, row)
+    const list = c[rows] as { id: string }[]
+    list.splice(list.findIndex((r) => r.id === row.id), 1)
+  }
   await writeCase(d.dir, c)
-  return `Updated case “${c.title}”.`
+  const said = gone.map((g) => `${ROW_NAMES[g.rows]} “${rowText(g.row)}” (row ${g.row.id})`).join('; ')
+  return `Updated case “${c.title}”.${said ? ` Moved to the trash: ${said}. restore_from_trash puts a row back.` : ''}`
 }
 
 /* ---------- story timeline ---------- */
@@ -810,6 +850,9 @@ function applyEvent(d: ProjectData, e: TimelineEvent, a: EventChanges): Timeline
   if (Array.isArray(a.scenes)) raw.scenes = a.scenes.map((r) => findScene(d, r).scene.id)
   if (Array.isArray(a.cases)) raw.cases = a.cases.map((r) => findCase(d, r).id)
   if (Array.isArray(a.entries)) raw.entries = a.entries.map((r) => findEntry(d, r).id)
+  // A replaced list says nothing of links to things in the trash, which nobody sees: keep them, so putting the thing back links it again.
+  for (const [k, has] of [['scenes', d.scenes], ['cases', d.cases], ['entries', d.entries]] as const)
+    if (Array.isArray(a[k])) raw[k] = [...(raw[k] as string[]), ...e[k].filter((id) => !has[id])]
   const out = migrateEvent(raw, e.id)
   out.updated = now()
   return out
@@ -865,6 +908,7 @@ export async function writePlanTool(a: { chapter: string; summary?: string; text
   const t = planTarget(d, a.chapter)
   const p: PlanDoc = (await readPlans(d.dir))[t.id] ?? newPlan(t.id)
   if (typeof a.summary !== 'string' && typeof a.text !== 'string' && typeof a.append !== 'string') throw new Error('Give a summary, text (to replace the planning document) or append (to add to it).')
+  const was: PlanDoc = { ...p }
   const done: string[] = []
   if (typeof a.summary === 'string') {
     p.summary = a.summary.trim()
@@ -872,9 +916,8 @@ export async function writePlanTool(a: { chapter: string; summary?: string; text
   }
   if (typeof a.text === 'string') {
     if (planWords(p)) {
-      const trash = path.join(d.dir, 'trash')
-      await fs.mkdir(trash, { recursive: true })
-      await writeAtomic(path.join(trash, `plan-${t.id}.${now().replace(/[:.]/g, '-')}.json`), JSON.stringify(p, null, 1))
+      // The summary may be changing in this call too; the copy has the plan as it was.
+      await trashPlanCopy(d.dir, was)
       done.push('planning document (the old one is in the book’s trash folder)')
     } else done.push('planning document')
     p.doc = markupToDoc(a.text)
@@ -888,6 +931,144 @@ export async function writePlanTool(a: { chapter: string; summary?: string; text
   p.updated = now()
   await writePlan(d.dir, p)
   return `Saved the ${done.join(' and ')} for ${t.name}.`
+}
+
+/** Each plan's document as this server last edited it, by book folder and chapter. */
+const lastPlan = new Map<string, string>()
+
+/**
+ * Change words in a planning document. The plan as it was goes to trash/ before
+ * the first of a run of edits, and again if the writer changed it in between.
+ */
+export async function replaceInPlan(a: { chapter: string; find: string; replace: string; all?: boolean; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const t = planTarget(d, a.chapter)
+  const p = (await readPlans(d.dir))[t.id]
+  if (!p || !planWords(p)) throw new Error(`The planning document for ${t.name} is empty. Write it with write_plan.`)
+  const r = replaceText(p.doc, a.find, a.replace, !!a.all, null, { name: 'planning document', read: 'read_plan', rewrite: 'write_plan with the whole document' })
+  const key = wroteKey(d.dir, t.id)
+  const took = lastPlan.get(key) !== docToMarkup(p.doc)
+  if (took) await trashPlanCopy(d.dir, p)
+  // A line whose words were all taken out goes, rather than leaving a gap.
+  const before = p.doc.content || []
+  const full = (n?: DocJSON): boolean => !!n?.content?.length
+  const left = (r.doc.content || []).filter((n, i) => full(n) || !full(before[i]))
+  p.doc = left.length ? { ...r.doc, content: left } : newPlan(t.id).doc
+  p.updated = now()
+  await writePlan(d.dir, p)
+  lastPlan.set(key, docToMarkup(p.doc))
+  return `Changed ${r.count} place${r.count === 1 ? '' : 's'} in the planning document for ${t.name}.${took ? ' The earlier version is in the trash (list_trash).' : ''}`
+}
+
+/* ---------- the trash ---------- */
+
+const shared = (yes?: boolean): string => (yes ? ' It was shared with the series, so it is gone from every book in the series.' : '')
+
+/** Move a timeline event, glossary entry or case file to the trash folder. Links to it stay in the files, unseen, and work again once it is back. */
+export async function moveToTrash(a: { kind: 'event' | 'entry' | 'case'; item: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const back = ' restore_from_trash puts it back, with its links.'
+  // Deleting takes the exact thing: no aliases or parts of a title.
+  const exact = <T extends { id: string }>(all: Record<string, T>, name: (x: T) => string, what: string, where: string): T => {
+    const q = a.item.trim()
+    const hits = all[q] ? [all[q]] : Object.values(all).filter((x) => name(x).trim().toLowerCase() === q.toLowerCase())
+    if (!hits.length) throw new Error(`No ${what} “${a.item}”. Give its id or its full name, from ${where}.`)
+    if (hits.length > 1) throw new Error(`There are ${hits.length} of those. Give the id of the one to move: ${hits.map((x) => x.id).join(', ')}.`)
+    return hits[0]
+  }
+  if (a.kind === 'event') {
+    const e = exact(d.events, (x) => x.title, 'timeline event', 'list_timeline')
+    await trashEvent(d.dir, e.id)
+    return `Moved the timeline event “${e.title || 'Untitled event'}” (id ${e.id}) to the trash.${back}`
+  }
+  if (a.kind === 'case') {
+    const c = exact(d.cases, (x) => x.title, 'case', 'get_outline')
+    await trashCase(d.dir, c.id)
+    return `Moved the case “${c.title}” (id ${c.id}) to the trash.${shared(c.series)}${back}`
+  }
+  const e = exact(d.entries, (x) => x.name, 'glossary entry', 'list_glossary')
+  await trashEntry(d.dir, e.id)
+  return `Moved the glossary entry “${e.name}” (id ${e.id}) to the trash.${shared(d.project.glossaries.find((g) => g.id === e.list)?.series)}${back}`
+}
+
+const TRASH_KINDS: Record<TrashItem['kind'], string> = { event: 'timeline event', entry: 'glossary entry', case: 'case', row: 'case row', plan: 'earlier plan' }
+
+function trashName(d: ProjectData, t: TrashItem): string {
+  if (t.kind === 'entry') return t.value.name
+  if (t.kind === 'row') return `${rowText(t.value)}`
+  if (t.kind !== 'plan') return t.value.title
+  const ch = d.project.binder.find((c) => c.id === t.value.id)
+  return ch ? chapterName(d, ch) : 'the whole book'
+}
+
+/** What can be put back: not what is in the book already (Ctrl+Z in the app leaves a copy in the trash), nor plans of deleted chapters. */
+async function restorable(d: Loaded): Promise<TrashItem[]> {
+  return (await listTrash(d.dir)).filter((t) => {
+    if (t.kind === 'entry') return !d.entries[t.value.id]
+    if (t.kind === 'case') return !d.cases[t.value.id]
+    if (t.kind === 'event') return !d.events[t.value.id]
+    if (t.kind === 'row') return !d.cases[t.caseId]?.[t.rows].some((r) => r.id === t.value.id)
+    return t.value.id === BOOK_PLAN || d.project.binder.some((c) => c.id === t.value.id)
+  })
+}
+
+export async function trashList(a: { book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const list = await restorable(d)
+  if (!list.length) return 'No planning items in the trash.'
+  return [
+    'In the trash, newest first (restore_from_trash takes the ref):',
+    ...list.map((t) => {
+      const more =
+        t.kind === 'plan' ? ` · ${planWords(t.value)} words` : t.kind === 'row' ? ` · ${ROW_NAMES[t.rows]} of ${d.cases[t.caseId] ? `“${d.cases[t.caseId].title}”` : 'a case that is in the trash too'}` : ''
+      return `- ${TRASH_KINDS[t.kind]} “${trashName(d, t) || 'Untitled'}”${more}${t.series ? ' · series' : ''} · ${t.at.slice(0, 16).replace('T', ' ')} UTC · ref ${t.ref}`
+    })
+  ].join('\n')
+}
+
+export async function restoreFromTrash(a: { item: string; book?: string }): Promise<string> {
+  const d = await load(a.book)
+  const q = a.item.trim()
+  const all = await restorable(d)
+  let hits = all.filter((t) => t.ref === q)
+  // By id: the newest copy, if it was deleted more than once.
+  if (!hits.length) hits = all.filter((t) => t.kind !== 'plan' && t.value.id === q).slice(0, 1)
+  if (!hits.length) hits = all.filter((t) => t.kind !== 'plan' && trashName(d, t).trim().toLowerCase() === q.toLowerCase())
+  if (!hits.length) throw new Error(`Nothing in the trash matches “${a.item}”. list_trash shows what can be put back.`)
+  if (hits.length > 1) throw new Error(`${hits.length} things in the trash are called that. Give the ref of one: ${hits.map((t) => t.ref).join(', ')}.`)
+  const t = hits[0]
+  const name = trashName(d, t) || 'Untitled'
+  let note = ''
+  if (t.kind === 'event') await writeEvent(d.dir, t.value)
+  else if (t.kind === 'case') await writeCase(d.dir, t.value)
+  else if (t.kind === 'entry') {
+    const twin = Object.values(d.entries).find((e) => e.name.trim().toLowerCase() === t.value.name.trim().toLowerCase())
+    if (twin) note += ` There is another entry with that name (id ${twin.id}).`
+    if (!d.project.glossaries.some((g) => g.id === t.value.list)) {
+      const g = d.project.glossaries[0]
+      if (!g) throw new Error('The book has no glossary lists. Add one in Galleywright first.')
+      t.value.list = g.id
+      note += ` Its list is gone, so it is now in ${g.name}.`
+    }
+    await writeEntry(d.dir, t.value)
+  } else if (t.kind === 'row') {
+    const c = d.cases[t.caseId]
+    if (!c) throw new Error('That row’s case is in the trash too. Put the case back first.')
+    ;(c[t.rows] as unknown[]).push(t.value)
+    c.updated = now()
+    await writeCase(d.dir, c)
+    note += ` It is the last ${ROW_NAMES[t.rows]} of “${c.title}”.`
+  } else {
+    const cur = (await readPlans(d.dir))[t.value.id]
+    if (cur && (cur.summary.trim() || planWords(cur))) {
+      await trashPlanCopy(d.dir, cur)
+      note += ' The plan it replaced is in the trash.'
+    }
+    await writePlan(d.dir, { ...t.value, updated: now() })
+  }
+  // Only once it is safely back.
+  await fs.rm(t.file, { force: true })
+  return `Put back the ${TRASH_KINDS[t.kind]} “${name}”.${note}`
 }
 
 /* ---------- chapters, front and back matter, order ---------- */
@@ -949,11 +1130,11 @@ export async function addMatter(a: { kind: string; text?: string; title?: string
   return `Added the ${mi.label.toLowerCase()} as ${ref} (scene ${ref}.1, id ${s.id})${a.text?.trim() || !text ? '' : ', with starter text to replace'}. Chapter numbers are unchanged; other ${ref[0]} references may have moved.`
 }
 
-/** Start a part ("Part Two: The Body") before a chapter. The chapters after it, up to the next part, belong to it. */
-export async function addPart(a: { before: string; title?: string; text?: string; book?: string }): Promise<string> {
+/** Start a part ("Part Two: The Body") before a chapter, or after the last one. The chapters after it, up to the next part, belong to it. */
+export async function addPart(a: { before?: string; title?: string; text?: string; book?: string }): Promise<string> {
   const d = await load(a.book)
   const b = d.project.binder
-  const at = b.indexOf(findChapter(d, a.before))
+  const at = a.before?.trim() ? b.indexOf(findChapter(d, a.before)) : bodyEnd(b)
   const s = newScene('', a.text?.trim() ? markupToDoc(a.text) : undefined)
   await writeScene(d.dir, s)
   const ch = newChapter(a.title?.trim() || '', [s])
@@ -963,7 +1144,7 @@ export async function addPart(a: { before: string; title?: string; text?: string
   d.project.updated = now()
   await writeProject(d.dir, d.project)
   const n = partEnd(b, at) - at - 1
-  return `Added ${chapterName(d, ch)} as ${chRef(b, ch)}, with ${n} chapter${n === 1 ? '' : 's'} in it. Chapter and scene references are unchanged; parts after it move up by one.`
+  return `Added ${chapterName(d, ch)} as ${chRef(b, ch)}, with ${n ? `${n} chapter${n === 1 ? '' : 's'}` : 'no chapters yet'} in it.${n ? '' : at === bodyEnd(b) - 1 ? ' Chapters added at the end of the book go into it.' : ''} Chapter and scene references are unchanged; parts after it move up by one.`
 }
 
 /** Move a chapter (or front or back matter) to another place in the book. */

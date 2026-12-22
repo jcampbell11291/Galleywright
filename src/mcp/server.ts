@@ -20,9 +20,9 @@ const INSTRUCTIONS = `Galleywright is the author's book-writing app. These tools
 - Prefer margin comments (add_comment) for suggestions, notes and continuity problems. Change the author's text only when they ask you to.
 - For small edits use replace_in_scene; use write_scene only to rewrite a whole scene. Before your first edit to a scene, a snapshot of its text is saved, which the author can compare and restore in the app. Edits that follow within 30 minutes share it, unless the author changed the text in between.
 - The app saves about a second after the author types, so very recent typing may not be in the files yet.
-- Planning lives apart from the manuscript text: chapter and whole-book plans (read_plan, write_plan), each scene's synopsis, point of view, status and label (update_scene_info, create_label), the plot grid of scenes against plotlines (read_plot_grid, create_plotline, update_scene_info), and planned chapters and scenes made without text (create_chapter, create_scene). Reorder with move_chapter and move_scene, then run get_outline again, since chapter numbers follow their order.
+- Planning lives apart from the manuscript text: chapter and whole-book plans (read_plan, write_plan, and replace_in_plan for small edits), each scene's synopsis, point of view, status and label (update_scene_info, create_label), the plot grid of scenes against plotlines (read_plot_grid, create_plotline, update_scene_info), and planned chapters and scenes made without text (create_chapter, create_scene). Reorder with move_chapter and move_scene, then run get_outline again, since chapter numbers follow their order.
 - Also here: chapter headings and running heads (update_chapter), front and back matter (add_front_back_matter), parts that group chapters (add_part; adding, moving or renaming one leaves chapter and scene references as they are), writing goals and progress (get_goals, read only), the story timeline (list_timeline), and for a book in a series its shared plot and threads (read_series, update_series).
-- Nothing here deletes anything.`
+- Nothing here deletes anything for good. move_to_trash moves a timeline event, glossary entry or case file to the book's trash folder, and update_case can remove rows the same way; do either only when the writer asks. list_trash and restore_from_trash bring things back. Scenes and chapters are deleted only by the writer, in the app.`
 
 const book = z.string().optional().describe('Book title or folder. Leave out for the book the author opened most recently.')
 const sceneRef = z.string().describe('Scene reference from get_outline, such as "2.1", or a scene id.')
@@ -48,6 +48,8 @@ const run =
   }
 
 const RO = { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+/** Moves something out of the book, if not for good. */
+const TR = { readOnlyHint: false, destructiveHint: true, openWorldHint: false }
 const WR = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
 
 export function makeServer(): McpServer {
@@ -141,11 +143,21 @@ export function makeServer(): McpServer {
     'write_plan',
     {
       title: 'Plan a chapter',
-      description: 'Set a chapter’s plan (or the whole book’s): summary is its line in the structure outline; text replaces the planning document (the old one is kept in the book’s trash folder); append adds to the end of it. Uses the same markup as scenes. Does not touch the manuscript. To plan scenes, use update_scene_info; to add planned chapters or scenes, create_chapter and create_scene.',
+      description: 'Set a chapter’s plan (or the whole book’s): summary is its line in the structure outline; text replaces the planning document (the old one is kept in the book’s trash folder); append adds to the end of it. To change a line or two, use replace_in_plan instead. Uses the same markup as scenes. Does not touch the manuscript. To plan scenes, use update_scene_info; to add planned chapters or scenes, create_chapter and create_scene.',
       inputSchema: { chapter: z.string().describe('Chapter number (8) or other reference from get_outline (P1, F1, B1, U1), its id, or "book".'), summary: z.string().optional(), text: z.string().optional(), append: z.string().optional(), book },
       annotations: WR
     },
     run(B.writePlanTool)
+  )
+  s.registerTool(
+    'replace_in_plan',
+    {
+      title: 'Edit words in a plan',
+      description: 'Replace an exact passage (within one paragraph) of a chapter’s planning document, or the whole book’s, leaving the rest as it is. Fails if the passage is not found or appears more than once (unless all is true). An empty replacement takes the words out. The earlier version goes to the trash before the first of a run of edits. Does not touch the manuscript or the plan’s summary.',
+      inputSchema: { chapter: z.string().describe('Chapter number (8) or other reference from get_outline (P1, F1, B1, U1), its id, or "book".'), find: z.string().describe('Exact text to replace, as read_plan shows it.'), replace: z.string().describe('New text. May use inline markup; no blank lines.'), all: z.boolean().optional(), book },
+      annotations: WR
+    },
+    run(B.replaceInPlan)
   )
   const chapterRef = z.string().describe('Chapter number (8), or another reference from get_outline (P1, F1, B1, U1), or its id.')
   s.registerTool(
@@ -172,8 +184,8 @@ export function makeServer(): McpServer {
     'add_part',
     {
       title: 'Start a part of the book',
-      description: 'Group chapters under a named part, such as "Part Two: The Body". The part starts before the chapter you give and holds every chapter after it, up to the next part or the back matter. Its number is worked out for you, so leave "Part Two" out of the title. Rename a part with update_chapter. Chapter and scene references stay as they are.',
-      inputSchema: { before: chapterRef, title: z.string().optional().describe('The part’s name, e.g. "The Body". Optional.'), text: z.string().optional().describe('What the part’s page says under its name, such as a quotation. Usually left out.'), book },
+      description: 'Group chapters under a named part, such as "Part Two: The Body". The part starts before the chapter you give and holds every chapter after it, up to the next part or the back matter. Leave out before to start it after the last chapter, ready for chapters not written yet. Its number is worked out for you, so leave "Part Two" out of the title. Rename a part with update_chapter. Chapter and scene references stay as they are.',
+      inputSchema: { before: z.string().optional().describe('The chapter it starts before: its number (8), another reference, or its id. Default: after the last chapter, before any back matter.'), title: z.string().optional().describe('The part’s name, e.g. "The Body". Optional.'), text: z.string().optional().describe('What the part’s page says under its name, such as a quotation. Usually left out.'), book },
       annotations: WR
     },
     run(B.addPart)
@@ -293,7 +305,7 @@ export function makeServer(): McpServer {
   }
   s.registerTool('read_case', { title: 'Read a case file', description: 'A case file: victim, suspects, evidence, clues, open questions, timeline, notes. get_outline lists the cases.', inputSchema: { case: z.string().describe('Case title or id.'), book }, annotations: RO }, run(B.readCase))
   s.registerTool('create_case', { title: 'Open a case file', description: 'Start a new case file.', inputSchema: caseFields, annotations: WR }, run(B.createCase))
-  s.registerTool('update_case', { title: 'Change a case file', description: 'Change a case file’s fields, add rows, or change rows.', inputSchema: { case: z.string(), ...caseFields }, annotations: WR }, run(B.updateCase))
+  s.registerTool('update_case', { title: 'Change a case file', description: 'Change a case file’s fields, add rows, change rows or remove rows. Fields left out stay as they are. append_notes adds a paragraph to the notes. Removed rows go to the trash.', inputSchema: { case: z.string(), ...caseFields, append_notes: z.string().optional().describe('Adds a paragraph to the notes.'), remove: z.array(z.string()).optional().describe('Row ids (from read_case) to move to the trash.') }, annotations: WR }, run(B.updateCase))
 
   const refs = (what: string): z.ZodOptional<z.ZodArray<z.ZodString>> => z.array(z.string()).optional().describe(what)
   const eventFields = {
@@ -321,6 +333,28 @@ export function makeServer(): McpServer {
   )
   s.registerTool('create_timeline_event', { title: 'Add a timeline event', description: 'Put an event on the story timeline.', inputSchema: eventFields, annotations: WR }, run(B.createEvent))
   s.registerTool('update_timeline_event', { title: 'Change a timeline event', description: 'Change a timeline event. Fields left out stay as they are.', inputSchema: { event: z.string().describe('Event id from list_timeline.'), ...eventFields }, annotations: WR }, run(B.updateEvent))
+
+  s.registerTool(
+    'move_to_trash',
+    {
+      title: 'Delete a planning item',
+      description: 'Move a timeline event, glossary entry or case file to the book’s trash folder. Only when the writer asks. It can be put back with restore_from_trash, and links to it from events and cases work again then. Something shared with a series goes from every book in the series. To remove one row of a case, use update_case.',
+      inputSchema: { kind: z.enum(['event', 'entry', 'case']), item: z.string().describe('Its id, or its full title or name.'), book },
+      annotations: TR
+    },
+    run(B.moveToTrash)
+  )
+  s.registerTool('list_trash', { title: 'Planning items in the trash', description: 'Timeline events, glossary entries, cases, case rows and earlier versions of plans that can be put back, whether deleted here or in the app. Deleted scenes are in the trash folder too but are not listed.', inputSchema: { book }, annotations: RO }, run(B.trashList))
+  s.registerTool(
+    'restore_from_trash',
+    {
+      title: 'Put a planning item back',
+      description: 'Put something from list_trash back in the book as it was, with its links. An earlier plan replaces the current one, which goes to the trash.',
+      inputSchema: { item: z.string().describe('Its ref from list_trash, or its id or name.'), book },
+      annotations: WR
+    },
+    run(B.restoreFromTrash)
+  )
 
   return s
 }
