@@ -85,6 +85,12 @@ if (testDir) {
   app.setPath('userData', path.join(testDir, 'userData'))
 }
 
+// The app loads nothing from the internet, so it has no use for a proxy. Without
+// this, Chromium follows Windows' "Automatically detect settings" and looks for
+// a machine called "wpad" on the network at every start. (The offline test names
+// a proxy of its own, to watch for requests.)
+if (!app.commandLine.hasSwitch('proxy-server')) app.commandLine.appendSwitch('no-proxy-server')
+
 // The page is served from app://galleywright/ rather than file://. With file://,
 // the page's Content-Security-Policy 'self' would match every file: URL,
 // including ones on other computers' network shares.
