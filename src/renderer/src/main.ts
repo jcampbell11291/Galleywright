@@ -565,7 +565,7 @@ const SPEC: [string, Field[]][] = [
       ['opening', 'Style', 'sel', [['modern', 'Modern: large numeral, time and place'], ['classic', 'Classic: centered label, drop cap']]],
       ['sink', 'Drop from top of page, %', 'num', { min: 0, max: 60, step: 5 }],
       ['recto', 'Start chapters on a right-hand page', 'chk'],
-      ['capsTitle', 'Title, and time and place, in capitals', 'chk'],
+      ['capsTitle', 'Titles, time and place, author and sources in capitals', 'chk'],
       ['leadin', 'First line in small caps', 'chk'],
       ['chLabel', 'Chapter label (classic)', 'sel', [['words', 'Chapter One'], ['num', 'Chapter 1'], ['bare', 'One'], ['digit', '1'], ['none', 'No label']]],
       ['dropcap', 'First letter (classic)', 'sel', [['none', 'Normal'], ['2', 'Drop cap, 2 lines'], ['3', 'Drop cap, 3 lines'], ['4', 'Drop cap, 4 lines'], ['raised', 'Raised cap']]],

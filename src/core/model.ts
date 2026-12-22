@@ -38,7 +38,7 @@ export interface BookSettings {
   recto: boolean
   dropcap: 'none' | '2' | '3' | '4' | 'raised'
   leadin: boolean
-  /** Chapter titles, and the time and place under them, in capitals. Off: as typed. */
+  /** Chapter titles, times and places, epigraph sources, the author's name and part names in the contents, in capitals or small caps. Off: as typed. */
   capsTitle: boolean
   orn: string
   headVerso: HeadSource
