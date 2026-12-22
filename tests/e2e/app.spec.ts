@@ -474,6 +474,16 @@ test('story timeline: events in story order, linked to scenes, cases and charact
   await page.click('#toastu')
   await expect(page.locator('#tllist .tev')).toHaveCount(3)
   await T('saveNow')
+  // One being edited at that moment stays, with what was typed.
+  await page.locator('#tllist .tevh', { hasText: 'Claude’s event' }).click()
+  const evId = (Object.values((await state()).data.events) as any[]).find((e) => e.title === 'Claude’s event').id
+  await page.locator('#tllist .tev.open [data-tf="title"]').fill('Claude’s event, retold')
+  await B.moveToTrash({ kind: 'event', item: evId })
+  await expect.poll(() => existsSync(path.join(BOOK(), 'research', 'timeline', evId + '.json')), { timeout: 10000 }).toBe(true)
+  await expect(page.locator('#tllist .tevh', { hasText: 'retold' })).toHaveCount(1)
+  await page.locator('#tllist .tev.open [data-tf="title"]').fill('Claude’s event')
+  await page.locator('#tllist .tev.open [data-tclose]').click()
+  await T('saveNow')
   await B.moveToTrash({ kind: 'case', item: 'The Ashgrove debt' })
   await expect.poll(async () => Object.values((await state()).data.cases).some((c: any) => c.title === 'The Ashgrove debt'), { timeout: 10000 }).toBe(false)
   await B.moveToTrash({ kind: 'entry', item: 'Nell' })

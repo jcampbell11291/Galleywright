@@ -191,6 +191,8 @@ anyway**.
   ("Chapter 8"), ticking *Numbered* takes it out of the title so it doesn't
   print twice. A numbered chapter with no title is called "Chapter 8" in the
   sidebar, contents and running heads, and the number follows its place.
+  So does one still titled "Chapter 4" after it becomes Chapter 3; a note under
+  the title says so.
 - **Other AI apps** (optional): Gemini CLI, LM Studio (local models), VS Code,
   Cursor, Codex CLI and other apps that support MCP can use the same tools.
   Book → *Connect other AI apps…* shows the setup for each, and adds itself to

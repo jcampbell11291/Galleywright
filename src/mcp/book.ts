@@ -14,6 +14,8 @@ import {
   EVENT_NOTES_MAX,
   dropRepeats,
   ownTitle,
+  staleTitle,
+  storyEnd,
   isPart,
   chapterRefs,
   partsOf,
@@ -201,7 +203,7 @@ function chapterName(d: ProjectData, ch: ChapterEntry): string {
   const { binder, settings } = d.project
   const nums = numbering(binder, settings.partRestart)
   const n = nums.get(ch.id) ?? 0
-  const title = ownTitle(ch, n)
+  const title = ownTitle(ch)
   if (isPart(ch)) return partName(n, title, 'num')
   if (ch.kind !== 'chapter' && !ch.matter && typedNumber(title)) return title
   // Where numbers restart in each part, "Chapter 1" alone could be any of them.
@@ -224,6 +226,13 @@ function printsAs(d: ProjectData, ch: ChapterEntry): string {
   const n = numbering(binder, settings.partRestart).get(ch.id)
   const byHand = binder.some((c) => c.kind === 'unnumbered' && !c.matter && typedNumber(c.title))
   return byHand && String(n) !== chRef(binder, ch) ? ` It prints as Chapter ${n} until the other chapters are numbered too.` : ''
+}
+
+/** Says so when a chapter's title is only another chapter's number, which isn't shown. */
+function staleNote(d: ProjectData, ch: ChapterEntry): string {
+  const n = numbering(d.project.binder, d.project.settings.partRestart).get(ch.id)
+  const t = staleTitle(ch, n)
+  return t ? ` Its title “${t}” is only a number, and not its own, so it is saved but shows as Chapter ${n}.` : ''
 }
 
 const REFS = 'chapters go by number (8), parts are P1, P2…, front matter F1…, back matter B1…, other unnumbered sections U1…'
@@ -256,13 +265,6 @@ function findScene(d: ProjectData, ref: string): { ch: ChapterEntry; scene: Scen
   return { ch, scene, index }
 }
 
-/** Where the back matter at the end of the book starts. */
-function bodyEnd(b: ChapterEntry[]): number {
-  let i = b.length
-  while (i > 0 && matterInfo(b[i - 1].matter)?.side === 'back') i--
-  return i
-}
-
 /** Where in the binder something goes that is put after a chapter, or first (0). `moving` is taken out of the binder first. */
 function placeAfter(d: ProjectData, after: number | string, moving?: ChapterEntry): number {
   const rest = d.project.binder.filter((c) => c !== moving)
@@ -275,7 +277,7 @@ function placeAfter(d: ProjectData, after: number | string, moving?: ChapterEntr
   if (side === 'front' || side === 'back') return 0
   // A part goes before everything but the front matter; a chapter goes before the first chapter, inside its part.
   const i = rest.findIndex((c) => (side ? matterInfo(c.matter)?.side !== 'front' : !c.matter))
-  return i < 0 ? bodyEnd(rest) : i
+  return i < 0 ? storyEnd(rest) : i
 }
 
 export async function outline(book?: string): Promise<string> {
@@ -545,7 +547,7 @@ export async function createScene(a: { chapter: string; text?: string; title?: s
 
 export async function createChapter(a: { title?: string; slug?: string; text?: string; summary?: string; after?: number | string; book?: string }): Promise<string> {
   const d = await load(a.book)
-  const at = a.after === undefined ? bodyEnd(d.project.binder) : placeAfter(d, a.after)
+  const at = a.after === undefined ? storyEnd(d.project.binder) : placeAfter(d, a.after)
   const s = newScene('', a.text ? markupToDoc(a.text) : undefined)
   if (!a.text?.trim()) s.status = 'outline'
   await writeScene(d.dir, s)
@@ -557,7 +559,7 @@ export async function createChapter(a: { title?: string; slug?: string; text?: s
   if (a.summary?.trim()) await writePlan(d.dir, { ...newPlan(ch.id), summary: a.summary.trim() })
   await writeProject(d.dir, d.project)
   const ref = chRef(d.project.binder, ch)
-  return `Added ${chapterName(d, ch)} [${ref}] (id ${ch.id}), with scene ${ref}.1.${printsAs(d, ch)}${d.project.binder.slice(at + 1).some((c) => !c.matter) ? ' Chapter numbers after it may have changed; run get_outline again.' : ''}`
+  return `Added ${chapterName(d, ch)} [${ref}] (id ${ch.id}), with scene ${ref}.1.${staleNote(d, ch)}${printsAs(d, ch)}${d.project.binder.slice(at + 1).some((c) => !c.matter) ? ' Chapter numbers after it may have changed; run get_outline again.' : ''}`
 }
 
 export async function addComment(a: { scene: string; quote: string; comment: string; book?: string }): Promise<string> {
@@ -1114,7 +1116,7 @@ export async function updateChapter(a: { chapter: string; title?: string; slug?:
   await writeProject(d.dir, d.project)
   const ref = chRef(d.project.binder, ch)
   const early = a.numbered ? printsAs(d, ch) : ''
-  return `Changed the ${done.join(', ')} of ${early ? `chapter ${ref}` : `${chapterName(d, ch)} [${ref}]`}.${early}`
+  return `Changed the ${done.join(', ')} of ${early ? `chapter ${ref}` : `${chapterName(d, ch)} [${ref}]`}.${staleNote(d, ch)}${early}`
 }
 
 export const MATTER_KINDS = MATTER.map((m) => m.kind) as [MatterKind, ...MatterKind[]]
@@ -1150,7 +1152,7 @@ export async function addMatter(a: { kind: string; text?: string; title?: string
 export async function addPart(a: { before?: string; title?: string; text?: string; book?: string }): Promise<string> {
   const d = await load(a.book)
   const b = d.project.binder
-  const at = a.before?.trim() ? b.indexOf(findChapter(d, a.before)) : bodyEnd(b)
+  const at = a.before?.trim() ? b.indexOf(findChapter(d, a.before)) : storyEnd(b)
   const s = newScene('', a.text?.trim() ? markupToDoc(a.text) : undefined)
   await writeScene(d.dir, s)
   const ch = newChapter(a.title?.trim() || '', [s])
@@ -1160,7 +1162,7 @@ export async function addPart(a: { before?: string; title?: string; text?: strin
   d.project.updated = now()
   await writeProject(d.dir, d.project)
   const n = partEnd(b, at) - at - 1
-  return `Added ${chapterName(d, ch)} as ${chRef(b, ch)}, with ${n ? `${n} chapter${n === 1 ? '' : 's'}` : 'no chapters yet'} in it.${n ? '' : at === bodyEnd(b) - 1 ? ' Chapters added at the end of the book go into it.' : ''} Chapter and scene references are unchanged; parts after it move up by one.`
+  return `Added ${chapterName(d, ch)} as ${chRef(b, ch)}, with ${n ? `${n} chapter${n === 1 ? '' : 's'}` : 'no chapters yet'} in it.${n ? '' : at === storyEnd(b) - 1 ? ' Chapters added at the end of the book go into it.' : ''} Chapter and scene references are unchanged; parts after it move up by one.`
 }
 
 /** Move a chapter (or front or back matter) to another place in the book. */

@@ -171,7 +171,7 @@ describe('add_part with no chapter to go before', () => {
     expect(await B.addPart({ title: 'The Body' })).toMatch(/as P2, with no chapters yet/)
     await B.createChapter({ title: 'Ash' })
     const b = (await read()).project.binder
-    expect(b.map((c) => c.matter || c.title || '-')).toEqual(['part', 'Chapter title', '-', 'part', 'Ash', 'acknowledgments'])
+    expect(b.map((c) => c.matter || c.title || '-')).toEqual(['part', '-', '-', 'part', 'Ash', 'acknowledgments'])
     expect(await B.outline()).toMatch(/P2[\s\S]*Ash[\s\S]*B1/)
   })
 })

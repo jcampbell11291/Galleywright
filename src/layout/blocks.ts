@@ -42,7 +42,7 @@ export function bookBlocks(data: ProjectData, doc: Document = document, scope: B
   const S = data.project.settings
   const nums = numbering(data.project.binder, S.partRestart)
   /** A chapter's title, or "Chapter 8" for a numbered one without. */
-  const own = (c: ChapterEntry): string => ownTitle(c, nums.get(c.id))
+  const own = (c: ChapterEntry): string => ownTitle(c)
   const titled = (c: ChapterEntry): string => own(c) || (c.kind === 'chapter' ? defaultTitle(nums.get(c.id)!, S) : '')
   const inPart = S.partPage ? partsOf(data.project.binder) : new Map<string, never>()
   const binder = S.partPage ? data.project.binder : data.project.binder.filter((c) => !isPart(c))

@@ -221,4 +221,10 @@ test('a numbered chapter with no title is called Chapter N, once, and the number
   await row('Arrest').click()
   await page.click('#addch')
   await expect(page.locator('#tree .row.ch .nm').getByText(`Chapter ${Number(n) + 1}`, { exact: true })).toHaveCount(1)
+  // One titled with another chapter's number goes by its own, and says so.
+  await page.fill('#ctitle', 'Chapter 99')
+  await expect(page.locator('#mnote')).toContainText('the title “Chapter 99” isn’t shown')
+  await expect(page.locator('#tree').getByText(/Chapter 99/)).toHaveCount(0)
+  await page.fill('#ctitle', '')
+  await expect(page.locator('#mnote')).toBeHidden()
 })
