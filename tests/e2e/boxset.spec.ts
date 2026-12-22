@@ -55,6 +55,8 @@ test('gathers the books and puts them in order', async () => {
   await expect(page.locator('#welcome')).toBeHidden()
   await write('Spinoff words.')
   await page.click('#iimg')
+  // The picture is copied into the book first, so it comes in a moment later.
+  await expect(page.locator('#ed figure img')).toHaveCount(1)
   await T('saveNow')
   await newBook('Custody')
   await write('Custody words.')
