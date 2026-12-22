@@ -55,13 +55,8 @@ test('gathers the books and puts them in order', async () => {
   await expect(page.locator('#welcome')).toBeHidden()
   await write('Spinoff words.')
   await page.click('#iimg')
-<<<<<<< HEAD
-  // The picture arrives a moment after the click; saving before then would leave it out.
-  await expect(page.locator('#ed .ProseMirror img')).toHaveCount(1)
-=======
   // The picture is copied into the book first, so it comes in a moment later.
   await expect(page.locator('#ed figure img')).toHaveCount(1)
->>>>>>> origin/main
   await T('saveNow')
   await newBook('Custody')
   await write('Custody words.')
