@@ -89,6 +89,7 @@ import { isHistoryTransaction } from 'prosemirror-history'
 import { ME, readBrk } from '../../core/track'
 import { ownMark, plainSlice, trackTransaction } from '../../editor/track'
 import { initReview } from './review'
+import { initSpeak, speakPlugin } from './speak'
 import { initPlan } from './plan'
 import { initChapterPlan } from './chplan'
 import { loadPlans, onPlans, planFromOutside, plansDirty, savePlans, summaryOf } from './plans'
@@ -125,6 +126,7 @@ const gPlugin = glossaryPlugin(
 const pPlugin = proofPlugin()
 const fPlugin = findPlugin()
 /** What an empty scene shows, greyed, until it is written: its plan, or for a chapter's first scene the chapter's. */
+const spPlugin = speakPlugin()
 const ghPlugin = ghostPlugin(() => {
   const sc = data && cur.scene ? data.scenes[cur.scene] : undefined
   if (!sc || sc.unreadable || chapterView) return ''
@@ -930,7 +932,7 @@ function openScene(sceneId: string, block?: number): void {
   if (chapterView) setChapterView('')
   let st = states.get(sceneId)
   if (!st) {
-    st = makeState(data.scenes[sceneId].doc, [gPlugin, pPlugin, fPlugin, ghPlugin])
+    st = makeState(data.scenes[sceneId].doc, [gPlugin, pPlugin, fPlugin, ghPlugin, spPlugin])
     states.set(sceneId, st)
   }
   view.updateState(st)
@@ -1402,6 +1404,21 @@ $('#bundo').onclick = (): void => undoAny()
 $('#bredo').onclick = (): void => redoAny()
 $('#isplit').onclick = (): void => splitScene()
 
+const speak = initSpeak({
+  view: () => view,
+  scene: () => cur.scene,
+  nextScene: () => {
+    const list = P().binder.filter((c) => !matterInfo(c.matter)?.plain || isPart(c)).flatMap((c) => c.scenes.map((s) => s.id))
+    const order = bookSceneOrder()
+    const at = order.indexOf(cur.scene)
+    const next = order.slice(at + 1).find((id) => list.includes(id) && data!.scenes[id] && !data!.scenes[id].unreadable && sceneWords(data!.scenes[id]))
+    if (!next) return false
+    openScene(next, 0)
+    return true
+  },
+  toast: (m) => toast(m),
+  esc
+})
 const review = initReview({
   data: () => data,
   open: () => {
@@ -3807,6 +3824,7 @@ function load(o: OpenedProject): void {
   const unreadable = o.unreadable || {}
   for (const c of o.project.binder) for (const r of c.scenes) if (!data.scenes[r.id]) data.scenes[r.id] = unreadableScene(r.id, unreadable[r.id] || 'missing file')
   bookPath = o.path
+  speak.stop()
   states.clear()
   clearImages()
   for (const im of o.images || []) setImage(im.name, im.data)
@@ -4924,6 +4942,8 @@ api.onMenu((a: MenuAction) => {
       return userComment()
     case 'add-note':
       return insertNote()
+    case 'read-aloud':
+      return speak.toggle()
     case 'proof':
       return toggleProof()
     case 'toggle-theme':

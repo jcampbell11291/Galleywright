@@ -450,6 +450,7 @@ function buildMenu(): void {
     {
       label: '&View',
       submenu: [
+        { label: 'Read aloud', accelerator: 'F8', click: send('read-aloud') },
         { label: 'Check spelling and grammar', accelerator: 'F7', click: send('proof') },
         { type: 'separator' },
         { label: 'Write', accelerator: 'CmdOrCtrl+1', click: send('view-write') },
