@@ -607,7 +607,8 @@ function buildForm(): void {
         .map(([k, l, t, o]) => {
           if (t === 'chk') return `<label class="f c" id="r-${k}"><input type="checkbox" id="s-${k}"><span>${l}</span></label>`
           if (t === 'sel')
-            return `<label class="f" id="r-${k}"><span>${l}</span><select id="s-${k}">${(o as [string, string][]).map(([v, n]) => `<option value="${esc(v)}">${esc(n)}</option>`).join('')}</select></label>`
+            // Long choices get the panel's whole width, under their label.
+            return `<label class="f${(o as [string, string][]).some(([, n]) => n.length > 20) ? ' v' : ''}" id="r-${k}"><span>${l}</span><select id="s-${k}">${(o as [string, string][]).map(([v, n]) => `<option value="${esc(v)}">${esc(n)}</option>`).join('')}</select></label>`
           if (t === 'num') {
             const n = o as { min: number; max?: number; step: number }
             return `<label class="f" id="r-${k}"><span>${l}</span><input type="number" id="s-${k}" min="${n.min}" max="${n.max ?? ''}" step="${n.step}"></label>`
@@ -1392,6 +1393,7 @@ function insertNote(): void {
 }
 function syncNoteBar(): void {
   const nt = selNote()
+  const opening = !!nt && $('#notebar').hidden
   $('#notebar').hidden = !nt
   if (!nt || !view) return
   let n = 0
@@ -1401,6 +1403,12 @@ function syncNoteBar(): void {
   $('#nlab').textContent = `Note ${n} · prints ${NOTE_WHERE[S().notes] || NOTE_WHERE.foot}`
   const ta = $<HTMLTextAreaElement>('#ntext')
   if (document.activeElement !== ta) ta.value = nt.node.attrs.text
+  // The bar sits at the bottom of the window: keep the note's mark in sight above it.
+  const mark = opening && view.nodeDOM(nt.pos)
+  if (mark instanceof HTMLElement) {
+    const under = mark.getBoundingClientRect().bottom + 12 - $('#notebar').getBoundingClientRect().top
+    if (under > 0) $('.writer').scrollTop += under
+  }
 }
 function setNoteText(text: string): void {
   const nt = selNote()
@@ -2717,13 +2725,13 @@ let tlView: 'story' | 'reading' = 'story'
 let tlFilter = ''
 const tlOpen = (): boolean => $('#tlp').classList.contains('open')
 
-/** A scene's place, like "3.2" (chapter 3, scene 2) or "·1" in an unnumbered section. */
+/** A scene's place, like "3.2" (chapter 3, scene 2), or the name of the unnumbered section or part it is in. */
 function sceneRef(id: string): string {
   const nums = numbers()
   for (const c of P().binder) {
     const num = c.kind === 'chapter' ? nums.get(c.id) : 0
     const i = c.scenes.findIndex((s) => s.id === id)
-    if (i >= 0) return num ? `${num}.${i + 1}` : `·${i + 1}`
+    if (i >= 0) return num ? `${num}.${i + 1}` : `${c.title || 'Untitled'}${c.scenes.length > 1 ? ` ${i + 1}` : ''}`
   }
   return ''
 }
@@ -2731,7 +2739,8 @@ function sceneLong(id: string): string {
   const ch = chapterOfScene(id)
   if (!ch) return 'Deleted scene'
   const i = ch.scenes.findIndex((s) => s.id === id)
-  return `${sceneRef(id)} ${ch.title || 'Untitled'} – ${sceneLabel(data!.scenes[id], i)}`
+  const num = ch.kind === 'chapter' && numbers().get(ch.id)
+  return `${num ? `${sceneRef(id)} ` : ''}${ch.title || 'Untitled'} – ${sceneLabel(data!.scenes[id], i)}`
 }
 const fmtDay = (d: string): string => {
   const [y, m, dd] = d.split('-').map(Number)

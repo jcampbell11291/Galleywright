@@ -2,7 +2,7 @@
 // deleted words, marked, and marks the new ones. See core/track.ts for how
 // changes are stored.
 import { Fragment, Slice, type Mark, type MarkType, type Node as PMNode } from 'prosemirror-model'
-import { EditorState, TextSelection, type Transaction } from 'prosemirror-state'
+import { EditorState, NodeSelection, TextSelection, type Transaction } from 'prosemirror-state'
 import { ReplaceStep } from 'prosemirror-transform'
 import type { DocJSON } from '../core/model'
 import { makeBrk, readBrk, type ChangeKind } from '../core/track'
@@ -175,6 +175,10 @@ export function trackTransaction(state: EditorState, tr: Transaction, by: string
   } else if (tr.selection instanceof TextSelection) {
     const p = (x: number): number => clamp(where(x, -1))
     out.setSelection(TextSelection.between(out.doc.resolve(p(tr.selection.anchor)), out.doc.resolve(p(tr.selection.head))))
+  } else if (tr.selection instanceof NodeSelection) {
+    // A note just added, or a note or picture being edited, stays selected: its bar works on the selection.
+    const p = clamp(where(tr.selection.from, 1))
+    if (out.doc.nodeAt(p)?.type === tr.selection.node.type) out.setSelection(NodeSelection.create(out.doc, p))
   }
   if (tr.storedMarksSet) out.setStoredMarks(tr.storedMarks?.filter((m) => m.type !== ins && m.type !== del) ?? null)
   if (tr.scrolledIntoView) out.scrollIntoView()

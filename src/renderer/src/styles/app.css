@@ -13,6 +13,8 @@ button:disabled{opacity:.4;cursor:default}
 button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 button.on{background:var(--soft);color:var(--ink);border-color:var(--line)}
 button.pri{background:var(--acc);color:#fff;font-weight:600}
+/* A long name that doesn't fit ends in … instead of being cut mid-letter. */
+select,input{text-overflow:ellipsis}
 select,input[type=text],input[type=number],input[type=search],input[type=date]{background:var(--bg);border:1px solid var(--line);border-radius:7px;min-height:32px;padding:0 8px;font-size:14px}
 .brand{font-weight:700;font-size:17px;margin-right:6px;display:flex;align-items:center;gap:8px}
 .brand i{width:22px;height:22px;border-radius:5px;background:var(--acc);display:inline-block;position:relative}
@@ -106,8 +108,8 @@ button.goal:hover{background:var(--paper);border-color:var(--mute)}
 .plan[hidden]{display:none}
 .plbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--bg)}
 .plbar h2{font-size:16px;margin:0 8px 0 0}
-.plbar select{font-size:13px;min-height:28px}
-.plsum{flex:1;font-size:13px;color:var(--mute)}
+.plbar select{font-size:13px;min-height:28px;max-width:150px}
+.plsum{flex:1 1 120px;font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pllabels{padding:8px 16px;border-bottom:1px solid var(--line);background:var(--soft);display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .pllabels[hidden]{display:none}
 .pllabels .lrow{display:flex;align-items:center;gap:4px}
@@ -125,12 +127,13 @@ button.goal:hover{background:var(--paper);border-color:var(--mute)}
 .card.drop-before{box-shadow:-4px 0 0 var(--acc)}
 .card.drop-after{box-shadow:4px 0 0 var(--acc)}
 .card .crow{display:flex;align-items:baseline;gap:6px}
-.card .ct,.otab .ct{flex:1;text-align:left;border:0;background:none;padding:0;min-height:0;font-weight:600;font-size:14px;color:var(--ink);cursor:pointer}
+.card .ct,.otab .ct{flex:1;text-align:left;border:0;background:none;padding:0;min-height:0;font-weight:600;font-size:14px;color:var(--ink);cursor:pointer;white-space:normal;overflow-wrap:anywhere}
 .card .ct:hover,.otab .ct:hover{text-decoration:underline}
 .card .wc,.otab .wc{font-size:12px;color:var(--mute)}
 .card textarea,.otab textarea{width:100%;box-sizing:border-box;resize:vertical;font:13px/1.4 var(--ui);border:1px solid transparent;background:var(--soft);border-radius:6px;padding:4px 6px;color:var(--ink)}
 .card textarea:focus,.otab textarea:focus{border-color:var(--line);outline:none}
 .card .cf{display:flex;flex-wrap:wrap;gap:4px}
+.card .cf input{border:1px solid var(--line);border-radius:7px;background:var(--bg);padding:0 8px}
 .card .cf select,.card .cf input{font-size:12px;min-height:24px;flex:1 1 90px;min-width:0}
 .otab{width:100%;border-collapse:collapse;font-size:13px;background:var(--paper)}
 .otab th{text-align:left;font-weight:600;color:var(--mute);padding:6px;border-bottom:1px solid var(--line);position:sticky;top:-12px;background:var(--paper)}
@@ -142,6 +145,7 @@ button.goal:hover{background:var(--paper);border-color:var(--mute)}
 .lab{display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 6px 1px 0;flex:none;vertical-align:middle}
 .row.scn.todo .nm{font-style:italic}
 .sinfo select,.sinfo input[type=text]{font-size:12px!important;min-height:26px;max-width:180px}
+.sinfo select{flex:none}
 .app.chview .sinfo{display:none}
 /* Structure: chapters and scenes planned as an outline, before they're written */
 .struct{max-width:860px;margin:0 auto;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px 18px 18px}
@@ -219,7 +223,8 @@ body.cplanon .app,body.cplanon .foot,body.cplanon .plan{margin-right:min(420px,1
 .row.drop-into{border:2px dashed var(--acc)}
 .row.dragging{opacity:.4}
 .badd{display:flex;gap:6px;flex-wrap:wrap}
-.badd button{border:1px dashed var(--line);flex:1}
+/* Grow from the label's own width, and wrap rather than squeeze: equal shares are too narrow for "+ Chapter". */
+.badd button{border:1px dashed var(--line);flex:1 0 auto}
 .files .badd button{flex-basis:auto}
 .f[hidden]{display:none}
 .badd button.pri{border-style:solid}
@@ -239,7 +244,7 @@ body.cplanon .app,body.cplanon .foot,body.cplanon .plan{margin-right:min(420px,1
 #chead:focus,#chead:hover,.chead:hover #chead{opacity:1}
 .srow{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute)}
 .srow input[type=text]{font-size:13px!important;min-height:28px;margin-left:0!important}
-#sname{white-space:nowrap;font-weight:600;margin-right:6px}
+#sname{flex:none;white-space:nowrap;font-weight:600;margin-right:6px}
 .tick{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mute);white-space:nowrap;cursor:pointer}
 .tick input{width:16px;height:16px;accent-color:var(--acc)}
 :is(#ed,#ed2,#chv) .ProseMirror{color:var(--ink);caret-color:var(--acc);font-family:var(--font),Georgia,serif;font-size:var(--fs);line-height:var(--lh);outline:none;min-height:50vh;hyphens:auto;white-space:pre-wrap;word-wrap:break-word}
@@ -289,10 +294,12 @@ body.cplanon .app,body.cplanon .foot,body.cplanon .plan{margin-right:min(420px,1
 .spkbar select{min-height:30px;max-width:190px;min-width:0}
 .spk{background:light-dark(#dcebf7,#22384a)}
 .spkw{background:light-dark(#a9d0ee,#356182);border-radius:2px}
-.notebar{position:sticky;bottom:8px;z-index:4;display:flex;gap:8px;align-items:flex-start;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.14);padding:8px;margin:8px 0;font-size:13px}
+/* The writing pane's 40vh of space at the end would otherwise hold the bar up in the middle of the window. */
+.notebar{position:sticky;bottom:calc(8px - 40vh);z-index:4;display:flex;gap:8px;align-items:flex-start;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.14);padding:8px;margin:8px 0;font-size:13px}
 .notebar[hidden]{display:none}
 .notebar textarea{flex:1;font:14px/1.4 var(--ui);min-height:3.2em;resize:vertical;border:1px solid var(--line);border-radius:6px;padding:4px 6px;background:var(--paper);color:var(--ink)}
 .notebar .nside{display:flex;flex-direction:column;gap:4px;align-items:stretch}
+.notebar .nside:first-child{flex:0 1 110px}
 .notebar .nlab{color:var(--mute);font-size:12px}
 :is(#ed,#ed2,#chv) .ProseMirror p:is(.msgin,.msgout){text-indent:0;text-align:left;font-family:"Instrument Sans",system-ui,sans-serif;font-size:.85em;line-height:1.35;border:1px solid currentColor;border-radius:.9em;padding:.3em .75em;width:fit-content;min-width:3em;max-width:72%;margin:.4em 0}
 :is(#ed,#ed2,#chv) .ProseMirror p.msgout{margin-left:auto;background:var(--line);border-color:var(--line)}
@@ -370,6 +377,9 @@ body.cplanon .app,body.cplanon .foot,body.cplanon .plan{margin-right:min(420px,1
 .wbtns button.pri{border-color:var(--acc)}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 8px 8px 16px;border-radius:10px;display:none;align-items:center;gap:10px;z-index:50;font-size:14px;max-width:calc(100% - 32px)}
 .toast.show{display:flex}
+/* Above the bar at the bottom, not over its buttons. */
+body:has(.spkbar:not([hidden])) .toast{bottom:92px}
+body:has(.notebar:not([hidden])) .toast{bottom:150px}
 .toast button{color:var(--bg);border-color:rgba(127,127,127,.5)}
 dialog{border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);max-width:440px;padding:20px}
 dialog::backdrop{background:rgba(0,0,0,.4)}
@@ -392,8 +402,8 @@ dialog menu{display:flex;justify-content:flex-end;gap:8px;padding:0;margin:16px 
 .f.v input,.f.v select{width:100%}
 textarea{width:100%;font:15px/1.45 var(--ui);color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;resize:vertical}
 .mentions{display:flex;flex-direction:column;gap:2px}
-.mentions button{text-align:left;justify-content:flex-start;display:flex;gap:8px;border:1px solid transparent;min-height:32px;font-size:14px}
-.mentions button span{color:var(--mute);margin-left:auto}
+.mentions button{white-space:normal;overflow-wrap:anywhere;padding-top:4px;padding-bottom:4px;line-height:1.3;text-align:left;justify-content:flex-start;display:flex;gap:8px;border:1px solid transparent;min-height:32px;font-size:14px}
+.mentions button span{color:var(--mute);margin-left:auto;flex:none}
 .setup.wide{width:min(640px,100%)}
 .aitext{width:100%;box-sizing:border-box;font:12px/1.4 ui-monospace,Consolas,monospace;white-space:pre;overflow:auto;resize:vertical;margin:6px 0 8px;background:var(--bg);color:var(--ink);border:1px solid var(--line);padding:8px}
 .htitle{font:700 22px/1.2 var(--ui)!important;border-color:transparent!important;flex:1;margin-right:8px;padding:0 4px!important}
@@ -461,6 +471,19 @@ textarea{width:100%;font:15px/1.45 var(--ui);color:inherit;background:var(--bg);
 .rail{width:clamp(150px,28%,250px)}
 .wwrap .sheet{padding-left:min(calc(var(--mo) * 1in),6%);padding-right:min(calc(var(--mo) * 1in),6%)}
 
+/* A narrow writing pane (a pinned panel, both panes in a small window): the comments go under
+   the page instead of squeezing it to a strip, and rows of controls wrap. */
+.writer{container:pane/inline-size}
+@container pane (max-width:560px){
+ .wwrap{flex-direction:column;align-items:center}
+ .rail{width:100%;max-width:420px;min-height:0!important}
+ .ccard{position:static;margin-bottom:8px}
+ .crow,.trkbar,.sinfo{flex-wrap:wrap}
+ #ctitle{flex:1 1 180px}
+ #spov{flex:1 1 90px}
+ .trkbar{margin-left:-8px;margin-right:-8px}
+ .trkbar #trkwhat{flex:1 1 60%}
+}
 .ccard.claude .who span:first-child{color:var(--acc)}
 
 /* Spelling and grammar */
@@ -479,6 +502,7 @@ body.refpin #refp{box-shadow:none;transition:none;z-index:14;top:var(--barh,46px
 .setup .hbtns{display:flex;gap:4px}
 #rpin[aria-pressed=true]{background:var(--soft);color:var(--ink);border-color:var(--line)}
 .rtools{display:flex;gap:6px;margin:10px 0 8px}
+#snname{flex:1}
 #rsearch{flex:1;min-width:0;min-height:34px;font-size:14px;border:1px solid var(--line);border-radius:8px;padding:0 8px;background:var(--bg)}
 .rtabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}
 .rtabs button{min-height:28px;font-size:13px;border:1px solid var(--line);border-radius:14px;padding:0 10px}
@@ -539,7 +563,7 @@ body.refpin #refp{box-shadow:none;transition:none;z-index:14;top:var(--barh,46px
 #chv .chv-sc{display:block;margin:1.4em 0 .5em;padding:0;border:0;background:none;min-height:0;font:12px var(--ui);color:var(--mute);letter-spacing:.04em;text-transform:uppercase;cursor:pointer}
 #chv .chv-sc:first-child{margin-top:0}
 #chv .chv-sc:hover,#chv .chv-sc:focus-visible{color:var(--acc)}
-#chv .chv-orn{text-align:center;text-indent:0;margin:calc(var(--lh) * .5) 0 0}
+#chv p.chv-orn{text-align:center;text-indent:0;margin:calc(var(--lh) * .5) 0 0}
 #chv .chv-sc+p,#chv .chv-sc+:is(h2,blockquote){text-indent:0}
 
 /* Series panel */
@@ -571,7 +595,7 @@ input[type=date],input[type=time]{background:var(--bg);border:1px solid var(--li
 .tev.open{background:var(--soft);border:1px solid var(--line);margin:4px 0}
 .tevh{display:grid;grid-template-columns:5.5em minmax(0,1fr) auto;column-gap:10px;align-items:baseline;padding:6px 8px;border-radius:8px;cursor:pointer}
 .tevh:hover{background:var(--soft)}
-.tevh .tm{color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tevh .tm{color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .tevh .tt{font-size:15px;color:var(--ink)}
 .tevh .tmeta{grid-column:2/-1;font-size:12px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tevh .tmeta:empty{display:none}
