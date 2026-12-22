@@ -2,6 +2,7 @@
 // so the editor, the page preview and every export can use them without
 // asking the main process again. No Electron imports.
 import { imageMime } from '../core/model'
+import { cleanImage } from './clean-image'
 
 export interface ImageInfo {
   name: string
@@ -58,7 +59,9 @@ export function imageSize(b: Uint8Array): { w: number; h: number } {
   return { w: 0, h: 0 }
 }
 
-export function setImage(name: string, data: Uint8Array): ImageInfo {
+/** Keeps a picture for use, without the hidden details (place, camera, owner) that its file may hold. */
+export function setImage(name: string, file: Uint8Array): ImageInfo {
+  const data = cleanImage(file)
   const mime = imageMime(name)
   const info = { name, data, mime, url: `data:${mime};base64,${base64(data)}`, ...imageSize(data) }
   images.set(name, info)
