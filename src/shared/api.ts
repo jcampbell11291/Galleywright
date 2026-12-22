@@ -176,8 +176,8 @@ export interface GalleyApi {
   readSnapshot(scene: string, id: string): Promise<Snapshot>
   writeSnapshot(snap: Snapshot): Promise<void>
   trashSnapshot(scene: string, id: string): Promise<void>
-  /** Open the Claude Desktop extension so Claude Desktop offers to install it. */
-  connectClaude(): Promise<{ ok: boolean; message: string; file: string }>
+  /** Save the Claude Desktop extension where the writer chooses; null if they cancelled. */
+  saveClaudeExtension(): Promise<string | null>
   /** Where the MCP server is, for other AI apps' setup. */
   aiConnection(): Promise<AiConnection>
   /** Add the server to Gemini CLI's settings; returns the settings file. */

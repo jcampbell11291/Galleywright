@@ -3,7 +3,8 @@
 // their buttons, text cut off with no "…", controls on top of each other or past
 // the edge of the window.
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -130,6 +131,28 @@ const faults = (scope: string): Promise<string[]> =>
     return [...out]
   }, scope)
 
+const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8')
+/**
+ * What someone using the keyboard or a screen reader would trip over: axe's
+ * WCAG 2.1 AA rules (names, roles, contrast), and things that can be clicked
+ * but not reached with the keyboard.
+ */
+async function barriers(scope: string): Promise<string[]> {
+  if (!(await page.evaluate(() => 'axe' in window))) await page.evaluate(axe)
+  return page.evaluate(async (sel) => {
+    const r = await (window as any).axe.run(
+      { include: [sel], exclude: ['.page', '#stage'] },
+      { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'], resultTypes: ['violations'] }
+    )
+    const out: string[] = r.violations.flatMap((v: any) => v.nodes.map((n: any) => `${v.id} ${n.target.join(' ')}${v.id === 'color-contrast' ? ` (${n.any[0]?.data?.contrastRatio}:1, ${n.any[0]?.data?.fgColor} on ${n.any[0]?.data?.bgColor})` : ''}`))
+    const reach = 'button,a[href],input,select,textarea,summary,label,option,[tabindex],[contenteditable=true]'
+    for (const root of document.querySelectorAll(sel))
+      for (const e of root.querySelectorAll<HTMLElement>('*'))
+        if (e.checkVisibility() && getComputedStyle(e).cursor === 'pointer' && !e.closest(reach) && getComputedStyle(e.parentElement!).cursor !== 'pointer') out.push(`mouse only: ${e.tagName.toLowerCase()}${e.id ? '#' + e.id : '.' + e.className} "${(e.textContent || '').trim().slice(0, 30)}"`)
+    return out
+  }, scope)
+}
+
 const found: string[] = []
 /** Look at one thing at every window size. */
 async function look(what: string, scope: string, sizes: readonly (readonly [number, number])[] = SIZES): Promise<void> {
@@ -145,6 +168,12 @@ async function look(what: string, scope: string, sizes: readonly (readonly [numb
     if (shots) await page.screenshot({ path: path.join(shots, `fit-${what.replace(/\W+/g, '-')}-${width}.png`) })
   }
   await page.setViewportSize({ width: 1400, height: 900 })
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme)
+    await page.waitForTimeout(250)
+    for (const b of await barriers(scope)) found.push(`${what}, ${theme}: ${b}`)
+  }
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'light'))
 }
 const check = (): void => {
   const f = found.splice(0)
@@ -157,6 +186,7 @@ const closeAll = async (): Promise<void> => {
 }
 
 test('welcome screen and questions', async () => {
+  await expect(page.locator('#welcome')).toBeVisible({ timeout: 30_000 })
   await look('welcome', '#welcome')
   await page.click('#wnew')
   await look('question', '#dlg')

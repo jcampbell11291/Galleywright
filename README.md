@@ -61,7 +61,8 @@ anyway**.
 - **For printers**: a picture can fill its page to the edges, and *Bleed* in
   Book setup adds the 0.125 in past the cut that KDP and IngramSpark ask for.
   Book setup says so when the margins are too small for the page count. The
-  File panel can make a PDF/X-1a:2001 in black and white for a print shop, and
+  File panel can make a PDF/X-1a:2001 in black and white for a print shop
+  (experimental: no print shop has checked one yet), and
   a large print edition at 16 or 18 points, without changing the book.
 - **Plot grid** (*Plan > Grid*): a row for each scene, a column for each
   plotline. Write what the scene does for each one and see where a plotline
@@ -171,8 +172,9 @@ anyway**.
   suggestions, *Add to dictionary* (saved with the book) or *Ignore*. Turn it
   off or on with F7.
 - **Claude, through Claude Desktop** (optional): Book → *Connect Claude
-  Desktop…* installs a Claude Desktop extension (`galleywright.mcpb`, a local
-  MCP server). Claude can then read and search the manuscript, add margin
+  Desktop…* saves a Claude Desktop extension (`galleywright.mcpb`, a local
+  MCP server) to add under Claude Desktop's Settings → Extensions → Advanced
+  settings. Claude can then read and search the manuscript, add margin
   comments, make the edits you ask for, add scenes and chapters, and keep the
   glossary and case files up to date. It runs on your own Claude plan; there
   is no API key, and the book never leaves your computer except as the text

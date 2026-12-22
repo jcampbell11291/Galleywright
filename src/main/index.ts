@@ -329,7 +329,6 @@ function createWindow(): void {
     if (/^https:\/\//.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
-  win.webContents.session.setSpellCheckerLanguages(['en-US'])
   win.webContents.on('context-menu', (_e, params) => {
     const items: MenuItemConstructorOptions[] = []
     for (const s of params.dictionarySuggestions.slice(0, 6)) {
@@ -546,22 +545,24 @@ async function askSavePath(defaultName: string, kind: ExportKind): Promise<strin
 const mcpbPath = (): string => (app.isPackaged ? path.join(process.resourcesPath, 'galleywright.mcpb') : path.join(here, '../mcp/galleywright.mcpb'))
 
 /**
- * Hand the extension to Claude Desktop, which shows its own install screen.
- * Returns what happened, for the page to show.
+ * Save the extension where the writer chooses (Downloads to start with), to add
+ * in Claude Desktop's settings. Returns the file, or null if they cancelled.
  */
-async function connectClaude(): Promise<{ ok: boolean; message: string; file: string }> {
-  const src = mcpbPath()
-  // Copy it somewhere stable and readable, named so Claude Desktop shows a sensible file name.
-  const dst = path.join(app.getPath('userData'), 'galleywright.mcpb')
-  await fs.mkdir(path.dirname(dst), { recursive: true })
-  await fs.copyFile(src, dst)
-  if (testDir) return { ok: true, message: 'test', file: dst }
-  const err = await shell.openPath(dst)
-  if (err) {
-    shell.showItemInFolder(dst)
-    return { ok: false, message: err, file: dst }
+async function saveClaudeExtension(): Promise<string | null> {
+  let dst: string | undefined
+  if (testDir) dst = path.join(testDir, 'galleywright.mcpb')
+  else {
+    const r = await dialog.showSaveDialog(win!, {
+      title: 'Save the Claude Desktop extension',
+      defaultPath: path.join(app.getPath('downloads'), 'galleywright.mcpb'),
+      filters: [{ name: 'Claude Desktop extension', extensions: ['mcpb'] }]
+    })
+    dst = r.canceled ? undefined : r.filePath
   }
-  return { ok: true, message: '', file: dst }
+  if (!dst) return null
+  await fs.writeFile(dst, await fs.readFile(mcpbPath()))
+  if (!testDir) shell.showItemInFolder(dst)
+  return dst
 }
 
 /* ---------- other AI apps (Gemini CLI, LM Studio, …) ---------- */
@@ -683,7 +684,7 @@ function handlers(): void {
   ipcMain.handle('snap:read', async (_e, scene: string, id: string) => readSnapshot(await requireProject(), scene, id))
   onBook('snap:write', async (dir, snap: Snapshot) => writeSnapshot(dir, snap))
   onBook('snap:trash', async (dir, scene: string, id: string) => trashSnapshot(dir, scene, id))
-  ipcMain.handle('claude:connect', () => connectClaude())
+  ipcMain.handle('claude:save-extension', () => saveClaudeExtension())
   ipcMain.handle('ai:connection', () => aiConnection())
   ipcMain.handle('ai:add-gemini', (_e, o?: AiOptions) => addToGemini(o))
   ipcMain.handle('ai:open-lmstudio', async (_e, o?: AiOptions) => {
@@ -1056,6 +1057,10 @@ else {
     app.setAppUserModelId('io.github.jcampbell11291.galleywright')
     serveRenderer()
     useTrustFile(path.join(app.getPath('userData'), 'trusted-network-folders.json'))
+    // Harper checks spelling on this computer. Chromium's own checker downloads
+    // a dictionary from Google at the start, even when it is turned off here and
+    // for the window, unless it has no language to download one for.
+    session.defaultSession.setSpellCheckerLanguages([])
     // The app needs no camera, microphone, location or notifications: refuse every request.
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false))
     session.defaultSession.setPermissionCheckHandler(() => false)
