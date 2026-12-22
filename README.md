@@ -338,6 +338,8 @@ paths come from native dialogs or the recent-books list.
 Galleywright is free. If it helps you write, you can
 [buy me a coffee](https://buymeacoffee.com/jcampbell11291).
 
+Galleywright will never have ads.
+
 ## Licence
 
 Galleywright is free software under the GNU General Public License v3 or
