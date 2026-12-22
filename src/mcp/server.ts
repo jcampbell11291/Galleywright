@@ -20,7 +20,7 @@ const INSTRUCTIONS = `Galleywright is the author's book-writing app. These tools
 - Prefer margin comments (add_comment) for suggestions, notes and continuity problems. Change the author's text only when they ask you to.
 - For small edits use replace_in_scene; use write_scene only to rewrite a whole scene. Every scene you change gets a snapshot of the earlier text first, which the author can compare and restore in the app.
 - The app saves about a second after the author types, so very recent typing may not be in the files yet.
-- Planning lives apart from the manuscript text: chapter and whole-book plans (read_plan, write_plan), each scene's synopsis, point of view, status and label (update_scene_info, create_label), and planned chapters and scenes made without text (create_chapter, create_scene). Reorder with move_chapter and move_scene, then run get_outline again, since references follow positions.
+- Planning lives apart from the manuscript text: chapter and whole-book plans (read_plan, write_plan), each scene's synopsis, point of view, status and label (update_scene_info, create_label), the plot grid of scenes against plotlines (read_plot_grid, create_plotline, update_scene_info), and planned chapters and scenes made without text (create_chapter, create_scene). Reorder with move_chapter and move_scene, then run get_outline again, since references follow positions.
 - Also here: chapter headings and running heads (update_chapter), front and back matter (add_front_back_matter), parts that group chapters (add_part; they count as positions in the outline too), writing goals and progress (get_goals, read only), the story timeline (list_timeline), and for a book in a series its shared plot and threads (read_series, update_series).
 - Nothing here deletes anything.`
 
@@ -130,8 +130,8 @@ export function makeServer(): McpServer {
     'update_scene_info',
     {
       title: 'Plan a scene',
-      description: 'Set a scene’s planning details: its synopsis (what happens, shown on its index card), point of view, status (outline = not written yet, draft, revised, final) and label. Leaves the scene’s text alone. Omit a field to keep it.',
-      inputSchema: { scene: sceneRef, synopsis: z.string().optional(), pov: z.string().optional().describe('Whose point of view, e.g. a character’s name.'), status: z.enum(['outline', 'draft', 'revised', 'final']).optional(), label: z.string().optional().describe('A label name from get_outline; empty to clear.'), book },
+      description: 'Set a scene’s planning details: its synopsis (what happens, shown on its index card), point of view, status (outline = not written yet, draft, revised, final), label, and what it does in each plotline of the plot grid. Leaves the scene’s text alone. Omit a field to keep it.',
+      inputSchema: { scene: sceneRef, synopsis: z.string().optional(), pov: z.string().optional().describe('Whose point of view, e.g. a character’s name.'), status: z.enum(['outline', 'draft', 'revised', 'final']).optional(), label: z.string().optional().describe('A label name from get_outline; empty to clear.'), plots: z.record(z.string(), z.string()).optional().describe('What happens in this scene in each plotline, by plotline name, e.g. {"The case": "Finds the ledger"}. Empty text clears one; plotlines left out stay as they are.'), book },
       annotations: WR
     },
     run(B.updateSceneInfo)
@@ -207,6 +207,17 @@ export function makeServer(): McpServer {
       annotations: WR
     },
     run(B.createLabel)
+  )
+  s.registerTool('read_plot_grid', { title: 'Read the plot grid', description: 'The plot grid: what each scene does in each plotline (main plot, subplots, the case…). Planning only, never printed.', inputSchema: { book }, annotations: RO }, run(B.plotGrid))
+  s.registerTool(
+    'create_plotline',
+    {
+      title: 'Add a plotline',
+      description: 'Add a column to the plot grid, e.g. a subplot or a relationship. Fill it in scene by scene with update_scene_info.',
+      inputSchema: { name: z.string(), color: z.string().optional().describe('#rrggbb. Default: the next colour in the app’s set.'), book },
+      annotations: WR
+    },
+    run(B.createPlotline)
   )
   s.registerTool(
     'get_goals',

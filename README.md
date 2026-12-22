@@ -54,6 +54,10 @@ anyway**.
   number, and whether chapter numbers start again in each part. The File panel
   can export one part. Headings like "Part Two" in a draft you import become
   parts when a chapter follows them.
+- **Plot grid** (*Plan > Grid*): a row for each scene, a column for each
+  plotline. Write what the scene does for each one and see where a plotline
+  goes quiet. Columns have a colour, can be moved, and can start from your
+  scene labels. Assistants can read it and fill it in. Never printed.
 - **Themes** (top of *Book setup*): six looks to start from, one of them large
   print, and your own. *Save this look* keeps the book's typeface, spacing,
   openings, headers and part pages under a name, with the page size too if you

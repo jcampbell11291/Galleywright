@@ -389,6 +389,8 @@ export interface ProjectFile {
   glossaries: GlossaryList[]
   /** Scene labels for planning: name and colour. */
   labels?: SceneLabel[]
+  /** The columns of the plot grid, in order. */
+  plotlines?: SceneLabel[]
   /** The ebook's cover: a file name in the book's images folder. */
   cover?: string
   /** Words this book's spell check accepts (added with "Add to dictionary"). */
@@ -457,6 +459,8 @@ export interface SceneFile {
   status: SceneStatus
   /** A few lines on what happens: shown on index cards and in the outline, never printed. */
   synopsis?: string
+  /** What happens in this scene in each plotline, by plotline id. Never printed. */
+  plots?: Record<string, string>
   /** Whose point of view the scene is told from (usually a character's name). */
   pov?: string
   /** A SceneLabel id from project.json. */
@@ -715,6 +719,18 @@ function cleanView(raw: unknown): ViewState {
   }
 }
 
+const cleanLabels = (raw: SceneLabel[]): SceneLabel[] =>
+  raw
+    .filter((l) => l && typeof l.name === 'string')
+    .slice(0, 50)
+    .map((l) => ({ id: safeId(l.id), name: l.name.slice(0, 60), color: typeof l.color === 'string' && /^#[0-9a-f]{6}$/i.test(l.color) ? l.color : LABEL_COLORS[7] }))
+
+function cleanPlots(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const kept = Object.entries(raw).filter((x): x is [string, string] => SAFE_ID_RE.test(x[0]) && typeof x[1] === 'string' && !!x[1].trim())
+  return kept.length ? Object.fromEntries(kept.slice(0, 200).map(([k, v]) => [k, v.slice(0, 5000)])) : undefined
+}
+
 /** Fill in anything missing from an older or hand-edited project.json. */
 export function migrateProject(raw: unknown): ProjectFile {
   const p = (raw && typeof raw === 'object' ? raw : {}) as Partial<ProjectFile>
@@ -746,11 +762,9 @@ export function migrateProject(raw: unknown): ProjectFile {
       })),
     glossaries: cleanLists(p.glossaries) ?? defaultGlossaries(),
     labels: Array.isArray(p.labels)
-      ? p.labels
-          .filter((l) => l && typeof l.name === 'string')
-          .slice(0, 50)
-          .map((l) => ({ id: safeId(l.id), name: l.name.slice(0, 60), color: typeof l.color === 'string' && /^#[0-9a-f]{6}$/i.test(l.color) ? l.color : LABEL_COLORS[7] }))
+      ? cleanLabels(p.labels)
       : defaultLabels(),
+    ...(Array.isArray(p.plotlines) && p.plotlines.length ? { plotlines: cleanLabels(p.plotlines) } : {}),
     ...(typeof p.cover === 'string' && IMAGE_RE.test(p.cover) ? { cover: p.cover } : {}),
     dictionary: Array.isArray(p.dictionary) ? p.dictionary.filter((w): w is string => typeof w === 'string' && !!w.trim()).slice(0, 20000) : [],
     ...(p.track === true ? { track: true } : {}),
@@ -851,6 +865,7 @@ export function migrateScene(raw: unknown, id: string): SceneFile {
     title: typeof s.title === 'string' ? s.title : '',
     status: s.status === 'revised' || s.status === 'final' || s.status === 'outline' ? s.status : 'draft',
     ...(typeof s.synopsis === 'string' && s.synopsis ? { synopsis: s.synopsis.slice(0, 5000) } : {}),
+    ...(cleanPlots(s.plots) ? { plots: cleanPlots(s.plots) } : {}),
     ...(typeof s.pov === 'string' && s.pov.trim() ? { pov: s.pov.trim().slice(0, 100) } : {}),
     ...(typeof s.label === 'string' && SAFE_ID_RE.test(s.label) ? { label: s.label } : {}),
     doc,
@@ -1185,12 +1200,14 @@ export function mergeProject(ours: ProjectFile, theirs: ProjectFile, base?: Proj
     else out.binder = keepLater(out.binder, base.binder, theirs.binder, ['scenes'])
     out.glossaries = keepLater(out.glossaries, base.glossaries, theirs.glossaries)
     if (out.labels) out.labels = keepLater(out.labels, base.labels ?? [], theirs.labels ?? [])
+    if (out.plotlines) out.plotlines = keepLater(out.plotlines, base.plotlines ?? [], theirs.plotlines ?? [])
   }
   const gone = {
     chapters: new Set(base?.binder.map((c) => c.id)),
     scenes: new Set(base?.binder.flatMap((c) => c.scenes.map((s) => s.id))),
     lists: new Set(base?.glossaries.map((g) => g.id)),
     labels: new Set(base?.labels?.map((l) => l.id)),
+    plotlines: new Set(base?.plotlines?.map((l) => l.id)),
     words: new Set(base?.dictionary)
   }
   const have = new Set([...out.binder.flatMap((c) => c.scenes.map((s) => s.id)), ...gone.scenes])
@@ -1215,6 +1232,7 @@ export function mergeProject(ours: ProjectFile, theirs: ProjectFile, base?: Proj
   })
   for (const g of theirs.glossaries) if (!gone.lists.has(g.id) && !out.glossaries.some((x) => x.id === g.id)) out.glossaries.push({ ...g })
   for (const l of theirs.labels ?? []) if (!gone.labels.has(l.id) && !(out.labels ??= []).some((x) => x.id === l.id)) out.labels.push({ ...l })
+  for (const l of theirs.plotlines ?? []) if (!gone.plotlines.has(l.id) && !(out.plotlines ??= []).some((x) => x.id === l.id)) out.plotlines.push({ ...l })
   for (const w of theirs.dictionary) if (!gone.words.has(w) && !out.dictionary.includes(w)) out.dictionary.push(w)
   return out
 }
