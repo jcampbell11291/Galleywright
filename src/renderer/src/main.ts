@@ -89,6 +89,7 @@ import { isHistoryTransaction } from 'prosemirror-history'
 import { ME, readBrk } from '../../core/track'
 import { ownMark, plainSlice, trackTransaction } from '../../editor/track'
 import { initReview } from './review'
+import { initThesaurus } from './thesaurus'
 import { initSpeak, speakPlugin } from './speak'
 import { initPlan } from './plan'
 import { initChapterPlan } from './chplan'
@@ -1418,6 +1419,14 @@ const speak = initSpeak({
   },
   toast: (m) => toast(m),
   esc
+})
+const thesaurus = initThesaurus({ view: () => view, locked, toast: (m) => toast(m), esc })
+$('#bthes').onclick = (): void => thesaurus.open()
+// A right click puts the cursor where it lands, so the menu's Thesaurus is for that word.
+$('#ed').addEventListener('contextmenu', (e) => {
+  const at = view?.posAtCoords({ left: e.clientX, top: e.clientY })
+  if (!view || !at || (at.pos >= view.state.selection.from && at.pos <= view.state.selection.to)) return
+  view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(at.pos))))
 })
 const review = initReview({
   data: () => data,
@@ -4944,6 +4953,8 @@ api.onMenu((a: MenuAction) => {
       return insertNote()
     case 'read-aloud':
       return speak.toggle()
+    case 'thesaurus':
+      return thesaurus.open()
     case 'proof':
       return toggleProof()
     case 'toggle-theme':

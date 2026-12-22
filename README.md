@@ -72,6 +72,11 @@ anyway**.
   in the bar at the bottom. Only voices installed on the computer are used, so
   nothing is sent anywhere; Windows adds more under Settings → Time & language
   → Speech.
+- **Thesaurus** (*Thesaurus* in the toolbar, Shift+F7, or right-click a word):
+  other words for the one at the cursor, by meaning: the same, more exact or
+  close, broader, and opposite. They come in the same form ("ran" offers
+  "sprinted", "wolves" "canids") with the same capitals; click one to use it,
+  or Ctrl+click to look it up. Works offline, from Princeton WordNet.
 - **Footnotes and endnotes**: *Note* in the toolbar (Ctrl+Alt+F) puts a
   numbered mark at the cursor and opens a bar to type the note. Book setup →
   Notes prints them at the foot of the page, at the end of each chapter, or in a

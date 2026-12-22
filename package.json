@@ -13,6 +13,7 @@
     "build": "electron-vite build && npm run build:mcp",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
+    "thesaurus": "node scripts/thesaurus.mjs",
     "e2e": "playwright test --trace off",
     "dist": "npm run build && electron-builder --win --publish never",
     "release": "npm run build && electron-builder --win --publish always",
@@ -53,6 +54,7 @@
     "ulid": "^3.0.2",
     "vite": "^8.4.3",
     "vitest": "^5.1.2",
+    "wordnet-db": "^3.1.14",
     "zod": "^4.6.7"
   }
 }

@@ -551,3 +551,15 @@ input[type=date],input[type=time]{background:var(--bg);border:1px solid var(--li
 #sleft .sarc0{white-space:pre-wrap}
 #sleft .sthread .srow b{flex:1;font-weight:500}
 #sleft .sthread .st{font-size:12px;color:var(--mute)}
+/* Thesaurus */
+.thmenu{width:380px;max-width:calc(100vw - 16px);max-height:min(420px,60vh);display:flex;flex-direction:column;box-sizing:border-box}
+.thmenu[hidden]{display:none}
+.thmenu .note{margin:6px 0}
+.thmenu .thq{display:flex;gap:6px}
+.thmenu .thq input{flex:1;min-width:0}
+.thmenu .thb{overflow:auto;min-height:0}
+.thmenu section{border-top:1px solid var(--line);padding:6px 0}
+.thmenu .thd{margin:0 0 4px;color:var(--mute)}
+.thmenu .thr{display:flex;gap:6px;align-items:baseline}
+.thmenu .thr>span{flex:none;width:68px;font-size:11px;color:var(--mute)}
+.thmenu .thr button{font-size:14px;min-height:26px;padding:0 6px}

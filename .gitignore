@@ -1,5 +1,6 @@
 node_modules/
 out/
+src/renderer/public/thesaurus.bin
 dist/
 test-results/
 playwright-report/
