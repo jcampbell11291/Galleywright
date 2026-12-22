@@ -136,6 +136,16 @@ test('drags a scene to a place among a chapter’s scenes', async () => {
   }
   expect(await titles()).toEqual(['One', 'Two', 'Three'])
   const scene = (name: string) => page.locator('#tree .row.scn', { hasText: name })
+  await page.evaluate(() => {
+    const t0 = performance.now()
+    const log = (m: string) => console.error('PROBE ' + Math.round(performance.now() - t0) + ' ' + m)
+    const nm = (e: any) => (e?.closest?.('.row')?.textContent || e?.tagName || '') + '#' + (e?.id || '')
+    for (const k of ['mousedown', 'mouseup', 'dragstart', 'dragend', 'drop', 'dragover'])
+      document.addEventListener(k, (e: any) => log(`${k} ${e.clientX},${e.clientY} ${nm(e.target)}`), true)
+    new MutationObserver((ms) => log('tree redrawn ' + ms.length)).observe(document.querySelector('#tree')!, { childList: true })
+    document.querySelector('.binder')!.addEventListener('scroll', () => log('scroll ' + document.querySelector('.binder')!.scrollTop))
+    log(`window ${innerWidth}x${innerHeight} ` + [...document.querySelectorAll('#tree .row')].map((r) => r.textContent + '@' + Math.round(r.getBoundingClientRect().top)).join(' | '))
+  })
   await scene('Three').dragTo(scene('Two'), { targetPosition: { x: 60, y: 4 } })
   await expect.poll(titles).toEqual(['One', 'Three', 'Two'])
 })
