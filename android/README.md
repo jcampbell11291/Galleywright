@@ -25,3 +25,5 @@ Set `GALLEY_ANDROID_KEY` (a keystore, alias `galleywright-test`) and `GALLEY_AND
 npx vitest run tests/unit/mobile-session.test.ts
 npm run build:mobile && npx playwright test -c playwright.mobile.config.ts --trace off
 ```
+
+The Java file handling has a test of its own, `StorageTest`, which runs on an emulator or a phone. How to run it is at the top of its file.
