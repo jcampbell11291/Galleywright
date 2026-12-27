@@ -12,7 +12,7 @@ Windows first.
 
 ## Status
 
-Version 0.1, an early build for testing. Installers are not code-signed yet,
+Version 0.4.2, an early build for testing. Installers are not code-signed yet,
 so Windows SmartScreen will warn "unknown publisher"; choose **More info → Run
 anyway**.
 
