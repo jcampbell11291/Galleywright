@@ -1,0 +1,43 @@
+plugins { id 'com.android.application' }
+
+// The key that signs test builds is kept out of the repository. Android only
+// installs an update signed with the same key as the app already there.
+def keyFile = System.getenv('GALLEY_ANDROID_KEY')
+
+android {
+    namespace 'io.github.jcampbell11291.galleywright.mobile'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'io.github.jcampbell11291.galleywright.mobile'
+        minSdk 30
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+    }
+    signingConfigs {
+        if (keyFile) test {
+            storeFile file(keyFile)
+            storePassword System.getenv('GALLEY_ANDROID_KEY_PASS')
+            keyAlias 'galleywright-test'
+            keyPassword System.getenv('GALLEY_ANDROID_KEY_PASS')
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig keyFile ? signingConfigs.test : signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// The page is built by Vite, from the repository's root: npm run build:mobile
+tasks.register('checkPage') {
+    doLast {
+        if (!file('src/main/assets/www/index.html').exists()) throw new GradleException('Run "npm run build:mobile" in the repository first.')
+    }
+}
+preBuild.dependsOn 'checkPage'

@@ -17,6 +17,7 @@
     "e2e": "playwright test --trace off",
     "dist": "npm run build && electron-builder --win --publish never",
     "release": "npm run build && electron-builder --win --publish always",
+    "build:mobile": "vite build -c vite.mobile.config.ts",
     "build:mcp": "vite build -c vite.mcp.config.ts && node scripts/pack-mcpb.mjs"
   },
   "devDependencies": {
