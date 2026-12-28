@@ -323,7 +323,7 @@ body.cplanon .app,body.cplanon .foot,body.cplanon .plan{margin-right:min(420px,1
 @keyframes ProseMirror-cursor-blink{to{visibility:hidden}}
 .ProseMirror-focused .ProseMirror-gapcursor{display:block}
 .desk{background:var(--view);display:flex;flex-direction:column;position:relative}
-.dbar{display:flex;align-items:center;gap:4px;padding:6px 10px;color:#f2f1f4;background:rgba(0,0,0,.25);flex-wrap:wrap;position:sticky;top:0;z-index:2}
+.dbar{display:flex;align-items:center;gap:4px;padding:6px 10px;color:#f2f1f4;background:linear-gradient(rgba(0,0,0,.25),rgba(0,0,0,.25)),var(--view);flex-wrap:wrap;position:sticky;top:0;left:0;z-index:2}
 .dbar button{color:#f2f1f4;border-color:rgba(255,255,255,.18)}
 .dbar button:hover{background:rgba(255,255,255,.1)}
 .dbar button.on{background:#f2f1f4;color:#17161a}
