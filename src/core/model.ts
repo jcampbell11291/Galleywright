@@ -79,7 +79,11 @@ export interface ChapterEntry {
   /** 'chapter' gets a number; 'unnumbered' is for a prologue, epilogue or front matter. */
   kind: 'chapter' | 'unnumbered'
   title: string
-  /** Time and place line under the chapter title, e.g. "Foggy Bottom station · Tuesday · 11:42 p.m." */
+  /**
+   * Time and place of the chapter's first scene, printed under the chapter title, e.g.
+   * "Foggy Bottom station · Tuesday · 11:42 p.m." Later scenes keep theirs in their own
+   * files. Read and set with timeOf and setTime; carryTimes keeps it right when scenes move.
+   */
   slug: string
   /** Running head for this chapter's pages, in place of its title. Empty: the title, or the book title when the chapter has none. */
   head: string
@@ -562,6 +566,8 @@ export interface SceneFile {
   pov?: string
   /** A SceneLabel id from project.json. */
   label?: string
+  /** Time and place, printed where the scene starts. A chapter's first scene has its in the chapter's own `slug`. */
+  slug?: string
   doc: DocJSON
   comments: SceneComment[]
   updated: string
@@ -739,6 +745,61 @@ export function newScene(title = '', doc: DocJSON = emptyDoc()): SceneFile {
 
 export function newChapter(title = '', scenes: SceneFile[] = []): ChapterEntry {
   return { id: newId(), kind: 'chapter', title, slug: '', head: '', scenes: scenes.map((s) => ({ id: s.id })) }
+}
+
+/** The time and place printed where a scene starts: under the chapter title for the first, after the scene break for the rest. */
+export function timeOf(ch: ChapterEntry, scene: SceneFile | undefined): string {
+  return (ch.scenes[0]?.id === scene?.id ? ch.slug || scene?.slug : scene?.slug) || ''
+}
+/** Set a scene's time and place. Says which files changed. */
+export function setTime(ch: ChapterEntry, scene: SceneFile, line: string): { project: boolean; scene: boolean } {
+  if (ch.scenes[0]?.id !== scene.id) {
+    if (scene.unreadable) return { project: false, scene: false }
+    scene.slug = line
+    return { project: false, scene: true }
+  }
+  ch.slug = line
+  const had = !!scene.slug
+  if (had) scene.slug = ''
+  return { project: true, scene: had }
+}
+/**
+ * After scenes were added, moved or removed: each scene keeps its own time and
+ * place, wherever it is now. `before` is the binder as it was. Returns the ids
+ * of the scenes to save; if there are any, or a chapter's slug changed, so must
+ * the project be. When a chapter's first scene is deleted and the next has no
+ * time and place, the chapter keeps the line, so nothing typed goes missing.
+ */
+export function carryTimes(before: ChapterEntry[], data: ProjectData): string[] {
+  const binder = data.project.binder
+  const changed = new Set<string>()
+  const placed = new Set(binder.flatMap((c) => c.scenes.map((s) => s.id)))
+  const firstOf = new Map(before.map((c) => [c.id, c.scenes[0]?.id]))
+  // The scenes that were first take their lines with them.
+  for (const was of before) {
+    const id = was.scenes[0]?.id
+    const now = binder.find((c) => c.id === was.id)
+    const sc = data.scenes[id ?? '']
+    if (!id || now?.scenes[0]?.id === id || !placed.has(id) || !sc || sc.unreadable) continue
+    const line = now ? now.slug : was.slug
+    if (!line) continue
+    sc.slug = line
+    changed.add(id)
+    if (now) now.slug = ''
+  }
+  // The scenes that are first now give theirs to the chapter.
+  for (const c of binder) {
+    const id = c.scenes[0]?.id
+    const sc = data.scenes[id ?? '']
+    if (!sc?.slug || sc.unreadable || firstOf.get(c.id) === id) continue
+    // The line of a scene whose file can't be read has nowhere else to go.
+    const old = data.scenes[firstOf.get(c.id) ?? '']
+    if (c.slug && old?.unreadable) continue
+    c.slug = sc.slug
+    sc.slug = ''
+    changed.add(id)
+  }
+  return [...changed]
 }
 
 export const defaultGlossaries = (): GlossaryList[] => [
@@ -1004,6 +1065,8 @@ export function migrateScene(raw: unknown, id: string): SceneFile {
     ...(cleanPlots(s.plots) ? { plots: cleanPlots(s.plots) } : {}),
     ...(typeof s.pov === 'string' && s.pov.trim() ? { pov: s.pov.trim().slice(0, 100) } : {}),
     ...(typeof s.label === 'string' && SAFE_ID_RE.test(s.label) ? { label: s.label } : {}),
+    // Kept when empty: a file with no slug at all was written by a version that doesn't know it.
+    ...(typeof s.slug === 'string' ? { slug: s.slug } : {}),
     doc,
     comments: Array.isArray(s.comments)
       ? s.comments

@@ -22,6 +22,9 @@ import {
   setNumbered,
   typedNumber,
   matterInfo,
+  carryTimes,
+  setTime,
+  timeOf,
   matterIndex,
   numbering,
   partEnd,
@@ -293,7 +296,7 @@ export async function outline(book?: string): Promise<string> {
     const at = refs.get(ch.id)!
     const words = ch.scenes.reduce((a, s) => a + sceneWords(d.scenes[s.id]), 0)
     total += words
-    lines.push(`## ${at}. ${chapterName(d, ch)}${ch.slug ? ` (${ch.slug})` : ''} · ${words.toLocaleString('en-US')} words · id ${ch.id}`)
+    lines.push(`## ${at}. ${chapterName(d, ch)}${((t) => (t ? ` (${t})` : ''))(timeOf(ch, d.scenes[ch.scenes[0]?.id]))} · ${words.toLocaleString('en-US')} words · id ${ch.id}`)
     const pl = plans[ch.id]
     if (pl?.summary.trim() || planWords(pl)) lines.push(`  Plan: ${pl!.summary.trim().replace(/\s*\n\s*/g, ' ') || '(no summary)'}${planWords(pl) ? ` · planning document ${planWords(pl)} words (read_plan ${at})` : ''}`)
     ch.scenes.forEach((ref, si) => {
@@ -302,7 +305,7 @@ export async function outline(book?: string): Promise<string> {
       if (isPart(ch) && s && !sceneWords(s) && !s.comments.length) return
       const c = s?.comments.length ? ` · ${s.comments.length} comment${s.comments.length === 1 ? '' : 's'}` : ''
       const lab = s?.label ? p.labels?.find((l) => l.id === s.label)?.name : ''
-      const plan = [s?.pov ? `POV ${s.pov}` : '', lab ? `label ${lab}` : ''].filter(Boolean).join(' · ')
+      const plan = [s && si > 0 && timeOf(ch, s) ? `time and place: ${timeOf(ch, s)}` : '', s?.pov ? `POV ${s.pov}` : '', lab ? `label ${lab}` : ''].filter(Boolean).join(' · ')
       lines.push(`- [${at}.${si + 1}] ${s ? sceneLabel(s, si) : 'Unreadable scene'} · ${sceneWords(s).toLocaleString('en-US')} words · ${s?.status || ''}${plan ? ' · ' + plan : ''}${c} · id ${ref.id}`)
       if (s?.synopsis) lines.push(`  Synopsis: ${s.synopsis.replace(/\s*\n\s*/g, ' ')}`)
     })
@@ -349,7 +352,7 @@ export async function readSeriesTool(book?: string): Promise<string> {
 
 function sceneText(d: ProjectData, ch: ChapterEntry, scene: SceneFile, index: number): string {
   const quotes = commentQuotes(scene.doc)
-  const head = `[${refOf(d.project.binder, scene.id)}] ${chapterName(d, ch)}, scene ${index + 1} of ${ch.scenes.length}${scene.title ? `: ${scene.title}` : ''} · ${sceneWords(scene)} words · ${scene.status} · id ${scene.id}`
+  const head = `[${refOf(d.project.binder, scene.id)}] ${chapterName(d, ch)}, scene ${index + 1} of ${ch.scenes.length}${scene.title ? `: ${scene.title}` : ''} · ${sceneWords(scene)} words · ${scene.status}${timeOf(ch, scene) ? ` · time and place: ${timeOf(ch, scene)}` : ''} · id ${scene.id}`
   const n = changesIn(scene.doc).length
   const out = [head, ...(n ? [`(${n} tracked change${n === 1 ? '' : 's'} waiting for the writer; the text below reads as if accepted.)`] : []), '', docToMarkup(scene.doc)]
   if (scene.comments.length) {
@@ -494,10 +497,10 @@ export async function writeSceneTool(a: { scene: string; text: string; title?: s
   return `Rewrote ${sceneName(d, scene)}, now ${sceneWords(scene)} words. ${kept(took)}${tracking ? TRACKED : ''}${lost}`
 }
 
-/** Planning details of a scene: synopsis, point of view, status and label. The text is not touched. */
-export async function updateSceneInfo(a: { scene: string; synopsis?: string; pov?: string; status?: string; label?: string; plots?: Record<string, string>; book?: string }): Promise<string> {
+/** Planning details of a scene: synopsis, point of view, status and label, and its time and place line. The text is not touched. */
+export async function updateSceneInfo(a: { scene: string; slug?: string; synopsis?: string; pov?: string; status?: string; label?: string; plots?: Record<string, string>; book?: string }): Promise<string> {
   const d = await load(a.book)
-  const { scene } = findScene(d, a.scene)
+  const { ch, scene } = findScene(d, a.scene)
   if (typeof a.synopsis === 'string') scene.synopsis = a.synopsis.trim()
   if (typeof a.pov === 'string') scene.pov = a.pov.trim()
   if (a.plots) {
@@ -524,22 +527,38 @@ export async function updateSceneInfo(a: { scene: string; synopsis?: string; pov
       scene.label = l.id
     }
   }
+  const did = typeof a.slug === 'string' ? setTime(ch, scene, a.slug.trim()) : { project: false }
   await saveScene(d.dir, scene)
+  if (did.project) {
+    d.project.updated = now()
+    await writeProject(d.dir, d.project)
+  }
   return `Updated the planning details of ${sceneName(d, scene)}.`
 }
 
 const NOT_IN_PART = 'That is a part’s page, which takes no scenes. Use one of the chapters after it.'
 
-export async function createScene(a: { chapter: string; text?: string; title?: string; after?: number; book?: string }): Promise<string> {
+/** The binder as it is, to give to carried once scenes have moved. */
+const binderNow = (d: ProjectData): ChapterEntry[] => JSON.parse(JSON.stringify(d.project.binder)) as ChapterEntry[]
+/** Save the scenes whose time and place went with them, before the project. */
+async function carried(d: ProjectData & { dir: string }, before: ChapterEntry[]): Promise<void> {
+  for (const id of carryTimes(before, d)) await saveScene(d.dir, d.scenes[id])
+}
+
+export async function createScene(a: { chapter: string; slug?: string; text?: string; title?: string; after?: number; book?: string }): Promise<string> {
   const d = await load(a.book)
   const ch = findChapter(d, a.chapter)
   if (isPart(ch)) throw new Error(NOT_IN_PART)
   const s = newScene(a.title || '', a.text ? markupToDoc(a.text) : undefined)
   // A scene added with no text is planned, not written.
   if (!a.text?.trim()) s.status = 'outline'
+  if (a.slug?.trim()) s.slug = a.slug.trim()
   await writeScene(d.dir, s)
   const at = typeof a.after === 'number' ? Math.max(0, Math.min(ch.scenes.length, a.after)) : ch.scenes.length
+  const before = binderNow(d)
+  d.scenes[s.id] = s
   ch.scenes.splice(at, 0, { id: s.id })
+  await carried(d, before)
   d.project.updated = now()
   await writeProject(d.dir, d.project)
   return `Added ${sceneName(d, s)} (id ${s.id}).`
@@ -1129,7 +1148,9 @@ export async function updateChapter(a: { chapter: string; title?: string; slug?:
     done.push('title')
   }
   if (typeof a.slug === 'string') {
-    ch.slug = a.slug.trim()
+    const first = d.scenes[ch.scenes[0]?.id]
+    if (!first) ch.slug = a.slug.trim()
+    else if (setTime(ch, first, a.slug.trim()).scene) await saveScene(d.dir, first)
     done.push('time and place line')
   }
   if (typeof a.head === 'string') {
@@ -1218,9 +1239,11 @@ export async function moveScene(a: { scene: string; chapter?: string; after?: nu
   const to = a.chapter ? findChapter(d, a.chapter) : ch
   if (to !== ch && isPart(to)) throw new Error(NOT_IN_PART)
   if (isPart(ch)) throw new Error('That is the text on a part’s page. It stays with the part.')
+  const before = binderNow(d)
   ch.scenes.splice(index, 1)
   const at = typeof a.after === 'number' ? Math.max(0, Math.min(to.scenes.length, Math.trunc(a.after))) : to.scenes.length
   to.scenes.splice(at, 0, { id: scene.id })
+  await carried(d, before)
   d.project.updated = now()
   await writeProject(d.dir, d.project)
   const left = ch !== to && !ch.scenes.length ? ` ${chapterName(d, ch)} now has no scenes; the writer can remove it in the app.` : ''

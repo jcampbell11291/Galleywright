@@ -39,6 +39,7 @@ Version 0.4.2, with a made-up sample book. Click a picture to see it full size.
   hyphenation, headings kept with their text.
 - **Chapter openings**: modern (large numeral, title, a time and place line,
   small-caps first line) or classic (centered label, drop cap or raised cap).
+  Every scene can have its own time and place, printed where it starts.
   Titles print as typed, or in capitals if you choose.
 - **Styles**: body text, section heading, block quote, epigraph and source,
   bold, italic, underline, small caps, alignment, page breaks, smart quotes.

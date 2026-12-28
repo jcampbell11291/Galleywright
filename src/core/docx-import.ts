@@ -69,13 +69,14 @@ function lineage(styles: Map<string, Style>, id: string | null): Style[] {
   return out
 }
 
-type Block = 'h1' | 'num' | 'h2' | 'blockquote' | 'epi' | 'attr' | 'verse' | 'letter' | 'ul' | 'ol' | 'msgin' | 'msgout' | 'p' | 'skip'
+type Block = 'h1' | 'num' | 'h2' | 'blockquote' | 'epi' | 'attr' | 'verse' | 'letter' | 'ul' | 'ol' | 'msgin' | 'msgout' | 'p' | 'slug' | 'skip'
 function blockOf(styles: Map<string, Style>, id: string | null): Block {
   for (const s of lineage(styles, id)) {
     // The book's own title and subtitle, usually at the top of a draft (the book
     // already has them), a table of contents, and the spacing and rules of a
     // Galleywright export's chapter openings.
     if (/^(title|subtitle|book (title|author)|toc( heading| \d)?|chapter (rule|time and place)|chapter opening space|running head)$/.test(s.name)) return 'skip'
+    if (s.name === 'scene time and place') return 'slug'
     if (/^chapter (number|label)$/.test(s.name)) return 'num'
     if (/^(heading 1|chapter( title( \(modern\))?| heading)?)$/.test(s.name)) return 'h1'
     if (/^(heading [2-9]|section heading)$/.test(s.name)) return 'h2'
@@ -243,6 +244,7 @@ export function docxBodyToHtml(documentXml: string, stylesXml: string | null = n
         if (out[out.length - 1] === NUM) out.pop()
         return void out.push(`<h1>${plain.trim()}</h1>`)
       }
+      if (block === 'slug') return void out.push(`<p class="slug">${plain.trim()}</p>`)
       const cls = al ? ` class="${al}"` : ''
       if (block === 'ul' || block === 'ol' || block === 'verse' || block === 'letter' || block === 'msgin' || block === 'msgout') {
         // Our own Word export types the bullet or number before a tab; the list style puts it back.

@@ -2,7 +2,7 @@
 // shape the v1 page kept in its editor (h1 per chapter, hr.sb between scenes),
 // so pagination and Word export work on the whole book at once.
 import { DOMSerializer } from 'prosemirror-model'
-import { chapterHead, defaultTitle, isPart, matterInfo, numbering, ownTitle, partLabel, partName, partsOf, type ChapterEntry, type DocJSON, type ProjectData } from '../core/model'
+import { chapterHead, defaultTitle, isPart, matterInfo, numbering, ownTitle, partLabel, partName, partsOf, timeOf, type ChapterEntry, type DocJSON, type ProjectData } from '../core/model'
 import { accepted } from '../core/track'
 import { docFromJSON, schema } from '../editor/editor'
 
@@ -92,7 +92,7 @@ export function bookBlocks(data: ProjectData, doc: Document = document, scope: B
     // One scene on its own has no chapter opening, only the chapter's running head.
     if (!scope.scene) {
       if (ch.kind === 'chapter') h.dataset.num = String(num)
-      h.dataset.slug = ch.slug
+      h.dataset.slug = timeOf(ch, data.scenes[ch.scenes[0]?.id])
       h.textContent = own(ch)
     }
     h.dataset.kind = scope.scene ? 'unnumbered' : ch.kind
@@ -163,6 +163,15 @@ export function bookBlocks(data: ProjectData, doc: Document = document, scope: B
         refs.push({ chapter: ch.id, scene: ref.id, index: -1 })
       }
       if (!scene || scene.unreadable) return
+      // The first scene's time and place is in the chapter opening; the others' print where they start.
+      const time = si > 0 || scope.scene ? timeOf(ch, scene).trim() : ''
+      if (time) {
+        const p = doc.createElement('p')
+        p.className = 'slug'
+        p.textContent = time
+        blocks.push(p)
+        refs.push({ chapter: ch.id, scene: ref.id, index: -1 })
+      }
       // Pending tracked changes print as if accepted; `index` still points at the scene's own blocks.
       const text = accepted(scene.doc)
       const pm = docFromJSON(text.doc)

@@ -15,6 +15,8 @@
 .flow p.attr{text-indent:0;text-align:right;margin:0 2.2em var(--lh)}
 .tcaps .flow p.attr{font-variant:small-caps}
 .flow p.attr::before{content:"— "}
+.flow p.slug{font-size:.87em;text-indent:0;text-align:left;margin:0 0 calc(var(--lh) * .5)}
+.flow p.slug.classic{text-align:center}
 .flow .orn{text-align:center;margin:calc(var(--lh) * .5) 0;text-indent:0}
 
 /* Chapter openings */
@@ -31,7 +33,7 @@
 /* Titles are set as typed unless the book asks for capitals. */
 .tcaps .opener .ct{text-transform:uppercase;letter-spacing:.14em}
 .tcaps .opener.modern .ct{letter-spacing:.24em}
-.tcaps .opener .slug{font-variant:all-small-caps;letter-spacing:.14em}
+.tcaps .opener .slug,.tcaps .flow p.slug{font-variant:all-small-caps;letter-spacing:.14em}
 .opener.modern + p.epi,.opener.modern + p.epi + p.attr{margin-left:0}
 
 .flow p.dc::first-letter{-webkit-initial-letter:var(--dcn);initial-letter:var(--dcn);margin-inline-end:.07em;font-weight:400}
@@ -133,7 +135,7 @@ sup.fn{font-size:.62em;line-height:0;vertical-align:super;font-variant-numeric:l
 .print .page .fns::before{opacity:1}
 .pdfx .flow figure.img.missing img{background:#eee}
 /* Large print: nothing smaller than the text, and no small capitals. */
-.large .page :is(.hd,.ft,.fns),.large .flow :is(p.attr,p.epi,p.fnote,p.msgin,p.msgout,blockquote,figcaption),.large .opener .slug,.large .page.m-copyright .flow{font-size:1em}
+.large .page :is(.hd,.ft,.fns),.large .flow :is(p.attr,p.epi,p.fnote,p.msgin,p.msgout,blockquote,figcaption),.large .opener .slug,.large .flow p.slug,.large .page.m-copyright .flow{font-size:1em}
 .large .flow p.fnote,.large .page .fns{line-height:inherit}
 .large .page *{font-variant-caps:normal!important}
 .large sup.fn{font-size:.8em}

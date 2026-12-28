@@ -70,12 +70,16 @@ export function htmlToBook(html: string): { chapters: ChapterEntry[]; scenes: Sc
   const scenes: SceneFile[] = []
   let ch: ChapterEntry | null = null
   let box: HTMLElement | null = null
+  /** Time and place for the scene that starts next. */
+  let time = ''
   const flush = (): void => {
     if (!box || !ch) return
     const empty = !box.textContent?.trim() && !box.querySelector('hr.pb')
     if (!empty || ch.scenes.length === 0) {
       const doc = parser.parse(box).toJSON() as DocJSON
       const s = newScene('', doc)
+      if (time) s.slug = time
+      time = ''
       scenes.push(s)
       ch.scenes.push({ id: s.id })
     }
@@ -106,6 +110,11 @@ export function htmlToBook(html: string): { chapters: ChapterEntry[]; scenes: Sc
       el.querySelectorAll('br').forEach((b) => b.replaceWith(' '))
       ch = newChapter(el.textContent?.trim() || '')
       chapters.push(ch)
+      continue
+    }
+    if (el.tagName === 'P' && el.classList.contains('slug') && !box) {
+      time = el.textContent?.trim() || ''
+      ensure()
       continue
     }
     if (el.tagName === 'HR' && !el.classList.contains('pb')) {
