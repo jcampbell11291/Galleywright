@@ -94,13 +94,17 @@ button.goal:hover{background:var(--paper);border-color:var(--mute)}
 .row .wc{color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
 .row.ch .nm{font-weight:600}
 .partp .srow{display:none}
-#cnumw[hidden]{display:none}
+#cnumw[hidden],#cbreakw[hidden]{display:none}
 .badd button{padding-left:6px;padding-right:6px;white-space:nowrap}
 /* Names show as typed everywhere: a part stands out by its size and the line above it. */
 .row.part{position:relative;margin-top:10px}
 .row.part::before{content:"";position:absolute;left:8px;right:6px;top:-6px;border-top:1px solid var(--line)}
 #tree>li:first-child .row.part::before{display:none}
 .row.part .nm{font-size:17px;font-weight:700}
+/* An intermission is a break among the chapters, not a heading over them. */
+.row.part.brk{margin-top:0}
+.row.part.brk::before{display:none}
+.row.part.brk .nm{font-size:inherit;font-style:italic}
 .inpart .row.ch{padding-left:20px}
 .inpart .row.scn{padding-left:42px}
 .row.scn{padding-left:30px;font-size:14px}

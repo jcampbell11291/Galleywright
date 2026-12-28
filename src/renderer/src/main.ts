@@ -89,7 +89,7 @@ import { AI_APPS, configFor, type AiApp, type AiConnection, type AiOptions } fro
 import { loadFont } from './fonts'
 import { clearImages, getImage, setImage } from '../../layout/images'
 import { parseImportFile } from '../../core/import'
-import { MATTER, defaultTitle, dropRepeats, ownTitle, staleTitle, storyEnd, isPart, matterIndex, matterInfo, numbering, partEnd, partName, partsOf, setNumbered, typedNumber, type MatterKind } from '../../core/model'
+import { MATTER, defaultTitle, dropRepeats, ownTitle, staleTitle, startsPart, storyEnd, isBreak, isPart, matterIndex, matterInfo, numbering, partEnd, partName, partsOf, setNumbered, typedNumber, type MatterKind } from '../../core/model'
 import { markupToDoc } from '../../editor/textops'
 import { isHistoryTransaction } from 'prosemirror-history'
 import { ME, readBrk } from '../../core/track'
@@ -1131,12 +1131,15 @@ function syncSceneHead(): void {
   cs.disabled = !!sc.unreadable
   const part = isPart(ch)
   chh.hidden = part
+  const brk = isBreak(ch)
+  $('#cbreakw').hidden = !part
+  $<HTMLInputElement>('#cbreak').checked = brk
   $('.chead').classList.toggle('partp', part)
-  ct.placeholder = part ? 'Part name (optional)' : mi ? (mi.plain ? `${mi.label} (no title is printed)` : mi.label) : ch.kind === 'chapter' ? titleShown(ch) : 'Chapter title'
+  ct.placeholder = brk ? 'Intermission name (optional)' : part ? 'Part name (optional)' : mi ? (mi.plain ? `${mi.label} (no title is printed)` : mi.label) : ch.kind === 'chapter' ? titleShown(ch) : 'Chapter title'
   ct.hidden = mi?.kind === 'title'
   const num = numbers().get(ch.id)
   const stale = staleTitle(ch, num)
-  const note = mi ? (part && !S().partPage ? PART_QUIET : MATTER_NOTE[mi.kind]) : stale ? `This is Chapter ${num} now, so the title “${stale}” isn’t shown or printed. Clear it, or untick Numbered to use it.` : ''
+  const note = mi ? (brk ? BREAK_NOTE : part && !S().partPage ? PART_QUIET : MATTER_NOTE[mi.kind]) : stale ? `This is Chapter ${num} now, so the title “${stale}” isn’t shown or printed. Clear it, or untick Numbered to use it.` : ''
   $('#mnote').hidden = !note
   $('#mnote').textContent = note
   const si = ch.scenes.findIndex((s) => s.id === sc.id)
@@ -1155,6 +1158,7 @@ const own = ownTitle
 const titleShown = (ch: ChapterEntry): string =>
   own(ch) || (ch.kind === 'chapter' ? `Chapter ${numbers().get(ch.id)}` : matterInfo(ch.matter)?.label || 'Untitled section')
 const PART_QUIET = 'Part: the chapters after it, up to the next part, belong to it. Part pages are turned off in Book setup, so nothing here is printed.'
+const BREAK_NOTE = 'Intermission: a right-hand page that says “Intermission”, with the name above and anything you type below under it. It has no part number, and the chapters after it stay in the part before it.'
 const MATTER_NOTE: Record<MatterKind, string> = {
   part: 'Part page: a right-hand page with the part’s number and name. Anything you type below appears under them, such as a quotation. The chapters after it, up to the next part, belong to it.',
   title: 'Title page: shows the book’s title and author from Book setup. Anything you type below appears under them, such as a subtitle or the publisher.',
@@ -1214,6 +1218,16 @@ $('#cnum').addEventListener('change', (e) => {
   const was = ch.title.trim()
   void structural('number chapter', apply)
   toast(`The chapter is numbered now, so “${was}” ${ch.title.trim() ? `became “${ch.title.trim()}”` : 'now follows its place in the book'}. Ctrl+Z undoes it.`, undoStruct)
+})
+$('#cbreak').addEventListener('change', (e) => {
+  const ch = chapterOf(cur.chapter)
+  if (!ch || !isPart(ch)) return
+  const on = (e.target as HTMLInputElement).checked
+  void structural(on ? 'make it an intermission' : 'make it a part', () => {
+    if (on) ch.intermission = true
+    else delete ch.intermission
+    afterBinderChange()
+  })
 })
 $('#stitle').addEventListener('input', (e) => {
   const sc = data?.scenes[cur.scene]
@@ -1699,10 +1713,16 @@ function renderTree(): void {
   const at = document.activeElement?.closest<HTMLElement>('#tree .row')
   $('#tree').innerHTML = P()
     .binder.map((c, ci) => {
+      if (isBreak(c)) {
+        const part = parts.get(c.id)
+        if (part && open[part.id] === false) return ''
+        const name = partName(undefined, c.title, S().partLabel)
+        return `<li role="none"${part ? ' class="inpart"' : ''}><div class="row ch part brk" role="treeitem" aria-level="${part ? 2 : 1}" draggable="true" data-c="${esc(c.id)}" tabindex="0"><span class="tw"></span><span class="nm">${esc(name)}</span><span class="wc">${wordsIn(c).toLocaleString()}</span><button class="del" data-del-c="${esc(c.id)}" title="Remove intermission" aria-label="Remove intermission">×</button></div></li>`
+      }
       if (isPart(c)) {
         const isOpen = open[c.id] !== false
         const words = P().binder.slice(ci, partEnd(P().binder, ci)).reduce((a, x) => a + wordsIn(x), 0)
-        const name = partName(nums.get(c.id)!, c.title, S().partLabel)
+        const name = partName(nums.get(c.id), c.title, S().partLabel)
         return `<li role="none"><div class="row ch part" role="treeitem" aria-level="1" aria-expanded="${isOpen}" draggable="true" data-c="${esc(c.id)}" tabindex="0"><button class="tw" data-tw="${esc(c.id)}" aria-label="${isOpen ? 'Hide' : 'Show'} chapters">${isOpen ? '▾' : '▸'}</button><span class="nm">${esc(name)}</span><span class="wc">${words.toLocaleString()}</span><button class="del" data-del-c="${esc(c.id)}" title="Remove part (its chapters stay)" aria-label="Remove part">×</button></div></li>`
       }
       const part = parts.get(c.id)
@@ -1902,7 +1922,7 @@ function moveByKey(row: HTMLElement, step: number): void {
     const i = B.findIndex((x) => x.id === c)
     const inPart = partsOf(B)
     // A part moves with its chapters, past another part or a chapter that is in none.
-    const next = isPart(B[i])
+    const next = startsPart(B[i])
       ? step > 0
         ? B[partEnd(B, i)]
         : B[i - 1] && (inPart.get(B[i - 1].id) ?? B[i - 1])
@@ -1920,7 +1940,7 @@ function dropKind(r: HTMLElement, e: DragEvent): 'before' | 'after' | 'into' | n
   const lower = e.clientY > r.getBoundingClientRect().top + r.offsetHeight / 2
   const part = r.classList.contains('part')
   // A part moves with its chapters, so it can only go between parts, or among chapters that are in none.
-  if (drag.s === null && isPart(chapterOf(drag.c)) && !part && partsOf(P().binder).has(r.dataset.c!)) return null
+  if (drag.s === null && startsPart(chapterOf(drag.c)) && partsOf(P().binder).has(r.dataset.c!)) return null
   // A part's page is not a chapter: it takes no scenes.
   if (drag.s !== null && part) return null
   if (drag.s === null) return r.classList.contains('ch') ? (lower ? 'after' : 'before') : null
@@ -1973,7 +1993,7 @@ function moveInBinder(d: { c: string; s: string | null }, r: HTMLElement, k: 'be
   if (d.s === null) {
     if (r.dataset.c === d.c) return false
     const from = B.findIndex((c) => c.id === d.c)
-    const whole = isPart(B[from])
+    const whole = startsPart(B[from])
     const moved = B.splice(from, whole ? partEnd(B, from) - from : 1)
     let to = B.findIndex((c) => c.id === r.dataset.c)
     if (to < 0) to = B.length
@@ -2067,7 +2087,7 @@ function addSceneNow(): void {
   if (!data) return
   const ch = chapterOf(cur.chapter)
   if (!ch) return
-  if (isPart(ch)) return void toast('A part’s page has no scenes. Open one of its chapters, or add one with + Chapter.')
+  if (isPart(ch)) return void toast(`${isBreak(ch) ? 'An intermission' : 'A part’s page'} has no scenes. Open a chapter, or add one with + Chapter.`)
   const idx = chapterView ? ch.scenes.length - 1 : ch.scenes.findIndex((s) => s.id === cur.scene)
   const ref = addSceneFile()
   ch.scenes.splice(idx + 1, 0, ref)
@@ -2078,7 +2098,7 @@ function addSceneNow(): void {
 function splitScene(): void {
   if (!view || !data) return
   if (locked()) return void toast('This scene’s file couldn’t be read, so it can’t be changed.')
-  if (isPart(chapterOf(cur.chapter))) return void toast('A part’s page can’t be split into scenes.')
+  if (isPart(chapterOf(cur.chapter))) return void toast(`${isBreak(chapterOf(cur.chapter)) ? 'An intermission' : 'A part’s page'} can’t be split into scenes.`)
   let st = view.state
   const { $from } = st.selection
   if ($from.depth >= 1 && $from.parentOffset > 0 && $from.parentOffset < $from.parent.content.size) {
@@ -2151,7 +2171,7 @@ async function deleteChapterNow(cid: string): Promise<boolean> {
   const words = ch.scenes.reduce((a, s) => a + sceneWords(data!.scenes[s.id]), 0)
   const ok = await ask(
     isPart(ch)
-      ? `Remove ${chapterName(ch)}? Its chapters stay in the book.${words ? ` The text on its page (${words.toLocaleString()} words) moves to the book’s trash folder.` : ''}`
+      ? `Remove ${chapterName(ch)}?${isBreak(ch) ? '' : ' Its chapters stay in the book.'}${words ? ` The text on its page (${words.toLocaleString()} words) moves to the book’s trash folder.` : ''}`
       : `Delete “${titleShown(ch)}” and its ${ch.scenes.length === 1 ? 'scene' : ch.scenes.length + ' scenes'}${words ? ` (${words.toLocaleString()} words)` : ''}? The scene files move to the book’s trash folder.`,
     isPart(ch) ? 'Remove' : 'Delete'
   )
@@ -4689,7 +4709,7 @@ interface ExportScope {
 const WHOLE_BOOK: ExportScope = { name: '', label: 'the whole book' }
 function chapterName(ch: ChapterEntry): string {
   const nums = numbers()
-  if (isPart(ch)) return partName(nums.get(ch.id)!, ch.title, S().partLabel)
+  if (isPart(ch)) return partName(nums.get(ch.id), ch.title, S().partLabel)
   // With numbers that start again, "Chapter 1" alone could be any part's.
   const part = S().partRestart ? partsOf(P().binder).get(ch.id) : undefined
   return ch.kind === 'chapter' ? `${part ? `Part ${nums.get(part.id)}, ` : ''}Chapter ${nums.get(ch.id)}` : ch.title.trim() || matterInfo(ch.matter)?.label || 'Untitled section'
@@ -4706,12 +4726,13 @@ function exportScope(): ExportScope {
     const sl = sceneLabel(data.scenes[cur.scene], si)
     return { scene: cur.scene, name: `${chapterName(ch)} - ${sl}`, label: `the scene “${sl}” in ${chapterName(ch)}` }
   }
-  const part = ch && (isPart(ch) ? ch : partsOf(data.project.binder).get(ch.id))
+  const part = ch && (startsPart(ch) ? ch : partsOf(data.project.binder).get(ch.id))
   if (kind === 'part' && part) {
     const b = P().binder
     const i = b.indexOf(part)
-    const n = partEnd(b, i) - i - 1
-    return { chapters: b.slice(i, i + n + 1).map((c) => c.id), name: chapterName(part), label: `${chapterName(part)} (${n} ${n === 1 ? 'chapter' : 'chapters'})` }
+    const all = b.slice(i, partEnd(b, i))
+    const n = all.filter((c) => !isPart(c)).length
+    return { chapters: all.map((c) => c.id), name: chapterName(part), label: `${chapterName(part)} (${n} ${n === 1 ? 'chapter' : 'chapters'})` }
   }
   if (kind === 'range') {
     const b = P().binder
@@ -4730,7 +4751,7 @@ function syncExportScope(): void {
   const opts = Array.from($<HTMLSelectElement>('#xscope').options)
   opts[1].textContent = ch ? `This chapter (${chapterName(ch)})` : 'This chapter'
   opts[2].textContent = ch && data.scenes[cur.scene] ? `This scene (${sceneLabel(data.scenes[cur.scene], ch.scenes.findIndex((s) => s.id === cur.scene))})` : 'This scene'
-  const part = ch && (isPart(ch) ? ch : partsOf(P().binder).get(ch.id))
+  const part = ch && (startsPart(ch) ? ch : partsOf(P().binder).get(ch.id))
   opts[4].textContent = part ? `This part (${chapterName(part)})` : 'This part'
   opts[4].hidden = opts[4].disabled = !part
   if (!part && $<HTMLSelectElement>('#xscope').value === 'part') $<HTMLSelectElement>('#xscope').value = 'book'

@@ -16,6 +16,7 @@ import {
   ownTitle,
   staleTitle,
   storyEnd,
+  isBreak,
   isPart,
   chapterRefs,
   partsOf,
@@ -238,7 +239,7 @@ function staleNote(d: ProjectData, ch: ChapterEntry): string {
   return t ? ` Its title “${t}” is only a number, and not its own, so it is saved but shows as Chapter ${n}.` : ''
 }
 
-const REFS = 'chapters go by number (8), parts are P1, P2…, front matter F1…, back matter B1…, other unnumbered sections U1…'
+const REFS = 'chapters go by number (8), parts are P1, P2…, intermissions I1…, front matter F1…, back matter B1…, other unnumbered sections U1…'
 
 function findChapter(d: ProjectData, ref: string): ChapterEntry {
   const r = String(ref).trim()
@@ -252,7 +253,7 @@ function findScene(d: ProjectData, ref: string): { ch: ChapterEntry; scene: Scen
   const r = String(ref).trim()
   let ch: ChapterEntry | undefined
   let index = -1
-  const m = /^([PFBU]?\d+)\.(\d+)$/i.exec(r)
+  const m = /^([PIFBU]?\d+)\.(\d+)$/i.exec(r)
   if (m) {
     const refs = chapterRefs(d.project.binder)
     ch = d.project.binder.find((c) => refs.get(c.id) === m[1].toUpperCase())
@@ -536,7 +537,7 @@ export async function updateSceneInfo(a: { scene: string; slug?: string; synopsi
   return `Updated the planning details of ${sceneName(d, scene)}.`
 }
 
-const NOT_IN_PART = 'That is a part’s page, which takes no scenes. Use one of the chapters after it.'
+const NOT_IN_PART = 'That is the page of a part or an intermission, which takes no scenes. Use one of the chapters after it.'
 
 /** The binder as it is, to give to carried once scenes have moved. */
 const binderNow = (d: ProjectData): ChapterEntry[] => JSON.parse(JSON.stringify(d.project.binder)) as ChapterEntry[]
@@ -1138,8 +1139,8 @@ export async function restoreFromTrash(a: { item: string; book?: string }): Prom
 
 /* ---------- chapters, front and back matter, order ---------- */
 
-/** Change a chapter's title, time-and-place line, running head, or whether it is numbered. Fields left out stay. */
-export async function updateChapter(a: { chapter: string; title?: string; slug?: string; head?: string; numbered?: boolean; book?: string }): Promise<string> {
+/** Change a chapter's title, time-and-place line, running head, whether it is numbered, or whether a part is an intermission. Fields left out stay. */
+export async function updateChapter(a: { chapter: string; title?: string; slug?: string; head?: string; numbered?: boolean; intermission?: boolean; book?: string }): Promise<string> {
   const d = await load(a.book)
   const ch = findChapter(d, a.chapter)
   const done: string[] = []
@@ -1158,12 +1159,18 @@ export async function updateChapter(a: { chapter: string; title?: string; slug?:
     done.push('running head')
   }
   if (typeof a.numbered === 'boolean') {
-    if (ch.matter) throw new Error(`${chapterName(d, ch)} is ${isPart(ch) ? 'a part, which has its own number' : 'front or back matter, which has no chapter number'}.`)
+    if (ch.matter) throw new Error(`${chapterName(d, ch)} is ${isBreak(ch) ? 'an intermission, which has no number' : isPart(ch) ? 'a part, which has its own number' : 'front or back matter, which has no chapter number'}.`)
     setNumbered(ch, a.numbered)
     done.push('numbering')
   }
+  if (typeof a.intermission === 'boolean') {
+    if (!isPart(ch)) throw new Error(`${chapterName(d, ch)} is not a part, so it can’t be an intermission. Add one with add_part.`)
+    if (a.intermission) ch.intermission = true
+    else delete ch.intermission
+    done.push('kind (part or intermission)')
+  }
   dropRepeats(d.project.binder, d.project.settings.partRestart, [ch])
-  if (!done.length) throw new Error('Give a title, slug, head or numbered to change.')
+  if (!done.length) throw new Error('Give a title, slug, head, numbered or intermission to change.')
   d.project.updated = now()
   await writeProject(d.dir, d.project)
   const ref = chRef(d.project.binder, ch)
@@ -1200,8 +1207,8 @@ export async function addMatter(a: { kind: string; text?: string; title?: string
   return `Added the ${mi.label.toLowerCase()} as ${ref} (scene ${ref}.1, id ${s.id})${a.text?.trim() || !text ? '' : ', with starter text to replace'}. Chapter numbers are unchanged; other ${ref[0]} references may have moved.`
 }
 
-/** Start a part ("Part Two: The Body") before a chapter, or after the last one. The chapters after it, up to the next part, belong to it. */
-export async function addPart(a: { before?: string; title?: string; text?: string; book?: string }): Promise<string> {
+/** Start a part ("Part Two: The Body") before a chapter, or after the last one. The chapters after it, up to the next part, belong to it. Or an intermission, which only stands between chapters. */
+export async function addPart(a: { before?: string; title?: string; text?: string; intermission?: boolean; book?: string }): Promise<string> {
   const d = await load(a.book)
   const b = d.project.binder
   const at = a.before?.trim() ? b.indexOf(findChapter(d, a.before)) : storyEnd(b)
@@ -1210,10 +1217,12 @@ export async function addPart(a: { before?: string; title?: string; text?: strin
   const ch = newChapter(a.title?.trim() || '', [s])
   ch.kind = 'unnumbered'
   ch.matter = 'part'
+  if (a.intermission) ch.intermission = true
   b.splice(at, 0, ch)
   d.project.updated = now()
   await writeProject(d.dir, d.project)
-  const n = partEnd(b, at) - at - 1
+  if (a.intermission) return `Added ${chapterName(d, ch)} as ${chRef(b, ch)}. It has no number and starts no part, so chapters and parts keep their numbers and references; intermissions after it move up by one.`
+  const n = b.slice(at + 1, partEnd(b, at)).filter((c) => !isPart(c)).length
   return `Added ${chapterName(d, ch)} as ${chRef(b, ch)}, with ${n ? `${n} chapter${n === 1 ? '' : 's'}` : 'no chapters yet'} in it.${n ? '' : at === storyEnd(b) - 1 ? ' Chapters added at the end of the book go into it.' : ''} Chapter and scene references are unchanged; parts after it move up by one.`
 }
 
@@ -1238,7 +1247,7 @@ export async function moveScene(a: { scene: string; chapter?: string; after?: nu
   const { ch, scene, index } = findScene(d, a.scene)
   const to = a.chapter ? findChapter(d, a.chapter) : ch
   if (to !== ch && isPart(to)) throw new Error(NOT_IN_PART)
-  if (isPart(ch)) throw new Error('That is the text on a part’s page. It stays with the part.')
+  if (isPart(ch)) throw new Error(isBreak(ch) ? 'That is the text on an intermission’s page. It stays with the intermission.' : 'That is the text on a part’s page. It stays with the part.')
   const before = binderNow(d)
   ch.scenes.splice(index, 1)
   const at = typeof a.after === 'number' ? Math.max(0, Math.min(to.scenes.length, Math.trunc(a.after))) : to.scenes.length
@@ -1278,6 +1287,8 @@ export async function plotGrid(a: { book?: string }): Promise<string> {
   const parts = partsOf(d.project.binder)
   let under = false
   d.project.binder.forEach((ch) => {
+    // Only a mark between scenes: the ones after it are still in the part above.
+    if (isBreak(ch)) return void lines.push(`- (${chapterName(d, ch)})`)
     if (isPart(ch)) {
       under = true
       return void lines.push(`## ${chapterName(d, ch)}`)

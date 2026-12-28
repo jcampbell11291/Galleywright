@@ -151,7 +151,7 @@ export function epubChapters(blocks: HTMLElement[], S: BookSettings, used: Set<s
       ch = {
         toc: m?.kind === 'part' ? [b.dataset.label, title].filter(Boolean).join(': ') : m?.kind === 'title' ? 'Title page' : m?.plain ? m.label : [num ? `Chapter ${num}` : '', title].filter(Boolean).join(': ') || b.dataset.head || '',
         body: [],
-        type: (m && EPUB_TYPE[m.kind]) || 'chapter',
+        type: b.dataset.intermission ? 'division' : (m && EPUB_TYPE[m.kind]) || 'chapter',
         front: m?.side === 'front',
         unlisted: !!m && !m.listed,
         matter: m?.kind,
