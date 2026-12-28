@@ -12,13 +12,13 @@ Windows first.
 
 ## Status
 
-Version 0.4.3, an early build for testing. Installers are not code-signed yet,
-so Windows SmartScreen will warn "unknown publisher"; choose **More info → Run
-anyway**.
+Galleywright is still pre-release: expect rough edges, and keep backups of your
+books. Installers are not code-signed yet, so Windows SmartScreen will warn
+"unknown publisher"; choose **More info → Run anyway**.
 
 ## Screenshots
 
-Version 0.4.2, with a made-up sample book. Click a picture to see it full size.
+These show a made-up sample book. Click a picture to see it full size.
 
 **Pages as they will print**, here with a classic chapter opening and drop cap:
 
@@ -310,11 +310,12 @@ Your book stays on your computer unless you share it or connect an AI app.
   uploaded by that service.
 - **Read aloud** offers only the voices installed in Windows. A third-party
   voice you have added may work online.
-- **At start-up on Windows**, version 0.4.2 and earlier ask the network whether
+- **At start-up on Windows**, older pre-release builds asked the network whether
   a computer named "wpad" exists, as part of Windows' proxy settings. That says
-  nothing about you or your book. Later versions don't ask.
-- **Photos**: books exported with photos before version 0.4.2 can hold hidden
-  details, such as where a photo was taken. Export them again before sharing.
+  nothing about you or your book, and the current build doesn't ask.
+- **Photos**: books exported with photos by older pre-release builds can hold
+  hidden details, such as where a photo was taken. Export them again with the
+  current build before sharing.
 
 ## Building from source
 
@@ -330,7 +331,7 @@ npm run dist         # Windows installer in dist/ (run on Windows)
 ```
 
 GitHub Actions builds the installer on every push (download it from the run's
-**Artifacts**). Pushing a tag such as `v0.1.0` also creates a draft GitHub
+**Artifacts**). Pushing a version tag (`v` and the number) also creates a draft GitHub
 Release with the installer attached.
 
 ## Code layout
