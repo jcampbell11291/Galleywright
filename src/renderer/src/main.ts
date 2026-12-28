@@ -89,7 +89,7 @@ import { AI_APPS, configFor, type AiApp, type AiConnection, type AiOptions } fro
 import { loadFont } from './fonts'
 import { clearImages, getImage, setImage } from '../../layout/images'
 import { parseImportFile } from '../../core/import'
-import { MATTER, defaultTitle, dropRepeats, ownTitle, staleTitle, startsPart, storyEnd, isBreak, isPart, matterIndex, matterInfo, numbering, partEnd, partName, partsOf, setNumbered, typedNumber, type MatterKind } from '../../core/model'
+import { MATTER, defaultTitle, dropRepeats, ownTitle, staleTitle, startsPart, storyEnd, isBreak, isPart, setBreak, matterIndex, matterInfo, numbering, partEnd, partName, partsOf, setNumbered, typedNumber, type MatterKind } from '../../core/model'
 import { markupToDoc } from '../../editor/textops'
 import { isHistoryTransaction } from 'prosemirror-history'
 import { ME, readBrk } from '../../core/track'
@@ -1134,12 +1134,14 @@ function syncSceneHead(): void {
   const brk = isBreak(ch)
   $('#cbreakw').hidden = !part
   $<HTMLInputElement>('#cbreak').checked = brk
+  $('#csamew').hidden = !brk
+  $<HTMLInputElement>('#csame').checked = !!ch.samePart
   $('.chead').classList.toggle('partp', part)
   ct.placeholder = brk ? 'Intermission name (optional)' : part ? 'Part name (optional)' : mi ? (mi.plain ? `${mi.label} (no title is printed)` : mi.label) : ch.kind === 'chapter' ? titleShown(ch) : 'Chapter title'
   ct.hidden = mi?.kind === 'title'
   const num = numbers().get(ch.id)
   const stale = staleTitle(ch, num)
-  const note = mi ? (brk ? BREAK_NOTE : part && !S().partPage ? PART_QUIET : MATTER_NOTE[mi.kind]) : stale ? `This is Chapter ${num} now, so the title “${stale}” isn’t shown or printed. Clear it, or untick Numbered to use it.` : ''
+  const note = mi ? (brk ? BREAK_NOTE + (ch.samePart ? BREAK_SAME : BREAK_ENDS) : part && !S().partPage ? PART_QUIET : MATTER_NOTE[mi.kind]) : stale ? `This is Chapter ${num} now, so the title “${stale}” isn’t shown or printed. Clear it, or untick Numbered to use it.` : ''
   $('#mnote').hidden = !note
   $('#mnote').textContent = note
   const si = ch.scenes.findIndex((s) => s.id === sc.id)
@@ -1158,7 +1160,9 @@ const own = ownTitle
 const titleShown = (ch: ChapterEntry): string =>
   own(ch) || (ch.kind === 'chapter' ? `Chapter ${numbers().get(ch.id)}` : matterInfo(ch.matter)?.label || 'Untitled section')
 const PART_QUIET = 'Part: the chapters after it, up to the next part, belong to it. Part pages are turned off in Book setup, so nothing here is printed.'
-const BREAK_NOTE = 'Intermission: a right-hand page that says “Intermission”, with the name above and anything you type below under it. It has no part number, and the chapters after it stay in the part before it.'
+const BREAK_NOTE = 'Intermission: a right-hand page that says “Intermission”, with the name above and anything you type below under it. It has no part number.'
+const BREAK_ENDS = ' It ends the part before it. The chapters after it go in the next part; + Part starts one.'
+const BREAK_SAME = ' The chapters after it stay in the part before it.'
 const MATTER_NOTE: Record<MatterKind, string> = {
   part: 'Part page: a right-hand page with the part’s number and name. Anything you type below appears under them, such as a quotation. The chapters after it, up to the next part, belong to it.',
   title: 'Title page: shows the book’s title and author from Book setup. Anything you type below appears under them, such as a subtitle or the publisher.',
@@ -1219,16 +1223,41 @@ $('#cnum').addEventListener('change', (e) => {
   void structural('number chapter', apply)
   toast(`The chapter is numbered now, so “${was}” ${ch.title.trim() ? `became “${ch.title.trim()}”` : 'now follows its place in the book'}. Ctrl+Z undoes it.`, undoStruct)
 })
-$('#cbreak').addEventListener('change', (e) => {
+/** A part's page with no name, and nothing on it but empty paragraphs. */
+const blankPart = (p: ChapterEntry): boolean =>
+  !p.title.trim() &&
+  p.scenes.every(({ id }) => {
+    const s = data!.scenes[id]
+    return !!s && !s.unreadable && !s.comments.length && (s.doc.content || []).every((n) => n.type === 'paragraph' && !n.content?.length)
+  })
+const breakChanged = (): void => {
   const ch = chapterOf(cur.chapter)
   if (!ch || !isPart(ch)) return
-  const on = (e.target as HTMLInputElement).checked
-  void structural(on ? 'make it an intermission' : 'make it a part', () => {
-    if (on) ch.intermission = true
-    else delete ch.intermission
+  const on = $<HTMLInputElement>('#cbreak').checked
+  const same = on && isBreak(ch) && $<HTMLInputElement>('#csame').checked
+  void structural(on ? 'change the intermission' : 'make it a part', async () => {
+    const did = setBreak(
+      P().binder,
+      ch,
+      !on ? 'part' : same ? 'samePart' : 'break',
+      () => {
+        const part = newChapter('', [])
+        part.scenes.push(addSceneFile())
+        part.kind = 'unnumbered'
+        part.matter = 'part'
+        return part
+      },
+      blankPart
+    )
+    if (did.removed) await dropScenes(did.removed)
     afterBinderChange()
+    if (did.added) toast(`The chapters after the intermission are in a new part, ${chapterName(did.added)}.`, undoStruct)
+    else if (did.before) toast(`The intermission is now just before ${chapterName(did.before)}.`, undoStruct)
+    else if (did.removed) toast('The part after it had no name or text, so it was removed. Its chapters stay in the book.', undoStruct)
   })
-})
+}
+$('#cbreak').addEventListener('change', breakChanged)
+$('#csame').addEventListener('change', breakChanged)
 $('#stitle').addEventListener('input', (e) => {
   const sc = data?.scenes[cur.scene]
   if (!sc) return
@@ -2165,6 +2194,15 @@ async function deleteSceneNow(sid: string): Promise<boolean> {
 function deleteChapter(cid: string): Promise<void> {
   return structural('delete chapter', () => deleteChapterNow(cid))
 }
+/** Move a chapter's scene files to the trash, once it is out of the binder. */
+async function dropScenes(ch: ChapterEntry): Promise<void> {
+  for (const s of ch.scenes) {
+    await api.trashScene(s.id).catch(fail('Couldn’t move a scene to trash'))
+    dirtyScenes.delete(s.id)
+    states.delete(s.id)
+    delete data!.scenes[s.id]
+  }
+}
 async function deleteChapterNow(cid: string): Promise<boolean> {
   const ch = chapterOf(cid)
   if (!ch || !data) return false
@@ -2177,12 +2215,7 @@ async function deleteChapterNow(cid: string): Promise<boolean> {
   )
   if (ok === null) return false
   P().binder = P().binder.filter((c) => c.id !== cid)
-  for (const s of ch.scenes) {
-    await api.trashScene(s.id).catch(fail('Couldn’t move a scene to trash'))
-    dirtyScenes.delete(s.id)
-    states.delete(s.id)
-    delete data.scenes[s.id]
-  }
+  await dropScenes(ch)
   if (!P().binder.length) {
     const c = newChapter('', [])
     c.scenes.push(addSceneFile())

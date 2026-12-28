@@ -94,7 +94,7 @@ button.goal:hover{background:var(--paper);border-color:var(--mute)}
 .row .wc{color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
 .row.ch .nm{font-weight:600}
 .partp .srow{display:none}
-#cnumw[hidden],#cbreakw[hidden]{display:none}
+#cnumw[hidden],#cbreakw[hidden],#csamew[hidden]{display:none}
 .badd button{padding-left:6px;padding-right:6px;white-space:nowrap}
 /* Names show as typed everywhere: a part stands out by its size and the line above it. */
 .row.part{position:relative;margin-top:10px}

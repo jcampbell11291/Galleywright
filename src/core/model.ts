@@ -92,6 +92,8 @@ export interface ChapterEntry {
   matter?: MatterKind
   /** On a part's entry: it is an intermission instead, a break with a page of its own (see isBreak). */
   intermission?: true
+  /** On an intermission: the chapters after it stay in the part before it. Otherwise that part ends there. */
+  samePart?: true
   /** A picture above the chapter opening: a file name in the book's images folder. */
   image?: string
 }
@@ -190,23 +192,25 @@ export function matterIndex(binder: ChapterEntry[], kind: MatterKind): number {
 export const isPart = (c: Pick<ChapterEntry, 'matter'> | undefined): boolean => c?.matter === 'part'
 /**
  * An intermission: a part's page used as a break in the book. It has no number
- * and starts no part, so the chapters after it stay in the part before it.
+ * and holds no chapters. It ends the part before it, so the chapters after it are
+ * in the next part (setBreak starts one), unless samePart keeps them in the old one.
  */
 export const isBreak = (c: Pick<ChapterEntry, 'matter' | 'intermission'> | undefined): boolean => isPart(c) && !!c!.intermission
+const endsPart = (c: ChapterEntry): boolean => isBreak(c) && !c.samePart
 /** A part that holds the chapters after it. */
 export const startsPart = (c: Pick<ChapterEntry, 'matter' | 'intermission'> | undefined): boolean => isPart(c) && !c!.intermission
-/** The part each chapter belongs to, by chapter id. Chapters before the first part, and everything from the back matter on, are in none. An intermission is in a part when more of its chapters follow; one after the last stands between the parts. */
+/** The part each chapter belongs to, by chapter id. Chapters before the first part, and everything from the back matter on, are in none. An intermission is in a part only with samePart, and when more of the part's chapters follow; otherwise it stands between the parts. */
 export function partsOf(binder: ChapterEntry[]): Map<string, ChapterEntry> {
   const out = new Map<string, ChapterEntry>()
   let part: ChapterEntry | undefined
   let breaks: ChapterEntry[] = []
   for (const c of binder) {
-    if (isBreak(c)) {
+    if (isBreak(c) && !endsPart(c)) {
       breaks.push(c)
       continue
     }
     if (startsPart(c)) part = c
-    else if (matterInfo(c.matter)?.side === 'back') part = undefined
+    else if (endsPart(c) || matterInfo(c.matter)?.side === 'back') part = undefined
     else if (part) for (const x of [...breaks, c]) out.set(x.id, part)
     breaks = []
   }
@@ -216,9 +220,48 @@ export function partsOf(binder: ChapterEntry[]): Map<string, ChapterEntry> {
 export function partEnd(binder: ChapterEntry[], at: number): number {
   let i = at + 1
   if (isBreak(binder[at])) return i
-  while (i < binder.length && !startsPart(binder[i]) && matterInfo(binder[i].matter)?.side !== 'back') i++
+  while (i < binder.length && !startsPart(binder[i]) && !endsPart(binder[i]) && matterInfo(binder[i].matter)?.side !== 'back') i++
   while (i > at + 1 && isBreak(binder[i - 1])) i--
   return i
+}
+/**
+ * Make a part's page an intermission, or a part again. An intermission ends the
+ * part before it, so where chapters follow it straight away they get a new part,
+ * made with `fresh`. If a part's page comes just before it, the intermission goes
+ * before that part instead, which would have no chapters otherwise. A book with no
+ * part before it gets none. Going back takes away the part that follows if it is
+ * `blank` (no name or text), since its chapters belong to the part before again.
+ */
+export function setBreak(
+  binder: ChapterEntry[],
+  ch: ChapterEntry,
+  kind: 'part' | 'break' | 'samePart',
+  fresh: () => ChapterEntry,
+  blank: (part: ChapterEntry) => boolean
+): { added?: ChapterEntry; removed?: ChapterEntry; before?: ChapterEntry } {
+  const ended = endsPart(ch)
+  delete ch.intermission
+  delete ch.samePart
+  if (kind !== 'part') ch.intermission = true
+  if (kind === 'samePart') ch.samePart = true
+  const i = binder.indexOf(ch)
+  const next = binder[i + 1]
+  if (kind !== 'break') {
+    if (!ended || !startsPart(next) || !blank(next)) return {}
+    binder.splice(i + 1, 1)
+    return { removed: next }
+  }
+  if (!next || matterInfo(next.matter)?.side === 'back' || isPart(next)) return {}
+  if (startsPart(binder[i - 1])) {
+    binder.splice(i - 1, 2, ch, binder[i - 1])
+    return { before: binder[i] }
+  }
+  let j = i - 1
+  while (j >= 0 && !startsPart(binder[j]) && !endsPart(binder[j]) && matterInfo(binder[j].matter)?.side !== 'back') j--
+  if (!startsPart(binder[j])) return {}
+  const added = fresh()
+  binder.splice(i + 1, 0, added)
+  return { added }
 }
 /**
  * Where the story ends and the back matter starts: where new chapters go. Chapters
@@ -974,7 +1017,7 @@ export function migrateProject(raw: unknown): ProjectFile {
         slug: typeof c.slug === 'string' ? c.slug : '',
         head: typeof c.head === 'string' ? c.head : '',
         ...(matterInfo(c.matter) ? { kind: 'unnumbered' as const, matter: c.matter } : {}),
-        ...(c.matter === 'part' && c.intermission === true ? { intermission: true as const } : {}),
+        ...(c.matter === 'part' && c.intermission === true ? { intermission: true as const, ...(c.samePart === true ? { samePart: true as const } : {}) } : {}),
         ...(typeof c.image === 'string' && IMAGE_RE.test(c.image) ? { image: c.image } : {}),
         scenes: Array.isArray(c.scenes) ? c.scenes.filter((s) => s && ID_RE.test(String(s.id))).map((s) => ({ id: s.id })) : []
       })),

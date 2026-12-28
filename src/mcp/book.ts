@@ -20,6 +20,7 @@ import {
   isPart,
   chapterRefs,
   partsOf,
+  setBreak,
   setNumbered,
   typedNumber,
   matterInfo,
@@ -1140,7 +1141,7 @@ export async function restoreFromTrash(a: { item: string; book?: string }): Prom
 /* ---------- chapters, front and back matter, order ---------- */
 
 /** Change a chapter's title, time-and-place line, running head, whether it is numbered, or whether a part is an intermission. Fields left out stay. */
-export async function updateChapter(a: { chapter: string; title?: string; slug?: string; head?: string; numbered?: boolean; intermission?: boolean; book?: string }): Promise<string> {
+export async function updateChapter(a: { chapter: string; title?: string; slug?: string; head?: string; numbered?: boolean; intermission?: boolean; same_part?: boolean; book?: string }): Promise<string> {
   const d = await load(a.book)
   const ch = findChapter(d, a.chapter)
   const done: string[] = []
@@ -1163,19 +1164,21 @@ export async function updateChapter(a: { chapter: string; title?: string; slug?:
     setNumbered(ch, a.numbered)
     done.push('numbering')
   }
-  if (typeof a.intermission === 'boolean') {
+  let moved = ''
+  if (typeof a.intermission === 'boolean' || typeof a.same_part === 'boolean') {
     if (!isPart(ch)) throw new Error(`${chapterName(d, ch)} is not a part, so it can’t be an intermission. Add one with add_part.`)
-    if (a.intermission) ch.intermission = true
-    else delete ch.intermission
+    const on = a.intermission ?? isBreak(ch)
+    if (!on && a.same_part) throw new Error('same_part is only for an intermission. Give intermission: true too.')
+    moved = await placeBreak(d, ch, !on ? 'part' : (a.same_part ?? ch.samePart) ? 'samePart' : 'break')
     done.push('kind (part or intermission)')
   }
   dropRepeats(d.project.binder, d.project.settings.partRestart, [ch])
-  if (!done.length) throw new Error('Give a title, slug, head, numbered or intermission to change.')
+  if (!done.length) throw new Error('Give a title, slug, head, numbered, intermission or same_part to change.')
   d.project.updated = now()
   await writeProject(d.dir, d.project)
   const ref = chRef(d.project.binder, ch)
   const early = a.numbered ? printsAs(d, ch) : ''
-  return `Changed the ${done.join(', ')} of ${early ? `chapter ${ref}` : `${chapterName(d, ch)} [${ref}]`}.${staleNote(d, ch)}${early}`
+  return `Changed the ${done.join(', ')} of ${early ? `chapter ${ref}` : `${chapterName(d, ch)} [${ref}]`}.${staleNote(d, ch)}${early}${moved}`
 }
 
 export const MATTER_KINDS = MATTER.map((m) => m.kind) as [MatterKind, ...MatterKind[]]
@@ -1207,8 +1210,33 @@ export async function addMatter(a: { kind: string; text?: string; title?: string
   return `Added the ${mi.label.toLowerCase()} as ${ref} (scene ${ref}.1, id ${s.id})${a.text?.trim() || !text ? '' : ', with starter text to replace'}. Chapter numbers are unchanged; other ${ref[0]} references may have moved.`
 }
 
-/** Start a part ("Part Two: The Body") before a chapter, or after the last one. The chapters after it, up to the next part, belong to it. Or an intermission, which only stands between chapters. */
-export async function addPart(a: { before?: string; title?: string; text?: string; intermission?: boolean; book?: string }): Promise<string> {
+/** Make a part an intermission, or a part again (see setBreak), and say what else that changed. Never removes a part. */
+async function placeBreak(d: ProjectData & { dir: string }, ch: ChapterEntry, kind: 'part' | 'break' | 'samePart'): Promise<string> {
+  const b = d.project.binder
+  const s = newScene('')
+  const did = setBreak(
+    b,
+    ch,
+    kind,
+    () => {
+      const p = newChapter('', [s])
+      p.kind = 'unnumbered'
+      p.matter = 'part'
+      return p
+    },
+    () => false
+  )
+  if (did.added) {
+    await writeScene(d.dir, s)
+    return ` The chapters after it are in a new part, ${chapterName(d, did.added)} [${chRef(b, did.added)}], which has no name yet.`
+  }
+  if (did.before) return ` It stands just before ${chapterName(d, did.before)} [${chRef(b, did.before)}], which keeps its chapters.`
+  return ''
+}
+
+/** Start a part ("Part Two: The Body") before a chapter, or after the last one. The chapters after it, up to the next part, belong to it. Or an intermission, which ends the part before it. */
+export async function addPart(a: { before?: string; title?: string; text?: string; intermission?: boolean; same_part?: boolean; book?: string }): Promise<string> {
+  if (a.same_part && !a.intermission) throw new Error('same_part is only for an intermission. Give intermission: true too.')
   const d = await load(a.book)
   const b = d.project.binder
   const at = a.before?.trim() ? b.indexOf(findChapter(d, a.before)) : storyEnd(b)
@@ -1217,11 +1245,11 @@ export async function addPart(a: { before?: string; title?: string; text?: strin
   const ch = newChapter(a.title?.trim() || '', [s])
   ch.kind = 'unnumbered'
   ch.matter = 'part'
-  if (a.intermission) ch.intermission = true
   b.splice(at, 0, ch)
+  const moved = a.intermission ? await placeBreak(d, ch, a.same_part ? 'samePart' : 'break') : ''
   d.project.updated = now()
   await writeProject(d.dir, d.project)
-  if (a.intermission) return `Added ${chapterName(d, ch)} as ${chRef(b, ch)}. It has no number and starts no part, so chapters and parts keep their numbers and references; intermissions after it move up by one.`
+  if (a.intermission) return `Added ${chapterName(d, ch)} as ${chRef(b, ch)}. It has no number.${moved} Chapter and scene references are unchanged; other parts and intermissions after it may have moved up by one.`
   const n = b.slice(at + 1, partEnd(b, at)).filter((c) => !isPart(c)).length
   return `Added ${chapterName(d, ch)} as ${chRef(b, ch)}, with ${n ? `${n} chapter${n === 1 ? '' : 's'}` : 'no chapters yet'} in it.${n ? '' : at === storyEnd(b) - 1 ? ' Chapters added at the end of the book go into it.' : ''} Chapter and scene references are unchanged; parts after it move up by one.`
 }

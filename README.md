@@ -74,8 +74,9 @@ Version 0.4.2, with a made-up sample book. Click a picture to see it full size.
 - **Intermission**: tick *Intermission* on a part's page to make it a break in
   the book instead. It prints a right-hand page that says "Intermission", with
   a name and a quotation if you type them, and is listed in the contents. It
-  has no part number and starts no part: the chapters after it stay in the part
-  before it, and chapters keep counting. It prints even with part pages off.
+  has no part number and ends the part before it: ticking it puts the chapters
+  after it in a new part, ready to name. Tick *Same part after* to keep them in
+  the part before it instead. It prints even with part pages off.
 - **Box sets** (File panel): several books as one ebook, PDF or Word file, in
   the order you choose. Each keeps its text and chapter numbers and its own
   name in the running heads; the set gets one title page, one contents page
