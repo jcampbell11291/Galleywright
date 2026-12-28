@@ -204,6 +204,11 @@ export function epubChapters(blocks: HTMLElement[], S: BookSettings, used: Set<s
       first = true
       continue
     }
+    if (b.classList.contains('slug')) {
+      c.body.push(`<p class="slug scene">${xml((b.textContent || '').trim())}</p>`)
+      first = true
+      continue
+    }
     const al = alignClass(b)
     if (t === 'H2') {
       c.body.push(`<h2${cls(al)}>${inlineXhtml(b)}</h2>`)
@@ -269,6 +274,7 @@ h1.ch.modern .cn{font-size:2.2em;line-height:1}
 h1.ch.modern .ct{font-size:0.6em}
 p.slug{font-size:0.87em;margin-bottom:2em}${S.capsTitle ? '\nh1.ch .ct{letter-spacing:0.2em;text-transform:uppercase}\np.slug,section.titlepage p{font-variant:small-caps;letter-spacing:0.1em}\np.attr{font-variant:small-caps}' : ''}
 h1.ch.classic + p.slug{text-align:center}
+p.slug.scene{margin-bottom:0.65em;text-align:${S.opening === 'classic' ? 'center' : 'left'};page-break-after:avoid;break-after:avoid}
 h1.ch + p,h1.ch + p.slug + p{margin-top:2em}
 h2{font-size:1.1em;font-weight:normal;font-style:italic;text-align:center;margin:1.3em 0 0.65em}
 blockquote{margin:0.65em 1.6em}

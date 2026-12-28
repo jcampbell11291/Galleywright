@@ -314,6 +314,11 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
       noind = true
       continue
     }
+    if (b.classList.contains('slug')) {
+      cur.paras.push(para('SceneSlug', run((b.textContent || '').trim(), S.capsTitle ? { sc: 1 } : {}), S.opening === 'classic' ? '<w:jc w:val="center"/>' : ''))
+      noind = true
+      continue
+    }
     const al = b.classList.contains('al-c') ? 'center' : b.classList.contains('al-r') ? 'right' : b.classList.contains('al-l') ? 'left' : ''
     const jc = al ? `<w:jc w:val="${al}"/><w:ind w:firstLine="0"/>` : ''
     if (t === 'H2') {
@@ -428,6 +433,7 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
     st('ChapterRule', 'Chapter Rule', `<w:keepNext/><w:spacing w:before="${Math.round(S.size * 1.33 * 20)}" w:line="20" w:lineRule="exact"/><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/></w:pBdr><w:ind w:right="${tw(S.w - S.mi - S.mo) - Math.round(S.size * 3.2 * 20)}"/>`, '<w:sz w:val="2"/>', 'Normal', 'ChapterTitleModern') +
     st('ChapterTitleModern', 'Chapter Title (modern)', `<w:keepNext/><w:jc w:val="left"/><w:spacing w:before="${Math.round(S.size * 1.2 * 20)}" w:line="${Math.round(S.size * 1.2 * 1.3 * 20)}" w:lineRule="exact"/><w:outlineLvl w:val="0"/>`, `<w:sz w:val="${hp(S.size * 1.2)}"/>`, 'Normal', 'ChapterSlug') +
     st('ChapterSlug', 'Chapter Time and Place', `<w:keepNext/><w:jc w:val="left"/><w:spacing w:before="${Math.round(S.size * 0.8 * 20)}"/>`, `${S.capsTitle ? '<w:spacing w:val="20"/>' : ''}<w:sz w:val="${hp(S.size * 0.87)}"/>`, 'Normal', 'BodyFirst') +
+    st('SceneSlug', 'Scene Time and Place', `<w:keepNext/><w:jc w:val="left"/><w:ind w:firstLine="0"/><w:spacing w:after="${Math.round(line * 0.5)}"/>`, `${S.capsTitle ? '<w:spacing w:val="20"/>' : ''}<w:sz w:val="${hp(S.size * 0.87)}"/>`, 'Normal', 'BodyFirst') +
     st('OpenerGap', 'Chapter Opening Space', `<w:keepNext/><w:spacing w:line="${line * 2}" w:lineRule="exact"/>`, '', 'Normal', 'BodyFirst') +
     st('SectionHeading', 'Section Heading', `<w:keepNext/><w:jc w:val="center"/><w:spacing w:before="${line}" w:after="${Math.round(line / 2)}"/><w:outlineLvl w:val="1"/>`, `<w:i/><w:sz w:val="${hp(S.size * 1.1)}"/>`, 'Normal', 'BodyFirst') +
     st('BlockQuote', 'Block Quote', `<w:ind w:left="${Math.round(1.6 * em)}" w:right="${Math.round(1.6 * em)}"/><w:spacing w:before="${Math.round(line / 2)}" w:after="${Math.round(line / 2)}"/>`, `<w:sz w:val="${hp(S.size * 0.94)}"/>`, 'Normal', 'BodyFirst') +

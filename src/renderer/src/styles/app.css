@@ -560,7 +560,7 @@ body.refpin #refp{box-shadow:none;transition:none;z-index:14;top:var(--barh,46px
 .xrange[hidden]{display:none}
 
 /* Whole chapter, read only (click a chapter in the sidebar) */
-.app.chview #ed,.app.chview .srow,.app.chview .rail{display:none}
+.app.chview #ed,.app.chview .srow,.app.chview #cslug,.app.chview .rail{display:none}
 .app.chview .tools>:not(#bundo,#bredo,#iglo,.sep){opacity:.4;pointer-events:none}
 .chnote{font-size:13px;color:var(--mute)}
 #chv .ProseMirror{cursor:default}
@@ -568,7 +568,8 @@ body.refpin #refp{box-shadow:none;transition:none;z-index:14;top:var(--barh,46px
 #chv .chv-sc:first-child{margin-top:0}
 #chv .chv-sc:hover,#chv .chv-sc:focus-visible{color:var(--acc)}
 #chv p.chv-orn{text-align:center;text-indent:0;margin:calc(var(--lh) * .5) 0 0}
-#chv .chv-sc+p,#chv .chv-sc+:is(h2,blockquote){text-indent:0}
+#chv p.slug{font-size:.87em;color:var(--mute);text-indent:0;text-align:left;margin-bottom:.5em}
+#chv p.slug+p,#chv .chv-sc+p,#chv .chv-sc+:is(h2,blockquote){text-indent:0}
 
 /* Series panel */
 .sbooks{list-style:none;margin:0;padding:0}

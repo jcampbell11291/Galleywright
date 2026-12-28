@@ -13,7 +13,10 @@ import {
   TRIMS,
   mentions,
   keepLater,
+  carryTimes,
   mergeProject,
+  setTime,
+  timeOf,
   newSnapshot,
   agentLabel,
   docText,
@@ -225,6 +228,8 @@ interface Shape {
   /** The columns of its plot grid. */
   plotlines: string
   scenes: Map<string, SceneFile>
+  /** The time and place each scene opens with, whichever file it is in. */
+  times: Map<string, string>
   entries: Map<string, GlossaryEntry>
   cases: Map<string, CaseFile>
   events: Map<string, TimelineEvent>
@@ -275,6 +280,7 @@ function shape(docsFor: string[] = []): Shape {
     labels: JSON.stringify(P().labels ?? []),
     plotlines: JSON.stringify(P().plotlines ?? []),
     scenes,
+    times: new Map(P().binder.flatMap((c) => c.scenes.map((r) => [r.id, timeOf(c, d.scenes[r.id])] as const))),
     entries: new Map(Object.entries(d.entries)),
     cases: new Map(Object.entries(d.cases)),
     events: new Map(Object.entries(d.events)),
@@ -297,6 +303,14 @@ async function structural(label: string, fn: () => void | boolean | Promise<void
   const d = data
   const before = shape(docsFor)
   if ((await fn()) === false || data !== d) return
+  // Each scene keeps its own time and place, wherever the step put it.
+  const moved = carryTimes(JSON.parse(before.binder) as ChapterEntry[], d)
+  if (moved.length) {
+    for (const id of moved) dirtyScenes.add(id)
+    projectChanged()
+    syncSceneHead()
+    schedule(50)
+  }
   const after = shape(docsFor)
   if (sameShape(before, after)) return
   structUndo.push({ label, at: Date.now(), before, after })
@@ -361,6 +375,7 @@ function applyShape(sh: Shape, from: Shape, label: string): void {
       .catch(fail('Couldn’t keep a snapshot'))
   }
   const had = new Set(P().binder.flatMap((c) => c.scenes.map((r) => r.id)))
+  const times = shape().times
   P().binder = keepLater(JSON.parse(sh.binder) as ChapterEntry[], JSON.parse(from.binder), P().binder, ['scenes'])
   P().glossaries = keepLater(JSON.parse(sh.glossaries) as ProjectFile['glossaries'], JSON.parse(from.glossaries), P().glossaries)
   P().plotlines = keepLater(JSON.parse(sh.plotlines) as NonNullable<ProjectFile['plotlines']>, JSON.parse(from.plotlines), P().plotlines ?? [])
@@ -379,6 +394,14 @@ function applyShape(sh: Shape, from: Shape, label: string): void {
       states.delete(id)
       delete d.scenes[id]
       void last.then(() => api.trashScene(id)).catch(fail('Couldn’t move a scene to trash'))
+    }
+  // Each scene keeps the time and place it has now, unless the step itself changed it.
+  for (const c of P().binder)
+    for (const { id } of c.scenes) {
+      const sc = d.scenes[id]
+      const now = times.get(id)
+      const line = now === undefined || now === from.times.get(id) ? sh.times.get(id) : now
+      if (sc && line !== undefined && timeOf(c, sc) !== line && setTime(c, sc, line).scene) dirtyScenes.add(id)
     }
   for (const [id, x] of sh.docs) {
     const sc = d.scenes[id]
@@ -1094,7 +1117,8 @@ function syncSceneHead(): void {
   const ct = $<HTMLInputElement>('#ctitle')
   if (document.activeElement !== ct) ct.value = ch.title
   const cs = $<HTMLInputElement>('#cslug')
-  if (document.activeElement !== cs) cs.value = ch.slug
+  if (document.activeElement !== cs || cs.dataset.s !== sc.id) cs.value = timeOf(ch, sc)
+  cs.dataset.s = sc.id
   const chh = $<HTMLInputElement>('#chead')
   if (document.activeElement !== chh) chh.value = ch.head
   chh.placeholder = `Running head: ${own(ch) ? 'the chapter title' : ch.kind === 'chapter' ? `“${defaultTitle(numbers().get(ch.id)!, S())}”` : `“${P().title}” (the book title)`}. Type to change it for this chapter.`
@@ -1102,7 +1126,9 @@ function syncSceneHead(): void {
   const mi = matterInfo(ch.matter)
   syncChapterImage()
   $('#cnumw').hidden = !!mi
-  $('#cslug').hidden = !!mi
+  // Front and back matter has none, but one that came with a scene moved here can be changed.
+  cs.hidden = !!mi && !timeOf(ch, sc)
+  cs.disabled = !!sc.unreadable
   const part = isPart(ch)
   chh.hidden = part
   $('.chead').classList.toggle('partp', part)
@@ -1155,9 +1181,14 @@ $('#ctitle').addEventListener('input', (e) => {
 })
 $('#cslug').addEventListener('input', (e) => {
   const ch = chapterOf(cur.chapter)
-  if (!ch) return
-  ch.slug = (e.target as HTMLInputElement).value
-  projectChanged()
+  const sc = data?.scenes[cur.scene]
+  if (!ch || !sc) return
+  const did = setTime(ch, sc, (e.target as HTMLInputElement).value)
+  if (did.scene) {
+    dirtyScenes.add(sc.id)
+    scheduleSave()
+  }
+  if (did.project) projectChanged()
   schedule()
 })
 $('#chead').addEventListener('input', (e) => {
@@ -1773,6 +1804,13 @@ function renderChapterView(): void {
     return b
   }
   if (many && ch.scenes[0]) pm.append(label(ch.scenes[0].id))
+  const opens = timeOf(ch, data.scenes[ch.scenes[0]?.id]).trim()
+  if (opens) {
+    const p = document.createElement('p')
+    p.className = 'slug'
+    p.textContent = opens
+    pm.append(p)
+  }
   blocks.forEach((el, i) => {
     const ref = refs[i]
     if (el.tagName === 'H1') return
@@ -3968,6 +4006,12 @@ async function onExternal(c: ExternalChange): Promise<void> {
       sc.plots = c.value.plots
       sc.pov = c.value.pov
       sc.label = c.value.label
+      // An older Claude extension leaves it out of the file: put it back.
+      if (c.value.slug !== undefined) sc.slug = c.value.slug
+      else if (sc.slug) {
+        dirtyScenes.add(c.id)
+        scheduleSave()
+      }
       plan.render()
       sc.comments = c.value.comments
       sc.updated = c.value.updated

@@ -374,6 +374,13 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
     }
     const el = b.cloneNode(true) as HTMLElement
     el.dataset.i = String(i)
+    if (el.classList.contains('slug')) {
+      // A scene's time and place, kept with the text it opens.
+      el.classList.add('kwn', S.opening)
+      place(el, false)
+      noind = true
+      return
+    }
     const special = ['verse', 'letter', 'ul', 'ol', 'msgin', 'msgout'].find((c) => el.classList.contains(c))
     if (special) {
       // Verse keeps its lines as typed and a message stays whole, so neither is hyphenated.

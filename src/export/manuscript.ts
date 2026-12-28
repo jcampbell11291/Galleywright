@@ -140,7 +140,8 @@ export async function buildManuscript({ blocks, title, author, words, info, end 
       continue
     }
     if (!(b.textContent || '').trim()) continue
-    if (t === 'H2') body.push(p(runs(b), `<w:keepNext/>${center}`))
+    if (b.classList.contains('slug')) body.push(p(runs(b), '<w:keepNext/><w:ind w:firstLine="0"/>'))
+    else if (t === 'H2') body.push(p(runs(b), `<w:keepNext/>${center}`))
     else if (t === 'BLOCKQUOTE') body.push(p(runs(b), '<w:ind w:left="720" w:right="720" w:firstLine="0"/>'))
     else if (b.classList.contains('ul')) body.push(p(run('•') + '<w:r><w:tab/></w:r>' + runs(b), '<w:tabs><w:tab w:val="left" w:pos="1080"/></w:tabs><w:ind w:left="1080" w:hanging="360"/>'))
     else if (b.classList.contains('ol')) body.push(p(run(`${b.dataset.n || 1}.`) + '<w:r><w:tab/></w:r>' + runs(b), '<w:tabs><w:tab w:val="left" w:pos="1080"/></w:tabs><w:ind w:left="1080" w:hanging="360"/>'))

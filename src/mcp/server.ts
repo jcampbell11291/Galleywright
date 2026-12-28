@@ -114,7 +114,7 @@ export function makeServer(): McpServer {
     {
       title: 'Add a scene',
       description: 'Add a new scene to a chapter.',
-      inputSchema: { chapter: z.string().describe('Chapter number, or another reference from get_outline, or its id.'), text: z.string().optional(), title: z.string().optional(), after: z.number().int().optional().describe('Put it after this many scenes (0 = first). Default: at the end.'), book },
+      inputSchema: { chapter: z.string().describe('Chapter number, or another reference from get_outline, or its id.'), text: z.string().optional(), title: z.string().optional(), slug: z.string().optional().describe('Time and place line of this scene, e.g. "Foggy Bottom · Tuesday · 11:42 p.m."'), after: z.number().int().optional().describe('Put it after this many scenes (0 = first). Default: at the end.'), book },
       annotations: WR
     },
     run(B.createScene)
@@ -146,8 +146,8 @@ export function makeServer(): McpServer {
     'update_scene_info',
     {
       title: 'Plan a scene',
-      description: 'Set a scene’s planning details: its synopsis (what happens, shown on its index card), point of view, status (outline = not written yet, draft, revised, final), label, and what it does in each plotline of the plot grid. Leaves the scene’s text alone. Omit a field to keep it.',
-      inputSchema: { scene: sceneRef, synopsis: z.string().optional(), pov: z.string().optional().describe('Whose point of view, e.g. a character’s name.'), status: z.enum(['outline', 'draft', 'revised', 'final']).optional(), label: z.string().optional().describe('A label name from get_outline; empty to clear.'), plots: z.record(z.string(), z.string()).optional().describe('What happens in this scene in each plotline, by plotline name, e.g. {"The case": "Finds the ledger"}. Empty text clears one; plotlines left out stay as they are.'), book },
+      description: 'Set a scene’s planning details: its synopsis (what happens, shown on its index card), point of view, status (outline = not written yet, draft, revised, final), label, and what it does in each plotline of the plot grid. Also its time and place line (slug), which is printed where the scene starts; each scene has its own. Leaves the scene’s text alone. Omit a field to keep it.',
+      inputSchema: { scene: sceneRef, slug: z.string().optional().describe('Time and place line of this scene, e.g. "Foggy Bottom · Tuesday · 11:42 p.m."; empty to clear. For a chapter’s first scene it is the line under the chapter title.'), synopsis: z.string().optional(), pov: z.string().optional().describe('Whose point of view, e.g. a character’s name.'), status: z.enum(['outline', 'draft', 'revised', 'final']).optional(), label: z.string().optional().describe('A label name from get_outline; empty to clear.'), plots: z.record(z.string(), z.string()).optional().describe('What happens in this scene in each plotline, by plotline name, e.g. {"The case": "Finds the ledger"}. Empty text clears one; plotlines left out stay as they are.'), book },
       annotations: WR
     },
     run(B.updateSceneInfo)
@@ -178,7 +178,7 @@ export function makeServer(): McpServer {
     'update_chapter',
     {
       title: 'Change a chapter’s heading',
-      description: 'Change a chapter’s title, its time and place line (slug) or its running head (the words at the top of its printed pages; empty = the chapter title). Fields left out stay as they are. Does not touch the text. numbered switches the chapter between numbered and unnumbered, like the Numbered box in the app: true has the app number the chapter, and takes a number typed in the title (“Chapter 8”) out of it; that changes how the chapter opening prints, so ask the writer first.',
+      description: 'Change a chapter’s title, the time and place line under it (slug, which belongs to its first scene; for other scenes use update_scene_info) or its running head (the words at the top of its printed pages; empty = the chapter title). Fields left out stay as they are. Does not touch the text. numbered switches the chapter between numbered and unnumbered, like the Numbered box in the app: true has the app number the chapter, and takes a number typed in the title (“Chapter 8”) out of it; that changes how the chapter opening prints, so ask the writer first.',
       inputSchema: { chapter: chapterRef, title: z.string().optional(), slug: z.string().optional().describe('Time and place line, e.g. "Foggy Bottom · Tuesday · 11:42 p.m."; empty to clear.'), head: z.string().optional().describe('Running head; empty for the default.'), numbered: z.boolean().optional().describe('true = numbered by the app, false = unnumbered. With no title, a numbered chapter is called “Chapter 8” wherever its title shows.'), book },
       annotations: WR
     },
