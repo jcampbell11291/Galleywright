@@ -8,11 +8,27 @@ heads and page numbers, then export a print PDF or a Word file.
 Inspired by Scrivener, Atticus and Vellum, without trying to match them.
 Windows first.
 
+![Galleywright with a chapter open for writing on the left and the same text laid out as book pages on the right](docs/images/write-and-pages.png)
+
 ## Status
 
-Version 0.1, an early build for testing. Installers are not code-signed yet,
+Version 0.4.2, an early build for testing. Installers are not code-signed yet,
 so Windows SmartScreen will warn "unknown publisher"; choose **More info → Run
 anyway**.
+
+## Screenshots
+
+Version 0.4.2, with a made-up sample book. Click a picture to see it full size.
+
+**Pages as they will print**, here with a classic chapter opening and drop cap:
+
+![Two facing book pages with a centered chapter title, a drop cap and a scene break ornament](docs/images/pages.png)
+
+| Scenes as index cards | Plot grid |
+| --- | --- |
+| ![Index cards grouped by chapter, each with a synopsis, status, point of view and label](docs/images/plan-cards.png) | ![A table with a row for each scene and a coloured column for each plotline](docs/images/plot-grid.png) |
+| **Characters and places beside the text** | **Track changes** |
+| ![The Reference panel listing characters and places next to a scene](docs/images/reference.png) | ![A scene with deleted words struck out and new words underlined, and a bar to accept or reject them](docs/images/track-changes.png) |
 
 ## What it does
 
