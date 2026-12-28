@@ -1,7 +1,7 @@
 {
   "name": "galleywright",
   "productName": "Galleywright",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "A free, open-source word processor for writing books that shows every page as it will print.",
   "homepage": "https://github.com/jcampbell11291/Galleywright",
   "license": "GPL-3.0-or-later",
