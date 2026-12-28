@@ -1,3 +1,4 @@
+// The fonts the app and the books in it can use.
 // Every typeface is bundled with the app (SIL Open Font License, from
 // Fontsource), so the app works offline and the PDF matches the preview.
 import '@fontsource/instrument-sans/400.css'
