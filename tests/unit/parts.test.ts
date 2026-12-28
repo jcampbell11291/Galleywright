@@ -2,7 +2,7 @@
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
 import { fromText, htmlToBook } from '../../src/core/import'
-import { migrateProject, newChapter, newProject, newScene, numbering, partEnd, partLabel, partName, partsOf, type ChapterEntry, type MatterKind, type ProjectData } from '../../src/core/model'
+import { migrateProject, newChapter, newProject, newScene, numbering, partEnd, partLabel, partName, partsOf, setBreak, type ChapterEntry, type MatterKind, type ProjectData } from '../../src/core/model'
 import { markupToDoc } from '../../src/editor/textops'
 import { buildDocx, buildText } from '../../src/export/docx'
 import { buildEpub } from '../../src/export/epub'
@@ -126,11 +126,11 @@ describe('parts', () => {
     expect(pages.filter((p) => p.includes('epub:type="part"'))).toHaveLength(2)
   })
 
-  it('can be an intermission: no number, and the chapters after it stay in the part before', () => {
+  it('can be an intermission that leaves the chapters after it in the part before', () => {
     const d = book()
     const b = d.project.binder
     const brk = add(d, '', 'part', ' ')
-    brk.intermission = true
+    Object.assign(brk, { intermission: true, samePart: true })
     b.splice(4, 0, b.pop()!) // between Raid and Briefing
     expect(b.map((c) => numbering(b, true).get(c.id) ?? 0)).toEqual([0, 0, 1, 1, 0, 2, 2, 1, 0])
     expect(b.map((c) => partsOf(b).get(c.id)?.title ?? null)).toEqual([null, null, null, 'The Body', 'The Body', 'The Body', null, '', null])
@@ -138,9 +138,55 @@ describe('parts', () => {
     expect(partEnd(b, 4)).toBe(5)
     expect(toc(d).slice(1, 6)).toEqual([['part', 'Part One: The Body'], ['sub', 'Raid'], ['sub', 'Intermission'], ['sub', 'Briefing'], ['part', 'Part Two']])
     expect(migrateProject(JSON.parse(JSON.stringify(d.project))).binder.map((c) => c.intermission ?? false)).toEqual(b.map((c) => c === brk))
+    expect(migrateProject(JSON.parse(JSON.stringify(d.project))).binder[4].samePart).toBe(true)
     // It prints even when the parts themselves don't.
     d.project.settings.partPage = false
     expect(bookBlocks(d).blocks.filter((x) => x.dataset.matter === 'part').map((x) => x.dataset.label)).toEqual(['Intermission'])
+  })
+
+  it('end at an intermission, and a new one starts after it', () => {
+    const d = book()
+    const b = d.project.binder
+    const brk = add(d, '', 'part', ' ')
+    b.splice(4, 0, b.pop()!) // between Raid and Briefing
+    const fresh = (): ChapterEntry => Object.assign(newChapter('', []), { matter: 'part', kind: 'unnumbered' })
+    const names = (): string[] => b.map((c) => (c.matter === 'part' ? `[${partName(numbering(b).get(c.id), c.title, 'num')}]` : c.title)).slice(2, -1)
+    const was = names()
+    const did = setBreak(b, brk, 'break', fresh, () => true)
+    expect(names()).toEqual(['[Part 1: The Body]', 'Raid', '[Intermission]', '[Part 2]', 'Briefing', '[Part 3]', 'Autopsy'])
+    expect(partsOf(b).get(b[6].id)).toBe(did.added)
+    expect(partsOf(b).has(brk.id)).toBe(false)
+    expect(partEnd(b, 2)).toBe(4)
+    // Changing it back takes the new part away, but never one with a name or text.
+    expect(setBreak(b, brk, 'part', fresh, () => true).removed).toBe(did.added)
+    expect(names()).toEqual(was)
+    setBreak(b, brk, 'break', fresh, () => true)
+    expect(setBreak(b, brk, 'samePart', fresh, () => false)).toEqual({})
+    expect(b).toHaveLength(10)
+  })
+
+  it('get an intermission before them, not between their page and first chapter', () => {
+    const d = book()
+    const b = d.project.binder
+    const brk = add(d, '', 'part', ' ')
+    b.splice(6, 0, b.pop()!) // just after Part Two's page
+    const did = setBreak(b, brk, 'break', () => { throw new Error('no new part') }, () => true)
+    expect(b.indexOf(brk)).toBe(5)
+    expect(did.before).toBe(b[6])
+    expect(partsOf(b).get(b[7].id)).toBe(b[6])
+  })
+
+  it('are not started by an intermission in a book without them, or at the end', () => {
+    const d = book()
+    d.project.binder = d.project.binder.filter((c) => c.matter !== 'part')
+    const b = d.project.binder
+    const brk = add(d, '', 'part', ' ')
+    b.splice(3, 0, b.pop()!)
+    const no = (): never => { throw new Error('no new part') }
+    expect(setBreak(b, brk, 'break', no, () => true)).toEqual({})
+    b.splice(b.length - 1, 0, ...b.splice(3, 1)) // before the acknowledgments
+    expect(setBreak(b, brk, 'break', no, () => true)).toEqual({})
+    expect(partsOf(b).size).toBe(0)
   })
 
   it('stand apart from an intermission between them', async () => {

@@ -140,6 +140,11 @@ describe('MCP book tools', () => {
     await expect(B.updateChapter({ chapter: '1', intermission: true })).rejects.toThrow(/not a part/)
     expect(await B.updateChapter({ chapter: 'I1', intermission: false })).toContain('Part 1: The Body [P1]')
     expect(await B.addPart({ before: '1', intermission: true })).toContain('Added Intermission as I1. It has no number')
+    expect(await B.addPart({ before: '2', intermission: true })).toContain('just before Part 1: The Body [P1]')
+    await B.createChapter({ title: 'Later', after: '2' })
+    expect(await B.addPart({ before: '3', intermission: true })).toContain('in a new part, Part 2 [P2]')
+    expect(await B.updateChapter({ chapter: 'I3', same_part: true })).toContain('[I3]')
+    await expect(B.addPart({ same_part: true })).rejects.toThrow(/only for an intermission/)
     expect(await B.outline()).toMatch(/## I1\. Intermission · 0 words[^]*## 1\. [^]*## P1\. Part 1: The Body/)
     // Put the book back for the tests that follow.
     await writeFile(path.join(dir, 'project.json'), before)

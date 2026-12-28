@@ -134,46 +134,64 @@ test('shows parts in the plan and adds one at the end', async () => {
   await page.click('#plclose')
 })
 
-test('a part can be an intermission instead, and back', async () => {
-  const before = await order()
-  await page.locator('#tree .row.ch:not(.part)').nth(1).click()
+test('a part can be an intermission instead: its part ends, and a new one starts after it', async () => {
+  const names = (): Promise<string[]> => page.locator('#tree .row.ch .nm').allTextContents()
+  // A part at the start, to put it inside.
+  await page.locator('#tree .row.ch').first().click()
   await expect(page.locator('#cbreakw')).toBeHidden()
-  const chapters = await page.locator('#tree .row.ch:not(.part) .nm').allTextContents()
-  const parts = await page.locator('#tree .row.part .nm').allTextContents()
+  await page.click('#addpart')
+  await page.keyboard.type('Start')
+  expect(await names()).toEqual(['Part One: Start', '1. Raid', '2. Briefing', '3. Arrest', 'Part Two', '4. Autopsy', 'Part Three: The Trial', 'Chapter 5'])
+  await row('Briefing').click()
   await page.click('#addpart')
   await page.keyboard.type('Snow')
+  await expect(page.locator('#csamew')).toBeHidden()
   await page.check('#cbreak')
-  await expect(page.locator('#mnote')).toContainText('no part number')
-  await expect(page.locator('#tree .row.brk .nm')).toHaveText(['Intermission: Snow'])
-  // Nothing else changes its name, number or place.
-  await expect(page.locator('#tree .row.ch:not(.part) .nm')).toHaveText(chapters)
-  await expect(page.locator('#tree .row.part:not(.brk) .nm')).toHaveText(parts)
+  await expect(page.locator('#toast')).toContainText('in a new part, Part Two')
+  await expect.poll(names).toEqual(['Part One: Start', '1. Raid', 'Intermission: Snow', 'Part Two', '2. Briefing', '3. Arrest', 'Part Three', '4. Autopsy', 'Part Four: The Trial', 'Chapter 5'])
+  await expect(page.locator('#ctitle')).toHaveValue('Snow')
   await T('render')
   await expect(page.locator('.page.m-part .pn').getByText('Intermission', { exact: true })).toHaveCount(1)
   if (shots) {
     await page.locator('.page.m-part').filter({ hasText: 'Snow' }).scrollIntoViewIfNeeded()
     await page.screenshot({ path: path.join(shots, 'intermission.png') })
   }
+  // One step to undo, and to do again.
   await T('undo')
   await expect(page.locator('#cbreak')).not.toBeChecked()
-  await expect(page.locator('#tree .row.part')).toHaveCount(parts.length + 1)
+  await expect.poll(names).toEqual(['Part One: Start', '1. Raid', 'Part Two: Snow', '2. Briefing', '3. Arrest', 'Part Three', '4. Autopsy', 'Part Four: The Trial', 'Chapter 5'])
   await page.check('#cbreak')
+  // The chapters after it can stay in the part before it.
+  await page.check('#csame')
+  await expect(page.locator('#mnote')).toContainText('stay in the part before it')
+  await expect.poll(names).toEqual(['Part One: Start', '1. Raid', 'Intermission: Snow', '2. Briefing', '3. Arrest', 'Part Two', '4. Autopsy', 'Part Three: The Trial', 'Chapter 5'])
+  await expect(page.locator('#tree .inpart .row.brk')).toHaveCount(1)
+  if (shots) await page.screenshot({ path: path.join(shots, 'intermission-same.png') })
+  await page.uncheck('#csame')
+  await expect(page.locator('#tree .row.part .nm').getByText('Part Two', { exact: true })).toHaveCount(1)
+  // A part with a name stays when the intermission is made a part again.
+  await page.locator('#tree .row.part').getByText('Part Two', { exact: true }).click()
+  await page.fill('#ctitle', 'Middle')
+  await row('Snow').click()
   await page.uncheck('#cbreak')
-  await expect(page.locator('#tree .row.brk')).toHaveCount(0)
+  await expect.poll(async () => (await names()).slice(2, 4)).toEqual(['Part Two: Snow', 'Part Three: Middle'])
   await page.check('#cbreak')
+  await expect.poll(async () => (await names()).slice(2, 4)).toEqual(['Intermission: Snow', 'Part Two: Middle'])
   await page.click('#bplan')
   await page.click('#plstruct')
   await expect(page.locator('.spart .snum').getByText('Intermission', { exact: true })).toHaveCount(1)
   await page.click('#plclose')
-  // It can be dragged in among a part's chapters, which a part can't.
-  await drag(page.locator('#tree .row.brk'), page.locator('#tree .inpart .row.ch:not(.part)').last(), { targetPosition: { x: 60, y: 30 } })
-  await expect.poll(async () => (await order()).at(-1)).toBe('[Snow]')
-  await T('undo')
-  // Removing it leaves the book as it was.
-  await page.locator('#tree .row.brk').hover()
-  await page.locator('#tree .row.brk .del').click()
-  await page.click('#dlgok')
-  await expect.poll(order).toEqual(before)
+  // It is dragged on its own.
+  await drag(page.locator('#tree .row.brk'), row('Raid'), { targetPosition: { x: 60, y: 4 } })
+  await expect.poll(async () => (await names()).slice(0, 3)).toEqual(['Part One: Start', 'Intermission: Snow', '1. Raid'])
+  // Take the three away again for the tests that follow.
+  for (const name of ['Snow', 'Middle', 'Start']) {
+    await row(name).hover()
+    await row(name).locator('.del').click()
+    await page.click('#dlgok')
+    await expect(row(name)).toHaveCount(0)
+  }
+  await expect.poll(names).toEqual(['1. Raid', '2. Briefing', '3. Arrest', 'Part One', '4. Autopsy', 'Part Two: The Trial', 'Chapter 5'])
 })
 
 test('drags a scene to a place among a chapter’s scenes', async () => {
