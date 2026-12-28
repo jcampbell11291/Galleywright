@@ -1,3 +1,4 @@
+// Type checking only: Vite does the building.
 {
   "compilerOptions": {
     "target": "ES2022",
