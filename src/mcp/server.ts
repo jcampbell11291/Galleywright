@@ -52,8 +52,22 @@ const RO = { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
 const TR = { readOnlyHint: false, destructiveHint: true, openWorldHint: false }
 const WR = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
 
+/** An object that takes only these fields, and names any other in its error. */
+const known = <S extends z.ZodRawShape>(shape: S): z.ZodObject<S, z.core.$strict> =>
+  z.strictObject(shape, {
+    error: (e) => (e.code === 'unrecognized_keys' ? `Unknown field ${(e.keys as string[]).map((k) => `“${k}”`).join(', ')}. Nothing was changed. The fields here are: ${Object.keys(shape).join(', ')}.` : undefined)
+  })
+
 export function makeServer(): McpServer {
   const s = new McpServer({ name: 'galleywright', title: 'Galleywright', version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0' }, { instructions: INSTRUCTIONS })
+  // An argument no tool knows is an error. Left to itself the SDK drops it, and
+  // the assistant then reports a change that never happened. A tool with no
+  // arguments takes anything: some apps send such tools a made-up one.
+  const register = s.registerTool.bind(s) as (name: string, config: { inputSchema?: z.ZodRawShape }, cb: unknown) => unknown
+  s.registerTool = ((name: string, config: { inputSchema?: z.ZodRawShape }, cb: unknown) => {
+    const shape = config.inputSchema ?? {}
+    return register(name, Object.keys(shape).length ? { ...config, inputSchema: known(shape) as unknown as z.ZodRawShape } : config, cb)
+  }) as typeof s.registerTool
   // Name the assistant on its comments and snapshots after the app that connected.
   s.server.oninitialized = (): void => {
     const c = s.server.getClientVersion()
@@ -254,8 +268,8 @@ export function makeServer(): McpServer {
       inputSchema: {
         arc: z.string().optional().describe('Replaces the series plot.'),
         append_arc: z.string().optional().describe('Adds a paragraph to the series plot.'),
-        add_threads: z.array(z.object({ title: z.string(), status: thread, notes: z.string().optional() })).optional().describe('New plot threads, begun in this book.'),
-        update_threads: z.array(z.object({ thread: z.string().describe('Thread id or title from read_series.'), title: z.string().optional(), status: thread, notes: z.string().optional(), append_notes: z.string().optional() })).optional(),
+        add_threads: z.array(known({ title: z.string(), status: thread, notes: z.string().optional() })).optional().describe('New plot threads, begun in this book.'),
+        update_threads: z.array(known({ thread: z.string().describe('Thread id or title from read_series.'), title: z.string().optional(), status: thread, notes: z.string().optional(), append_notes: z.string().optional() })).optional(),
         book
       },
       annotations: WR
@@ -294,13 +308,12 @@ export function makeServer(): McpServer {
     when: z.string().optional(),
     where: z.string().optional(),
     notes: z.string().optional(),
-    add: z
-      .object({ suspects: z.array(row).optional(), evidence: z.array(row).optional(), clues: z.array(row).optional(), questions: z.array(row).optional(), timeline: z.array(row).optional() })
+    add: known({ suspects: z.array(row).optional(), evidence: z.array(row).optional(), clues: z.array(row).optional(), questions: z.array(row).optional(), timeline: z.array(row).optional() })
       .optional()
       .describe(
         'Rows to add. suspects: {name, motive, alibi, status: suspect|cleared|culprit}; evidence: {item, found, scene, notes}; clues: {text, kind: clue|red herring, planted, revealed}; questions: {text, answered}; timeline: {when, what, scene}. Scene fields take scene references like "2.1".'
       ),
-    update: z.array(z.object({ row: z.string(), fields: row })).optional().describe('Change existing rows by their row id (from read_case).'),
+    update: z.array(known({ row: z.string(), fields: row })).optional().describe('Change existing rows by their row id (from read_case).'),
     book
   }
   s.registerTool('read_case', { title: 'Read a case file', description: 'A case file: victim, suspects, evidence, clues, open questions, timeline, notes. get_outline lists the cases.', inputSchema: { case: z.string().describe('Case title or id.'), book }, annotations: RO }, run(B.readCase))

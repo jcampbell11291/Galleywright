@@ -708,6 +708,25 @@ export async function readCase(a: { case: string; book?: string }): Promise<stri
   return L.join('\n')
 }
 
+/** What a row of each kind holds: text, except where a list says which words it takes. */
+const ROW_FIELDS: Record<CaseRows, Record<string, 'text' | 'yes or no' | string[]>> = {
+  suspects: { name: 'text', motive: 'text', alibi: 'text', status: ['suspect', 'cleared', 'culprit'], entry: 'text' },
+  evidence: { item: 'text', found: 'text', scene: 'text', notes: 'text' },
+  clues: { text: 'text', kind: ['clue', 'red herring'], planted: 'text', revealed: 'text' },
+  questions: { text: 'text', answered: 'yes or no' },
+  timeline: { when: 'text', what: 'text', scene: 'text' }
+}
+/** Refuse a row field that would be dropped or changed on saving, rather than say it was saved. */
+function checkRow(rows: CaseRows, row: Record<string, unknown>): void {
+  const fields = ROW_FIELDS[rows]
+  for (const [k, v] of Object.entries(row)) {
+    if (!Object.hasOwn(fields, k)) throw new Error(`Unknown field “${k}” in a row of ${rows}. Nothing was changed. The fields there are: ${Object.keys(fields).filter((x) => x !== 'entry').join(', ')}.`)
+    const f = fields[k]
+    if (Array.isArray(f) ? !f.includes(v as string) : typeof v !== (f === 'text' ? 'string' : 'boolean'))
+      throw new Error(`“${k}” in a row of ${rows} must be ${Array.isArray(f) ? `one of: ${f.join(', ')}` : f === 'text' ? 'text' : 'true or false'}. Nothing was changed.`)
+  }
+}
+
 /** Scene references in case rows are stored as scene ids. */
 function sceneIds(d: ProjectData, row: Record<string, unknown>): Record<string, unknown> {
   const out = { ...row }
@@ -738,10 +757,14 @@ const withParagraph = (notes: string, add: string): string => (notes.trim() ? no
 function applyCase(d: ProjectData, c: CaseFile, a: CaseChanges): CaseFile {
   const raw = JSON.parse(JSON.stringify(c)) as Record<string, unknown>
   for (const k of ['title', 'status', 'summary', 'victim', 'when', 'where', 'notes'] as const) if (typeof a[k] === 'string') raw[k] = a[k]
-  for (const k of CASE_ROWS) for (const r of a.add?.[k] || []) (raw[k] as unknown[]).push({ ...sceneIds(d, r), id: newId() })
+  for (const k of CASE_ROWS) for (const r of a.add?.[k] || []) {
+    checkRow(k, r)
+    ;(raw[k] as unknown[]).push({ ...sceneIds(d, r), id: newId() })
+  }
   for (const u of a.update || []) {
     const k = CASE_ROWS.find((k) => (raw[k] as { id: string }[]).some((r) => r.id === u.row))
     if (!k) throw new Error(`No row ${u.row} in this case.`)
+    checkRow(k, u.fields)
     const rows = raw[k] as Record<string, unknown>[]
     const i = rows.findIndex((r) => r.id === u.row)
     rows[i] = { ...rows[i], ...sceneIds(d, u.fields), id: u.row }
@@ -753,6 +776,7 @@ function applyCase(d: ProjectData, c: CaseFile, a: CaseChanges): CaseFile {
 }
 
 const ROW_NAMES: Record<CaseRows, string> = { suspects: 'suspect', evidence: 'evidence', clues: 'clue', questions: 'question', timeline: 'case timeline row' }
+const ROW_LISTS: Record<CaseRows, string> = { suspects: 'suspects', evidence: 'evidence list', clues: 'clues', questions: 'open questions', timeline: 'case timeline' }
 const rowText = (r: object): string => {
   const x = r as Record<string, unknown>
   return String(x.name || x.item || x.text || x.what || 'empty')
@@ -1018,7 +1042,14 @@ function trashName(d: ProjectData, t: TrashItem): string {
 
 /** What can be put back: not what is in the book already (Ctrl+Z in the app leaves a copy in the trash), nor plans of deleted chapters. */
 async function restorable(d: Loaded): Promise<TrashItem[]> {
+  // One item can be there more than once: deleted twice, or left behind when a case or list was shared with the series. Only the newest is current.
+  const seen = new Set<string>()
   return (await listTrash(d.dir)).filter((t) => {
+    if (t.kind !== 'plan') {
+      const key = `${t.kind} ${t.kind === 'row' ? t.caseId : ''} ${t.value.id}`
+      if (seen.has(key)) return false
+      seen.add(key)
+    }
     if (t.kind === 'entry') return !d.entries[t.value.id]
     if (t.kind === 'case') return !d.cases[t.value.id]
     if (t.kind === 'event') return !d.events[t.value.id]
@@ -1072,7 +1103,7 @@ export async function restoreFromTrash(a: { item: string; book?: string }): Prom
     ;(c[t.rows] as unknown[]).push(t.value)
     c.updated = now()
     await writeCase(d.dir, c)
-    note += ` It is the last ${ROW_NAMES[t.rows]} of “${c.title}”.`
+    note += ` Added at the end of the ${ROW_LISTS[t.rows]} of “${c.title}”.`
   } else {
     const cur = (await readPlans(d.dir))[t.value.id]
     if (cur && (cur.summary.trim() || planWords(cur))) {

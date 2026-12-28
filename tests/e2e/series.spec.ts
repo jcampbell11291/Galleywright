@@ -112,6 +112,31 @@ test('the next book carries the series and its shared entries', async () => {
   expect(Object.values(st1.data.entries).map((e: any) => e.name).sort()).toEqual(['Baxter', 'Hawk'])
 })
 
+test('a shared entry or case that Claude trashes leaves the open book, and comes back whole', async () => {
+  const B = await import('../../src/mcp/book')
+  const st = await T('state')
+  process.env.GALLEY_BOOK = path.join(dir, st.data.project.title + '.galley')
+  process.env.GALLEY_USERDATA = path.join(dir, 'userData')
+  await T('saveNow')
+  const c = Object.values(st.data.cases as Record<string, any>).find((x) => x.series)
+  const e = Object.values(st.data.entries as Record<string, any>).find((x) => x.name === 'Hawk')
+  const was = [J('The Hawk Files.series', 'research', 'cases', c.id + '.json'), J('The Hawk Files.series', 'research', e.id + '.json')]
+  const here = async (): Promise<boolean[]> => {
+    const d = (await T('state')).data
+    return [!!d.cases[c.id], !!d.entries[e.id]]
+  }
+  await B.moveToTrash({ kind: 'case', item: c.id })
+  await B.moveToTrash({ kind: 'entry', item: e.id })
+  await expect.poll(here, { timeout: 10000 }).toEqual([false, false])
+  await T('saveNow')
+  await B.restoreFromTrash({ item: c.id })
+  await B.restoreFromTrash({ item: e.id })
+  await expect.poll(here, { timeout: 10000 }).toEqual([true, true])
+  expect((await T('state')).data.cases[c.id].series).toBe(true)
+  await T('saveNow')
+  expect([J('The Hawk Files.series', 'research', 'cases', c.id + '.json'), J('The Hawk Files.series', 'research', e.id + '.json')]).toEqual(was)
+})
+
 test('copies lists, entries and cases from another book once', async () => {
   await T('copyFromBook')
   const st = await T('state')
