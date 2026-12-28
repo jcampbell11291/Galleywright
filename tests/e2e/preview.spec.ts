@@ -18,6 +18,14 @@ test.beforeAll(async () => {
   page = await appRef.firstWindow()
   page.on('pageerror', (e) => console.log('[error]', e.message))
   await page.setViewportSize({ width: 1400, height: 900 }).catch(() => {})
+  await page.click('#wnew')
+  await page.fill('#dlgi', 'Preview Book')
+  await page.click('#dlgok')
+  await expect(page.locator('#welcome')).toBeHidden()
+  await page.click('#vpages')
+  await expect(page.locator('#pages .page:not(.ghost)').first()).toBeVisible()
+  // Wider and taller than the window, so it scrolls both ways.
+  for (let i = 0; i < 6; i++) await page.click('#zi')
 })
 test.afterAll(async () => {
   await appRef?.close()
@@ -25,16 +33,6 @@ test.afterAll(async () => {
 
 for (const theme of ['light', 'dark'])
   test(`the preview's bar covers the pages behind it, ${theme}`, async () => {
-    if (await page.locator('#welcome').isVisible()) {
-      await page.click('#wnew')
-      await page.fill('#dlgi', 'Preview Book')
-      await page.click('#dlgok')
-      await expect(page.locator('#welcome')).toBeHidden()
-      await page.click('#vpages')
-      await expect(page.locator('#pages .page:not(.ghost)').first()).toBeVisible()
-      // Wider and taller than the window, so it scrolls both ways.
-      for (let i = 0; i < 6; i++) await page.click('#zi')
-    }
     await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme)
     const bar = page.locator('.dbar')
     const desk = page.locator('.desk')
