@@ -6,3 +6,11 @@ test-results/
 playwright-report/
 *.log
 .DS_Store
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/www/
+android/local.properties
+*.apk
+*.jks
+*.keystore
