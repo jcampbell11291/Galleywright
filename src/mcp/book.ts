@@ -21,6 +21,7 @@ import {
   chapterRefs,
   partsOf,
   setBreak,
+  startsPart,
   setNumbered,
   typedNumber,
   matterInfo,
@@ -304,7 +305,7 @@ export async function outline(book?: string): Promise<string> {
     ch.scenes.forEach((ref, si) => {
       const s = d.scenes[ref.id]
       // A part's page usually says nothing under its name.
-      if (isPart(ch) && s && !sceneWords(s) && !s.comments.length) return
+      if (startsPart(ch) && s && !sceneWords(s) && !s.comments.length) return
       const c = s?.comments.length ? ` · ${s.comments.length} comment${s.comments.length === 1 ? '' : 's'}` : ''
       const lab = s?.label ? p.labels?.find((l) => l.id === s.label)?.name : ''
       const plan = [s && si > 0 && timeOf(ch, s) ? `time and place: ${timeOf(ch, s)}` : '', s?.pov ? `POV ${s.pov}` : '', lab ? `label ${lab}` : ''].filter(Boolean).join(' · ')
@@ -538,7 +539,7 @@ export async function updateSceneInfo(a: { scene: string; slug?: string; synopsi
   return `Updated the planning details of ${sceneName(d, scene)}.`
 }
 
-const NOT_IN_PART = 'That is the page of a part or an intermission, which takes no scenes. Use one of the chapters after it.'
+const NOT_IN_PART = 'That is a part’s page, which takes no scenes. Use one of the chapters after it.'
 
 /** The binder as it is, to give to carried once scenes have moved. */
 const binderNow = (d: ProjectData): ChapterEntry[] => JSON.parse(JSON.stringify(d.project.binder)) as ChapterEntry[]
@@ -550,7 +551,7 @@ async function carried(d: ProjectData & { dir: string }, before: ChapterEntry[])
 export async function createScene(a: { chapter: string; slug?: string; text?: string; title?: string; after?: number; book?: string }): Promise<string> {
   const d = await load(a.book)
   const ch = findChapter(d, a.chapter)
-  if (isPart(ch)) throw new Error(NOT_IN_PART)
+  if (startsPart(ch)) throw new Error(NOT_IN_PART)
   const s = newScene(a.title || '', a.text ? markupToDoc(a.text) : undefined)
   // A scene added with no text is planned, not written.
   if (!a.text?.trim()) s.status = 'outline'
@@ -1169,6 +1170,7 @@ export async function updateChapter(a: { chapter: string; title?: string; slug?:
     if (!isPart(ch)) throw new Error(`${chapterName(d, ch)} is not a part, so it can’t be an intermission. Add one with add_part.`)
     const on = a.intermission ?? isBreak(ch)
     if (!on && a.same_part) throw new Error('same_part is only for an intermission. Give intermission: true too.')
+    if (!on && isBreak(ch) && ch.scenes.length > 1) throw new Error('A part’s page can’t hold scenes. Move all but one of these to a chapter first.')
     moved = await placeBreak(d, ch, !on ? 'part' : (a.same_part ?? ch.samePart) ? 'samePart' : 'break')
     done.push('kind (part or intermission)')
   }
@@ -1274,8 +1276,8 @@ export async function moveScene(a: { scene: string; chapter?: string; after?: nu
   const d = await load(a.book)
   const { ch, scene, index } = findScene(d, a.scene)
   const to = a.chapter ? findChapter(d, a.chapter) : ch
-  if (to !== ch && isPart(to)) throw new Error(NOT_IN_PART)
-  if (isPart(ch)) throw new Error(isBreak(ch) ? 'That is the text on an intermission’s page. It stays with the intermission.' : 'That is the text on a part’s page. It stays with the part.')
+  if (to !== ch && startsPart(to)) throw new Error(NOT_IN_PART)
+  if (startsPart(ch)) throw new Error('That is the text on a part’s page. It stays with the part.')
   const before = binderNow(d)
   ch.scenes.splice(index, 1)
   const at = typeof a.after === 'number' ? Math.max(0, Math.min(to.scenes.length, Math.trunc(a.after))) : to.scenes.length
@@ -1315,9 +1317,9 @@ export async function plotGrid(a: { book?: string }): Promise<string> {
   const parts = partsOf(d.project.binder)
   let under = false
   d.project.binder.forEach((ch) => {
-    // Only a mark between scenes: the ones after it are still in the part above.
-    if (isBreak(ch)) return void lines.push(`- (${chapterName(d, ch)})`)
-    if (isPart(ch)) {
+    // Only a mark over its scenes, not a part.
+    if (isBreak(ch)) lines.push(`- (${chapterName(d, ch)})`)
+    if (startsPart(ch)) {
       under = true
       return void lines.push(`## ${chapterName(d, ch)}`)
     }

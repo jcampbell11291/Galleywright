@@ -188,11 +188,11 @@ export function matterIndex(binder: ChapterEntry[], kind: MatterKind): number {
   return i
 }
 
-/** A part's page or an intermission's: an entry with a page of its own and no scenes. */
+/** A part's page or an intermission's. A part's has only the text under its name; an intermission can have scenes. */
 export const isPart = (c: Pick<ChapterEntry, 'matter'> | undefined): boolean => c?.matter === 'part'
 /**
- * An intermission: a part's page used as a break in the book. It has no number
- * and holds no chapters. It ends the part before it, so the chapters after it are
+ * An intermission: a part's page used as a break in the book. It has scenes of its
+ * own, like a chapter, but no number, and it holds no chapters. It ends the part before it, so the chapters after it are
  * in the next part (setBreak starts one), unless samePart keeps them in the old one.
  */
 export const isBreak = (c: Pick<ChapterEntry, 'matter' | 'intermission'> | undefined): boolean => isPart(c) && !!c!.intermission

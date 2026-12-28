@@ -82,6 +82,7 @@
 .page.m-part .partpage{text-align:center;padding-top:calc((var(--h) - var(--mt) - var(--mb)) * 1in * .3);margin-bottom:calc(var(--lh) * 2)}
 .page.m-part .partpage .pn{font-variant:small-caps;letter-spacing:.14em;font-size:1.1em}
 .page.m-part .partpage .pn + .pt{margin-top:calc(var(--lh) * .75)}
+.page.m-part .partpage p.slug{margin-top:calc(var(--lh) * .75)}
 .page.m-part .partpage .pt{font-size:1.9em;line-height:1.2}
 
 /* Pictures */

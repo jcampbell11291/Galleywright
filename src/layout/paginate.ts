@@ -312,7 +312,16 @@ export function paginate({ blocks, settings: S, title, author, stage }: Paginate
           d.textContent = text!.trim()
           t.append(d)
         }
+        const slug = b.dataset.intermission && (b.dataset.slug || '').trim()
+        if (slug) {
+          const p = document.createElement('p')
+          p.className = 'slug classic'
+          p.textContent = slug
+          t.append(p)
+        }
         pg.flow.append(t)
+        // An intermission's scenes start under its name; the pages they run on to are like a chapter's.
+        if (b.dataset.intermission) matter = undefined
       }
       if (m?.plain) {
         noind = true

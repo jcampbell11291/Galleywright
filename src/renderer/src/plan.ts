@@ -2,7 +2,7 @@
 // planned before they are written; the scenes as index cards on a corkboard;
 // as rows in an outline table, with each scene's synopsis, point of view,
 // label and status; or as a plot grid, with a column for each plotline. Cards can be dragged to reorder scenes. Nothing here is printed.
-import { LABEL_COLORS, STATUSES, isBreak, isPart, newChapter, newId, numbering, sceneLabel, sceneWords, type ChapterEntry, type ProjectData, type SceneFile, type SceneStatus } from '../../core/model'
+import { LABEL_COLORS, STATUSES, isBreak, isPart, startsPart, newChapter, newId, numbering, sceneLabel, sceneWords, type ChapterEntry, type ProjectData, type SceneFile, type SceneStatus } from '../../core/model'
 import { parseOutline, planEmpty, planWords } from '../../core/planning'
 import { getPlan, setSummary, summaryOf } from './plans'
 
@@ -100,7 +100,7 @@ export function initPlan(host: PlanHost) {
   function renderCards(): string {
     return entries()
       .map((ch) => {
-        if (isPart(ch)) return `<h2 class="ppart">${esc(host.chapterName(ch))}</h2>`
+        if (startsPart(ch)) return `<h2 class="ppart">${esc(host.chapterName(ch))}</h2>`
         const cards = ch.scenes
           .map((r, si) => {
             const s = D().scenes[r.id]
@@ -123,7 +123,7 @@ export function initPlan(host: PlanHost) {
   function renderOutline(): string {
     const rows = entries()
       .map((ch) => {
-        if (isPart(ch)) return `<tr class="opart"><td colspan="7">${esc(host.chapterName(ch))}</td></tr>`
+        if (startsPart(ch)) return `<tr class="opart"><td colspan="7">${esc(host.chapterName(ch))}</td></tr>`
         const head = `<tr class="och"><td colspan="7">${esc(host.chapterName(ch))}${host.ownTitle(ch) && ch.kind === 'chapter' ? ` · ${esc(host.ownTitle(ch))}` : ''}</td></tr>`
         return (
           head +
@@ -163,8 +163,8 @@ export function initPlan(host: PlanHost) {
     const rows = entries()
       .map((ch) => {
         const name = `${esc(host.chapterName(ch))}${!isPart(ch) && host.ownTitle(ch) && ch.kind === 'chapter' ? ` · ${esc(host.ownTitle(ch))}` : ''}`
-        const head = `<tr class="${isPart(ch) ? 'opart' : 'och'}"><td colspan="${cols.length + 2}"><span>${name}</span></td></tr>`
-        if (isPart(ch)) return head
+        const head = `<tr class="${startsPart(ch) ? 'opart' : 'och'}"><td colspan="${cols.length + 2}"><span>${name}</span></td></tr>`
+        if (startsPart(ch)) return head
         return (
           head +
           ch.scenes
@@ -514,14 +514,14 @@ export function initPlan(host: PlanHost) {
     const lines = entries()
       .map((ch) => {
         const label = isBreak(ch) ? 'Intermission' : `Part ${nums.get(ch.id)}`
-        if (isPart(ch))
-          return (
-            `<div class="sline spart" data-c="${esc(ch.id)}"><span class="snum">${label}</span>` +
-            `<input class="stitle" data-k="title" value="${esc(ch.title)}" placeholder="${isBreak(ch) ? 'Intermission' : 'Part'} name (optional)" aria-label="${label} name"></div>`
-          )
+        const partLine =
+          `<div class="sline spart" data-c="${esc(ch.id)}"><span class="snum">${label}</span>` +
+          `<input class="stitle" data-k="title" value="${esc(ch.title)}" placeholder="${isBreak(ch) ? 'Intermission' : 'Part'} name (optional)" aria-label="${label} name"></div>`
+        if (startsPart(ch)) return partLine
         const name = host.chapterName(ch)
         const words = ch.scenes.reduce((a, r) => a + sceneWords(D().scenes[r.id]), 0)
         const head =
+          isBreak(ch) ? partLine :
           `<div class="sline sch" data-c="${esc(ch.id)}"><span class="snum" title="${esc(name)}">${esc(name)}</span>` +
           `<textarea rows="1" data-k="summary" placeholder="What happens in this chapter?" aria-label="${esc(name)}: what happens">${esc(summaryOf(ch.id))}</textarea>` +
           `<input class="stitle" data-k="title" value="${esc(ch.title)}" placeholder="Title (optional)" aria-label="${esc(name)} title">` +

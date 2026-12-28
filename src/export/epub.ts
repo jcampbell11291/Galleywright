@@ -81,6 +81,8 @@ interface Chapter {
   front?: boolean
   /** Left out of the table of contents. */
   unlisted?: boolean
+  /** An intermission, whose scenes are set like a chapter's. */
+  intermission?: boolean
   /** Front or back matter kind, for styling. */
   matter?: MatterKind
   /** 1 for a chapter listed under its part. */
@@ -155,6 +157,7 @@ export function epubChapters(blocks: HTMLElement[], S: BookSettings, used: Set<s
         front: m?.side === 'front',
         unlisted: !!m && !m.listed,
         matter: m?.kind,
+        intermission: !!b.dataset.intermission,
         level: +(b.dataset.level || 0)
       }
       chapters.push(ch)
@@ -165,6 +168,8 @@ export function epubChapters(blocks: HTMLElement[], S: BookSettings, used: Set<s
       if (m?.kind === 'part') {
         const l = b.dataset.label
         ch.body.push(`<h1 class="part">${l ? `<span class="pn">${xml(l)}</span>` : ''}${l && title ? '<br/>' : ''}${xml(title)}</h1>`)
+        const at = b.dataset.intermission && (b.dataset.slug || '').trim()
+        if (at) ch.body.push(`<p class="slug">${xml(at)}</p>`)
         continue
       }
       if (m?.plain) continue
@@ -292,6 +297,8 @@ p.lead::first-line{font-variant:small-caps;letter-spacing:0.05em}
 .al-r{text-align:right;text-indent:0}
 section.m-part{text-align:center;margin-top:30%}
 section.m-part p{text-indent:0}
+section.m-break{margin-top:30%}
+section.m-break h1.part,section.m-break h1.part + p.slug{text-align:center}
 h1.part{font-weight:normal;font-size:1.8em;line-height:1.3;margin:0 0 1.5em}
 h1.part .pn{font-size:0.6em;font-variant:small-caps;letter-spacing:0.14em}
 section.titlepage{text-align:center;margin-top:30%}
@@ -373,7 +380,7 @@ export async function buildEpub({ blocks, settings: S, title, author, id, lang =
     'OEBPS/text/title.xhtml',
     page(T, L, `<section class="titlepage" epub:type="titlepage"><h1>${xml(T)}</h1>${author.trim() ? `<p>${xml(author.trim())}</p>` : ''}</section>`)
   )
-  for (const f of files) put('OEBPS/' + f.href, page(tocName(f, 0), L, `<section epub:type="${f.type}"${f.matter ? ` class="m-${f.matter}"` : ''}>${f.body.join('')}${f.notes?.length ? `<section class="notes" epub:type="footnotes"><h2>Notes</h2>${f.notes.join('')}</section>` : ''}</section>`))
+  for (const f of files) put('OEBPS/' + f.href, page(tocName(f, 0), L, `<section epub:type="${f.type}"${f.matter ? ` class="m-${f.intermission ? 'break' : f.matter}"` : ''}>${f.body.join('')}${f.notes?.length ? `<section class="notes" epub:type="footnotes"><h2>Notes</h2>${f.notes.join('')}</section>` : ''}</section>`))
   const titleHref = ownTitle ? 'text/title.xhtml' : files.find((f) => f.matter === 'title')!.href
   put(
     'OEBPS/nav.xhtml',

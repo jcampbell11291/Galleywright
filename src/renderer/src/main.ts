@@ -1127,16 +1127,16 @@ function syncSceneHead(): void {
   syncChapterImage()
   $('#cnumw').hidden = !!mi
   // Front and back matter has none, but one that came with a scene moved here can be changed.
-  cs.hidden = !!mi && !timeOf(ch, sc)
+  cs.hidden = !!mi && !isBreak(ch) && !timeOf(ch, sc)
   cs.disabled = !!sc.unreadable
   const part = isPart(ch)
-  chh.hidden = part
+  chh.hidden = startsPart(ch)
   const brk = isBreak(ch)
   $('#cbreakw').hidden = !part
   $<HTMLInputElement>('#cbreak').checked = brk
   $('#csamew').hidden = !brk
   $<HTMLInputElement>('#csame').checked = !!ch.samePart
-  $('.chead').classList.toggle('partp', part)
+  $('.chead').classList.toggle('partp', startsPart(ch))
   ct.placeholder = brk ? 'Intermission name (optional)' : part ? 'Part name (optional)' : mi ? (mi.plain ? `${mi.label} (no title is printed)` : mi.label) : ch.kind === 'chapter' ? titleShown(ch) : 'Chapter title'
   ct.hidden = mi?.kind === 'title'
   const num = numbers().get(ch.id)
@@ -1158,9 +1158,9 @@ const numbers = (): Map<string, number> => numbering(P().binder, S().partRestart
 const own = ownTitle
 /** A chapter's title, or "Chapter 8" for a numbered one without. Never saved, so it follows the chapter's place. */
 const titleShown = (ch: ChapterEntry): string =>
-  own(ch) || (ch.kind === 'chapter' ? `Chapter ${numbers().get(ch.id)}` : matterInfo(ch.matter)?.label || 'Untitled section')
+  isBreak(ch) ? chapterName(ch) : own(ch) || (ch.kind === 'chapter' ? `Chapter ${numbers().get(ch.id)}` : matterInfo(ch.matter)?.label || 'Untitled section')
 const PART_QUIET = 'Part: the chapters after it, up to the next part, belong to it. Part pages are turned off in Book setup, so nothing here is printed.'
-const BREAK_NOTE = 'Intermission: a right-hand page that says “Intermission”, with the name above and anything you type below under it. It has no part number.'
+const BREAK_NOTE = 'Intermission: a right-hand page that says “Intermission”, with the name above. Its scenes start under the name and run on like a chapter’s. It has no part number.'
 const BREAK_ENDS = ' It ends the part before it. The chapters after it go in the next part; + Part starts one.'
 const BREAK_SAME = ' The chapters after it stay in the part before it.'
 const MATTER_NOTE: Record<MatterKind, string> = {
@@ -1234,6 +1234,10 @@ const breakChanged = (): void => {
   const ch = chapterOf(cur.chapter)
   if (!ch || !isPart(ch)) return
   const on = $<HTMLInputElement>('#cbreak').checked
+  if (!on && isBreak(ch) && ch.scenes.length > 1) {
+    $<HTMLInputElement>('#cbreak').checked = true
+    return void toast('A part’s page can’t hold scenes. Move all but one of these to a chapter first.')
+  }
   const same = on && isBreak(ch) && $<HTMLInputElement>('#csame').checked
   void structural(on ? 'change the intermission' : 'make it a part', async () => {
     const did = setBreak(
@@ -1742,13 +1746,7 @@ function renderTree(): void {
   const at = document.activeElement?.closest<HTMLElement>('#tree .row')
   $('#tree').innerHTML = P()
     .binder.map((c, ci) => {
-      if (isBreak(c)) {
-        const part = parts.get(c.id)
-        if (part && open[part.id] === false) return ''
-        const name = partName(undefined, c.title, S().partLabel)
-        return `<li role="none"${part ? ' class="inpart"' : ''}><div class="row ch part brk" role="treeitem" aria-level="${part ? 2 : 1}" draggable="true" data-c="${esc(c.id)}" tabindex="0"><span class="tw"></span><span class="nm">${esc(name)}</span><span class="wc">${wordsIn(c).toLocaleString()}</span><button class="del" data-del-c="${esc(c.id)}" title="Remove intermission" aria-label="Remove intermission">×</button></div></li>`
-      }
-      if (isPart(c)) {
+      if (startsPart(c)) {
         const isOpen = open[c.id] !== false
         const words = P().binder.slice(ci, partEnd(P().binder, ci)).reduce((a, x) => a + wordsIn(x), 0)
         const name = partName(nums.get(c.id), c.title, S().partLabel)
@@ -1760,9 +1758,9 @@ function renderTree(): void {
       const isOpen = open[c.id] !== false
       const num = c.kind === 'chapter' && own(c) ? `${nums.get(c.id)}. ` : ''
       const mi = matterInfo(c.matter)
-      const name = mi?.plain ? mi.label : titleShown(c)
+      const name = mi?.plain && !isBreak(c) ? mi.label : titleShown(c)
       return (
-        `<li role="none"${part ? ' class="inpart"' : ''}><div class="row ch" role="treeitem" aria-level="${part ? 2 : 1}" aria-expanded="${isOpen}" draggable="true" data-c="${esc(c.id)}" tabindex="0"><button class="tw" data-tw="${esc(c.id)}" aria-label="${isOpen ? 'Hide' : 'Show'} scenes">${isOpen ? '▾' : '▸'}</button><span class="nm">${esc(num + name)}</span><span class="wc">${words.toLocaleString()}</span><button class="del" data-del-c="${esc(c.id)}" title="Delete chapter" aria-label="Delete chapter">×</button></div>` +
+        `<li role="none"${part ? ' class="inpart"' : ''}><div class="row ch${isBreak(c) ? ' brk' : ''}" role="treeitem" aria-level="${part ? 2 : 1}" aria-expanded="${isOpen}" draggable="true" data-c="${esc(c.id)}" tabindex="0"><button class="tw" data-tw="${esc(c.id)}" aria-label="${isOpen ? 'Hide' : 'Show'} scenes">${isOpen ? '▾' : '▸'}</button><span class="nm">${esc(num + name)}</span><span class="wc">${words.toLocaleString()}</span><button class="del" data-del-c="${esc(c.id)}" title="Delete ${isBreak(c) ? 'intermission' : 'chapter'}" aria-label="Delete ${isBreak(c) ? 'intermission' : 'chapter'}">×</button></div>` +
         (isOpen
           ? c.scenes
               .map(
@@ -1941,7 +1939,7 @@ function moveByKey(row: HTMLElement, step: number): void {
     if (beside) to = treeRow(c, beside.id)
     else {
       // Past the first or last scene: on into the chapter before or after.
-      const chapters = B.filter((x) => !isPart(x))
+      const chapters = B.filter((x) => !startsPart(x))
       const next = chapters[chapters.findIndex((x) => x.id === c) + step]
       const first = step > 0 ? next?.scenes[0] : undefined
       to = next ? ((first && treeRow(next.id, first.id)) ?? treeRow(next.id, null)) : null
@@ -2116,7 +2114,7 @@ function addSceneNow(): void {
   if (!data) return
   const ch = chapterOf(cur.chapter)
   if (!ch) return
-  if (isPart(ch)) return void toast(`${isBreak(ch) ? 'An intermission' : 'A part’s page'} has no scenes. Open a chapter, or add one with + Chapter.`)
+  if (startsPart(ch)) return void toast('A part’s page has no scenes. Open one of its chapters, or add one with + Chapter.')
   const idx = chapterView ? ch.scenes.length - 1 : ch.scenes.findIndex((s) => s.id === cur.scene)
   const ref = addSceneFile()
   ch.scenes.splice(idx + 1, 0, ref)
@@ -2127,7 +2125,7 @@ function addSceneNow(): void {
 function splitScene(): void {
   if (!view || !data) return
   if (locked()) return void toast('This scene’s file couldn’t be read, so it can’t be changed.')
-  if (isPart(chapterOf(cur.chapter))) return void toast(`${isBreak(chapterOf(cur.chapter)) ? 'An intermission' : 'A part’s page'} can’t be split into scenes.`)
+  if (startsPart(chapterOf(cur.chapter))) return void toast('A part’s page can’t be split into scenes.')
   let st = view.state
   const { $from } = st.selection
   if ($from.depth >= 1 && $from.parentOffset > 0 && $from.parentOffset < $from.parent.content.size) {
@@ -2208,10 +2206,10 @@ async function deleteChapterNow(cid: string): Promise<boolean> {
   if (!ch || !data) return false
   const words = ch.scenes.reduce((a, s) => a + sceneWords(data!.scenes[s.id]), 0)
   const ok = await ask(
-    isPart(ch)
-      ? `Remove ${chapterName(ch)}?${isBreak(ch) ? '' : ' Its chapters stay in the book.'}${words ? ` The text on its page (${words.toLocaleString()} words) moves to the book’s trash folder.` : ''}`
+    startsPart(ch)
+      ? `Remove ${chapterName(ch)}? Its chapters stay in the book.${words ? ` The text on its page (${words.toLocaleString()} words) moves to the book’s trash folder.` : ''}`
       : `Delete “${titleShown(ch)}” and its ${ch.scenes.length === 1 ? 'scene' : ch.scenes.length + ' scenes'}${words ? ` (${words.toLocaleString()} words)` : ''}? The scene files move to the book’s trash folder.`,
-    isPart(ch) ? 'Remove' : 'Delete'
+    startsPart(ch) ? 'Remove' : 'Delete'
   )
   if (ok === null) return false
   P().binder = P().binder.filter((c) => c.id !== cid)
@@ -2621,7 +2619,7 @@ function renderMentions(): void {
     .map((f) => {
       const si = f.chapter.scenes.findIndex((s) => s.id === f.scene)
       const num = f.chapter.kind === 'chapter' ? nums.get(f.chapter.id) : 0
-      const where = isPart(f.chapter) ? chapterName(f.chapter) : `${num && own(f.chapter) ? num + '. ' : ''}${titleShown(f.chapter)} · scene ${si + 1}`
+      const where = startsPart(f.chapter) ? chapterName(f.chapter) : `${num && own(f.chapter) ? num + '. ' : ''}${titleShown(f.chapter)} · scene ${si + 1}`
       return `<button data-goto="${esc(f.scene)}">${esc(where)}<span>${f.count}×</span></button>`
     })
     .join('')
@@ -2685,7 +2683,7 @@ function sceneOptions(sel: string): string {
   const nums = numbers()
   const opts = ['<option value="">—</option>']
   for (const c of P().binder) {
-    if (isPart(c)) continue
+    if (startsPart(c)) continue
     const num = c.kind === 'chapter' ? nums.get(c.id) : 0
     c.scenes.forEach((s, si) => {
       const label = `${num ? num + '.' + (si + 1) : '·' + (si + 1)} ${titleShown(c)} – ${sceneLabel(data!.scenes[s.id], si)}`
