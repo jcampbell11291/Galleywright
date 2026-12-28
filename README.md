@@ -73,10 +73,12 @@ These show a made-up sample book. Click a picture to see it full size.
   parts when a chapter follows them.
 - **Intermission**: tick *Intermission* on a part's page to make it a break in
   the book instead. It prints a right-hand page that says "Intermission", with
-  a name and a quotation if you type them, and is listed in the contents. It
+  a name if you type one, and is listed in the contents. It
   has no part number and ends the part before it: ticking it puts the chapters
   after it in a new part, ready to name. Tick *Same part after* to keep them in
-  the part before it instead. It prints even with part pages off.
+  the part before it instead. It prints even with part pages off. It can have
+  scenes like a chapter (*+ Scene*): the first starts under the name, on the
+  intermission's own page, and they run on with running heads and page numbers.
 - **Box sets** (File panel): several books as one ebook, PDF or Word file, in
   the order you choose. Each keeps its text and chapter numbers and its own
   name in the running heads; the set gets one title page, one contents page

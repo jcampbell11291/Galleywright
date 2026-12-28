@@ -102,9 +102,7 @@ button.goal:hover{background:var(--paper);border-color:var(--mute)}
 #tree>li:first-child .row.part::before{display:none}
 .row.part .nm{font-size:17px;font-weight:700}
 /* An intermission is a break among the chapters, not a heading over them. */
-.row.part.brk{margin-top:0}
-.row.part.brk::before{display:none}
-.row.part.brk .nm{font-size:inherit;font-style:italic}
+.row.brk .nm{font-style:italic}
 .inpart .row.ch{padding-left:20px}
 .inpart .row.scn{padding-left:42px}
 .row.scn{padding-left:30px;font-size:14px}

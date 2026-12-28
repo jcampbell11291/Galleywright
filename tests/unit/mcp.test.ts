@@ -146,6 +146,10 @@ describe('MCP book tools', () => {
     expect(await B.updateChapter({ chapter: 'I3', same_part: true })).toContain('[I3]')
     await expect(B.addPart({ same_part: true })).rejects.toThrow(/only for an intermission/)
     expect(await B.outline()).toMatch(/## I1\. Intermission · 0 words[^]*## 1\. [^]*## P1\. Part 1: The Body/)
+    // An intermission takes scenes, and then can't be a part.
+    expect(await B.createScene({ chapter: 'I1', text: 'Snow fell.', title: 'Snow' })).toContain('Intermission, scene 2 (Snow) [I1.2]')
+    await expect(B.updateChapter({ chapter: 'I1', intermission: false })).rejects.toThrow(/can’t hold scenes/)
+    expect(await B.moveScene({ scene: 'I1.2', chapter: '1' })).toContain('Moved the scene')
     // Put the book back for the tests that follow.
     await writeFile(path.join(dir, 'project.json'), before)
   })

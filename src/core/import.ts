@@ -50,14 +50,14 @@ const BREAK_HEAD = /^intermission(?:\s*[:.–—-]\s*(.*))?$/i
  * "Part One" or "PART II: The Body" headings start parts of the book. Only
  * when a chapter follows and there is no more than a quotation under the
  * heading: a story told straight under "Part One" is a chapter like any other.
- * "Intermission" headings are read the same way.
+ * An "Intermission" heading starts an intermission, with whatever scenes are under it.
  */
 function markParts(chapters: ChapterEntry[], scenes: SceneFile[]): void {
   chapters.forEach((c, i) => {
     const rest = BREAK_HEAD.exec(c.title)
     const m = rest ?? PART_HEAD.exec(c.title)
-    if (!m || i === chapters.length - 1 || c.scenes.length > 1) return
-    if (sceneWords(scenes.find((s) => s.id === c.scenes[0]?.id)) > 150) return
+    if (!m || i === chapters.length - 1) return
+    if (!rest && (c.scenes.length > 1 || sceneWords(scenes.find((s) => s.id === c.scenes[0]?.id)) > 150)) return
     c.matter = 'part'
     c.kind = 'unnumbered'
     if (rest) c.intermission = true

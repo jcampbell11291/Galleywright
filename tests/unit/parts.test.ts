@@ -206,6 +206,32 @@ describe('parts', () => {
     expect(back).toMatchObject({ matter: 'part', title: 'Ten Years Later' })
   })
 
+  it('can’t have scenes, but an intermission can, in every export', async () => {
+    const d = book()
+    const b = d.project.binder
+    const brk = add(d, 'Snow', 'part', 'The first scene.')
+    brk.intermission = true
+    brk.slug = 'Anacostia · Dawn'
+    const two = newScene('', markupToDoc('The second scene.'))
+    two.slug = 'Capitol Hill · Noon'
+    d.scenes[two.id] = two
+    brk.scenes.push({ id: two.id })
+    b.splice(5, 0, b.pop()!)
+    const { blocks } = bookBlocks(d)
+    const text = buildText(blocks)
+    expect(text).toMatch(/# Intermission: Snow\n\nAnacostia · Dawn\n\nThe first scene\.\n\n\* \* \*\n\nCapitol Hill · Noon\n\nThe second scene\.\n\n# Part Two/)
+    // The text comes back as the same intermission, scenes and all.
+    const back = htmlToBook(fromText(text)).chapters.find((c) => c.intermission)
+    expect([back?.title, back?.scenes.length]).toEqual(['Snow', 2])
+    const z = await JSZip.loadAsync(await buildEpub(opts(d)))
+    const pages = await Promise.all(Object.keys(z.files).filter((f) => /text\/ch\d+/.test(f)).map((f) => z.file(f)!.async('string')))
+    const page = pages.find((p) => p.includes('m-break'))!
+    expect(page).toMatch(/<p class="slug">Anacostia · Dawn<\/p>[^]*The first scene[^]*Capitol Hill · Noon[^]*The second scene/)
+    const plain = async (u: Uint8Array): Promise<string> => (await (await JSZip.loadAsync(u)).file('word/document.xml')!.async('string')).replace(/<[^>]+>/g, ' ')
+    const ms = await buildManuscript({ ...opts(d), blocks: bookBlocks(d, document, { noMatter: true }).blocks, words: 10, info: DEFAULT_MS })
+    for (const u of [await buildDocx(opts(d)), ms]) expect(await plain(u)).toMatch(/Intermission\s+Snow\s+Anacostia · Dawn\s+The first scene\.[^]*Capitol Hill · Noon\s+The second scene/)
+  })
+
   it('name an intermission once', () => {
     expect(partName(undefined, '', 'words')).toBe('Intermission')
     expect(partName(undefined, ' INTERMISSION', 'words')).toBe('INTERMISSION')

@@ -174,19 +174,20 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
     const jc = S.folio === 'bc' ? 'center' : odd ? 'right' : 'left'
     return `<w:p><w:pPr><w:pStyle w:val="HeaderBW"/><w:jc w:val="${jc}"/></w:pPr>${fld}</w:p>`
   }
-  function sectPr(chap: string, first: boolean, plain = false, recto = false): string {
-    // Title, copyright, dedication and epigraph pages have no running head or page number.
-    const hdr = (xml: () => string): string => (plain ? '<w:p/>' : xml())
+  function sectPr(chap: string, first: boolean, plain: boolean | 'first' = false, recto = false): string {
+    // Title, copyright, dedication and epigraph pages have no running head or page number, nor has an intermission's first page.
+    const hdr = (xml: () => string): string => (plain === true ? '<w:p/>' : xml())
+    const hdr1 = (xml: () => string): string => (plain ? '<w:p/>' : xml())
     const ho = part('header', hfXML('hdr', hdr(() => headerFor(true, chap))))
     const he = part('header', hfXML('hdr', hdr(() => headerFor(false, chap))))
-    const hf = part('header', hfXML('hdr', hdr(() => (S.openerHead ? headerFor(true, chap) : '<w:p/>'))))
+    const hf = part('header', hfXML('hdr', hdr1(() => (S.openerHead ? headerFor(true, chap) : '<w:p/>'))))
     const fo = part('footer', hfXML('ftr', hdr(() => footerFor(true, false))))
     const fe = part('footer', hfXML('ftr', hdr(() => footerFor(false, false))))
-    const ff = part('footer', hfXML('ftr', hdr(() => footerFor(true, true))))
+    const ff = part('footer', hfXML('ftr', hdr1(() => footerFor(true, true))))
     return `<w:sectPr><w:headerReference w:type="default" r:id="${ho}"/><w:headerReference w:type="even" r:id="${he}"/><w:headerReference w:type="first" r:id="${hf}"/><w:footerReference w:type="default" r:id="${fo}"/><w:footerReference w:type="even" r:id="${fe}"/><w:footerReference w:type="first" r:id="${ff}"/><w:type w:val="${first || !(S.recto || recto) ? 'nextPage' : 'oddPage'}"/><w:pgSz w:w="${tw(S.w)}" w:h="${tw(S.h)}"/><w:pgMar w:top="${tw(S.mt)}" w:right="${tw(S.mo)}" w:bottom="${tw(S.mb)}" w:left="${tw(S.mi)}" w:header="${tw(S.mt * 0.42)}" w:footer="${tw(S.mb * 0.42)}" w:gutter="0"/><w:titlePg/></w:sectPr>`
   }
 
-  type Sec = { chap: string; paras: string[]; plain?: boolean; recto?: boolean; book?: { title: string; author: string } }
+  type Sec = { chap: string; paras: string[]; plain?: boolean | 'first'; recto?: boolean; book?: { title: string; author: string } }
   const secs: Sec[] = []
   let cur: Sec = { chap: '', paras: [] }
   secs.push(cur)
@@ -237,7 +238,7 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
       const m = matterInfo(b.dataset.matter as MatterKind)
       matter = m?.kind
       if (b.dataset.book !== undefined) cur.book = { title: b.dataset.book, author: b.dataset.byline ?? author }
-      cur.plain = !!m?.plain
+      cur.plain = b.dataset.intermission ? 'first' : !!m?.plain
       cur.recto = m?.kind === 'title' || m?.kind === 'part'
       if (m?.kind === 'toc') hasToc = true
       if (m?.kind === 'title') {
@@ -251,8 +252,10 @@ export async function buildDocx({ blocks, settings: S, title, author }: DocxInpu
         const name = (b.textContent || '').trim()
         cur.paras.push(para('PartTitle', run(label, { sc: 1 }) + (label && name ? '<w:r><w:br/></w:r>' : '') + run(name, { sz: hp(S.size * 1.9) }), `<w:spacing w:before="${Math.round((S.h - S.mt - S.mb) * 0.3 * 1440)}" w:after="${line * 2}"/>`))
       }
+      const at = b.dataset.intermission && (b.dataset.slug || '').trim()
+      if (at) cur.paras.push(para('ChapterSlug', run(at, S.capsTitle ? { sc: 1 } : {}), `<w:spacing w:after="${line * 2}"/><w:jc w:val="center"/>`))
       if (m?.plain) {
-        cur.chap = ''
+        cur.chap = b.dataset.intermission ? (b.dataset.head ?? '') : ''
         drop = false
         noind = true
         continue
@@ -508,7 +511,7 @@ export function buildText(blocks: HTMLElement[]): string {
       const t = (b.textContent || '').replace(/­/g, '')
       if (b.tagName === 'HR') return b.classList.contains('pb') ? '' : '* * *'
       if (b.tagName === 'H1') {
-        if (b.dataset.matter === 'part') return '# ' + [b.dataset.label, t.trim()].filter(Boolean).join(': ')
+        if (b.dataset.matter === 'part') return '# ' + [b.dataset.label, t.trim()].filter(Boolean).join(': ') + (b.dataset.intermission && b.dataset.slug ? '\n\n' + b.dataset.slug : '')
         if (b.dataset.matter === 'title') return ['# ' + t, (b.dataset.author || '').trim()].filter(Boolean).join('\n\n')
         const head = [b.dataset.num ? `Chapter ${b.dataset.num}` : '', t].filter(Boolean).join(': ')
         if (!head) return b.dataset.slug || ''
