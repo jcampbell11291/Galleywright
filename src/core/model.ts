@@ -90,6 +90,8 @@ export interface ChapterEntry {
   scenes: SceneRef[]
   /** Set for front and back matter (always unnumbered): what kind of page it is. */
   matter?: MatterKind
+  /** On a part's entry: it is an intermission instead, a break with a page of its own (see isBreak). */
+  intermission?: true
   /** A picture above the chapter opening: a file name in the book's images folder. */
   image?: string
 }
@@ -184,22 +186,38 @@ export function matterIndex(binder: ChapterEntry[], kind: MatterKind): number {
   return i
 }
 
+/** A part's page or an intermission's: an entry with a page of its own and no scenes. */
 export const isPart = (c: Pick<ChapterEntry, 'matter'> | undefined): boolean => c?.matter === 'part'
-/** The part each chapter belongs to, by chapter id. Chapters before the first part, and everything from the back matter on, are in none. */
+/**
+ * An intermission: a part's page used as a break in the book. It has no number
+ * and starts no part, so the chapters after it stay in the part before it.
+ */
+export const isBreak = (c: Pick<ChapterEntry, 'matter' | 'intermission'> | undefined): boolean => isPart(c) && !!c!.intermission
+/** A part that holds the chapters after it. */
+export const startsPart = (c: Pick<ChapterEntry, 'matter' | 'intermission'> | undefined): boolean => isPart(c) && !c!.intermission
+/** The part each chapter belongs to, by chapter id. Chapters before the first part, and everything from the back matter on, are in none. An intermission is in a part when more of its chapters follow; one after the last stands between the parts. */
 export function partsOf(binder: ChapterEntry[]): Map<string, ChapterEntry> {
   const out = new Map<string, ChapterEntry>()
   let part: ChapterEntry | undefined
+  let breaks: ChapterEntry[] = []
   for (const c of binder) {
-    if (isPart(c)) part = c
+    if (isBreak(c)) {
+      breaks.push(c)
+      continue
+    }
+    if (startsPart(c)) part = c
     else if (matterInfo(c.matter)?.side === 'back') part = undefined
-    else if (part) out.set(c.id, part)
+    else if (part) for (const x of [...breaks, c]) out.set(x.id, part)
+    breaks = []
   }
   return out
 }
-/** Where a part's entry and its chapters end in the binder (the index after its last one). */
+/** Where a part's entry and its chapters end in the binder (the index after its last one). An intermission has none. */
 export function partEnd(binder: ChapterEntry[], at: number): number {
   let i = at + 1
-  while (i < binder.length && !isPart(binder[i]) && matterInfo(binder[i].matter)?.side !== 'back') i++
+  if (isBreak(binder[at])) return i
+  while (i < binder.length && !startsPart(binder[i]) && matterInfo(binder[i].matter)?.side !== 'back') i++
+  while (i > at + 1 && isBreak(binder[i - 1])) i--
   return i
 }
 /**
@@ -218,13 +236,13 @@ export function storyEnd(binder: ChapterEntry[]): number {
   while (i > 0 && back(binder[i - 1])) i--
   return i
 }
-/** Each numbered chapter's number, and each part's, by id. */
+/** Each numbered chapter's number, and each part's, by id. Intermissions have none and change no other number. */
 export function numbering(binder: ChapterEntry[], restart = false): Map<string, number> {
   const out = new Map<string, number>()
   let ch = 0
   let part = 0
   for (const c of binder) {
-    if (isPart(c)) {
+    if (startsPart(c)) {
       out.set(c.id, ++part)
       if (restart) ch = 0
     } else if (c.kind === 'chapter') out.set(c.id, ++ch)
@@ -275,7 +293,7 @@ export function setNumbered(ch: ChapterEntry, on: boolean): void {
 }
 /**
  * What assistants call each entry of the book, by id: "8" for Chapter 8, "P2"
- * for the second part, "F1" and "B1" for front and back matter, "U1" for other
+ * for the second part, "I1" for an intermission, "F1" and "B1" for front and back matter, "U1" for other
  * unnumbered sections. Only chapters use up chapter numbers, and they count
  * straight through even where the printed ones restart in each part, so each
  * is said once. An unnumbered chapter titled "Chapter 8" by hand is 8 too,
@@ -291,12 +309,12 @@ export function chapterRefs(binder: ChapterEntry[]): Map<string, string> {
   const honour = used.size === typed.size
   if (!honour) used.clear()
   const out = new Map<string, string>()
-  const count = { P: 0, F: 0, B: 0, U: 0 }
+  const count = { P: 0, I: 0, F: 0, B: 0, U: 0 }
   let n = 0
   for (const c of binder) {
     const side = matterInfo(c.matter)?.side
     if (side) {
-      const k = side === 'body' ? 'P' : side === 'front' ? 'F' : 'B'
+      const k = isBreak(c) ? 'I' : side === 'body' ? 'P' : side === 'front' ? 'F' : 'B'
       out.set(c.id, k + ++count[k])
     } else if (honour && typed.has(c.id)) out.set(c.id, String((n = typed.get(c.id)!)))
     else if (c.kind === 'chapter' || typed.has(c.id)) {
@@ -314,13 +332,15 @@ const roman = (n: number): string => {
     while (n >= v) ((out += s), (n -= v))
   return out
 }
-/** What goes above a part's name on its page. A part with no name always gets its number, so its page isn't blank. */
-export function partLabel(n: number, title: string, style: BookSettings['partLabel']): string {
+/** What goes above a part's name on its page. A part with no name always gets its number, so its page isn't blank. An intermission has no number. */
+export function partLabel(n: number | undefined, title: string, style: BookSettings['partLabel']): string {
   if (style === 'none' && title.trim()) return ''
+  // A name that is only the word again would print twice.
+  if (!n) return /^intermission$/i.test(title.trim()) ? '' : 'Intermission'
   return 'Part ' + (style === 'roman' ? roman(n) : style === 'num' ? n : titleCase(numberWords(n)))
 }
 /** A part's whole name on one line: "Part Two: The Body". */
-export const partName = (n: number, title: string, style: BookSettings['partLabel']): string => [partLabel(n, title, style), title.trim()].filter(Boolean).join(': ')
+export const partName = (n: number | undefined, title: string, style: BookSettings['partLabel']): string => [partLabel(n, title, style), title.trim()].filter(Boolean).join(': ')
 
 /** A user-defined reference list, e.g. Characters, Places, Supernatural terms. */
 export interface GlossaryList {
@@ -954,6 +974,7 @@ export function migrateProject(raw: unknown): ProjectFile {
         slug: typeof c.slug === 'string' ? c.slug : '',
         head: typeof c.head === 'string' ? c.head : '',
         ...(matterInfo(c.matter) ? { kind: 'unnumbered' as const, matter: c.matter } : {}),
+        ...(c.matter === 'part' && c.intermission === true ? { intermission: true as const } : {}),
         ...(typeof c.image === 'string' && IMAGE_RE.test(c.image) ? { image: c.image } : {}),
         scenes: Array.isArray(c.scenes) ? c.scenes.filter((s) => s && ID_RE.test(String(s.id))).map((s) => ({ id: s.id })) : []
       })),

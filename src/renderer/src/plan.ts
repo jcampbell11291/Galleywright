@@ -2,7 +2,7 @@
 // planned before they are written; the scenes as index cards on a corkboard;
 // as rows in an outline table, with each scene's synopsis, point of view,
 // label and status; or as a plot grid, with a column for each plotline. Cards can be dragged to reorder scenes. Nothing here is printed.
-import { LABEL_COLORS, STATUSES, isPart, newChapter, newId, numbering, sceneLabel, sceneWords, type ChapterEntry, type ProjectData, type SceneFile, type SceneStatus } from '../../core/model'
+import { LABEL_COLORS, STATUSES, isBreak, isPart, newChapter, newId, numbering, sceneLabel, sceneWords, type ChapterEntry, type ProjectData, type SceneFile, type SceneStatus } from '../../core/model'
 import { parseOutline, planEmpty, planWords } from '../../core/planning'
 import { getPlan, setSummary, summaryOf } from './plans'
 
@@ -513,10 +513,11 @@ export function initPlan(host: PlanHost) {
     const nums = numbering(D().project.binder)
     const lines = entries()
       .map((ch) => {
+        const label = isBreak(ch) ? 'Intermission' : `Part ${nums.get(ch.id)}`
         if (isPart(ch))
           return (
-            `<div class="sline spart" data-c="${esc(ch.id)}"><span class="snum">Part ${nums.get(ch.id)}</span>` +
-            `<input class="stitle" data-k="title" value="${esc(ch.title)}" placeholder="Part name (optional)" aria-label="Part ${nums.get(ch.id)} name"></div>`
+            `<div class="sline spart" data-c="${esc(ch.id)}"><span class="snum">${label}</span>` +
+            `<input class="stitle" data-k="title" value="${esc(ch.title)}" placeholder="${isBreak(ch) ? 'Intermission' : 'Part'} name (optional)" aria-label="${label} name"></div>`
           )
         const name = host.chapterName(ch)
         const words = ch.scenes.reduce((a, r) => a + sceneWords(D().scenes[r.id]), 0)

@@ -45,19 +45,23 @@ export function fromText(t: string): string {
 
 const PART_NUM = '\\d{1,3}|[ivxl]{1,7}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve'
 const PART_HEAD = new RegExp(`^part\\s+(?:${PART_NUM})(?:\\s*[:.–—-]\\s*|\\s+|$)(.*)$`, 'i')
+const BREAK_HEAD = /^intermission(?:\s*[:.–—-]\s*(.*))?$/i
 /**
  * "Part One" or "PART II: The Body" headings start parts of the book. Only
  * when a chapter follows and there is no more than a quotation under the
  * heading: a story told straight under "Part One" is a chapter like any other.
+ * "Intermission" headings are read the same way.
  */
 function markParts(chapters: ChapterEntry[], scenes: SceneFile[]): void {
   chapters.forEach((c, i) => {
-    const m = PART_HEAD.exec(c.title)
+    const rest = BREAK_HEAD.exec(c.title)
+    const m = rest ?? PART_HEAD.exec(c.title)
     if (!m || i === chapters.length - 1 || c.scenes.length > 1) return
     if (sceneWords(scenes.find((s) => s.id === c.scenes[0]?.id)) > 150) return
     c.matter = 'part'
     c.kind = 'unnumbered'
-    c.title = m[1].trim()
+    if (rest) c.intermission = true
+    c.title = (m[1] || '').trim()
   })
 }
 

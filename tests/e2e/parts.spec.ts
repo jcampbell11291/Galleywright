@@ -134,6 +134,48 @@ test('shows parts in the plan and adds one at the end', async () => {
   await page.click('#plclose')
 })
 
+test('a part can be an intermission instead, and back', async () => {
+  const before = await order()
+  await page.locator('#tree .row.ch:not(.part)').nth(1).click()
+  await expect(page.locator('#cbreakw')).toBeHidden()
+  const chapters = await page.locator('#tree .row.ch:not(.part) .nm').allTextContents()
+  const parts = await page.locator('#tree .row.part .nm').allTextContents()
+  await page.click('#addpart')
+  await page.keyboard.type('Snow')
+  await page.check('#cbreak')
+  await expect(page.locator('#mnote')).toContainText('no part number')
+  await expect(page.locator('#tree .row.brk .nm')).toHaveText(['Intermission: Snow'])
+  // Nothing else changes its name, number or place.
+  await expect(page.locator('#tree .row.ch:not(.part) .nm')).toHaveText(chapters)
+  await expect(page.locator('#tree .row.part:not(.brk) .nm')).toHaveText(parts)
+  await T('render')
+  await expect(page.locator('.page.m-part .pn').getByText('Intermission', { exact: true })).toHaveCount(1)
+  if (shots) {
+    await page.locator('.page.m-part').filter({ hasText: 'Snow' }).scrollIntoViewIfNeeded()
+    await page.screenshot({ path: path.join(shots, 'intermission.png') })
+  }
+  await T('undo')
+  await expect(page.locator('#cbreak')).not.toBeChecked()
+  await expect(page.locator('#tree .row.part')).toHaveCount(parts.length + 1)
+  await page.check('#cbreak')
+  await page.uncheck('#cbreak')
+  await expect(page.locator('#tree .row.brk')).toHaveCount(0)
+  await page.check('#cbreak')
+  await page.click('#bplan')
+  await page.click('#plstruct')
+  await expect(page.locator('.spart .snum').getByText('Intermission', { exact: true })).toHaveCount(1)
+  await page.click('#plclose')
+  // It can be dragged in among a part's chapters, which a part can't.
+  await drag(page.locator('#tree .row.brk'), page.locator('#tree .inpart .row.ch:not(.part)').last(), { targetPosition: { x: 60, y: 30 } })
+  await expect.poll(async () => (await order()).at(-1)).toBe('[Snow]')
+  await T('undo')
+  // Removing it leaves the book as it was.
+  await page.locator('#tree .row.brk').hover()
+  await page.locator('#tree .row.brk .del').click()
+  await page.click('#dlgok')
+  await expect.poll(order).toEqual(before)
+})
+
 test('drags a scene to a place among a chapter’s scenes', async () => {
   await T('openScene', (await T('state')).data.project.binder[0].scenes[0].id)
   await page.fill('#stitle', 'One')

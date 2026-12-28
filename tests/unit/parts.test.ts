@@ -126,6 +126,46 @@ describe('parts', () => {
     expect(pages.filter((p) => p.includes('epub:type="part"'))).toHaveLength(2)
   })
 
+  it('can be an intermission: no number, and the chapters after it stay in the part before', () => {
+    const d = book()
+    const b = d.project.binder
+    const brk = add(d, '', 'part', ' ')
+    brk.intermission = true
+    b.splice(4, 0, b.pop()!) // between Raid and Briefing
+    expect(b.map((c) => numbering(b, true).get(c.id) ?? 0)).toEqual([0, 0, 1, 1, 0, 2, 2, 1, 0])
+    expect(b.map((c) => partsOf(b).get(c.id)?.title ?? null)).toEqual([null, null, null, 'The Body', 'The Body', 'The Body', null, '', null])
+    expect(partEnd(b, 2)).toBe(6)
+    expect(partEnd(b, 4)).toBe(5)
+    expect(toc(d).slice(1, 6)).toEqual([['part', 'Part One: The Body'], ['sub', 'Raid'], ['sub', 'Intermission'], ['sub', 'Briefing'], ['part', 'Part Two']])
+    expect(migrateProject(JSON.parse(JSON.stringify(d.project))).binder.map((c) => c.intermission ?? false)).toEqual(b.map((c) => c === brk))
+    // It prints even when the parts themselves don't.
+    d.project.settings.partPage = false
+    expect(bookBlocks(d).blocks.filter((x) => x.dataset.matter === 'part').map((x) => x.dataset.label)).toEqual(['Intermission'])
+  })
+
+  it('stand apart from an intermission between them', async () => {
+    const d = book()
+    const b = d.project.binder
+    const brk = add(d, 'Ten Years Later', 'part', ' ')
+    brk.intermission = true
+    b.splice(5, 0, b.pop()!) // after Briefing, before Part Two
+    expect(partsOf(b).has(brk.id)).toBe(false)
+    expect(partEnd(b, 2)).toBe(5)
+    const z = await JSZip.loadAsync(await buildEpub(opts(d)))
+    const nav = (await z.file('OEBPS/nav.xhtml')!.async('string')).replace(/ href="[^"]*"/g, '').replace(/<\/?a>/g, '')
+    expect(nav).toContain('</ol></li><li>Intermission: Ten Years Later</li><li>Part Two<ol>')
+    const text = buildText(bookBlocks(d).blocks)
+    expect(text).toContain('# Intermission: Ten Years Later')
+    const back = htmlToBook(fromText(text)).chapters.find((c) => c.intermission)
+    expect(back).toMatchObject({ matter: 'part', title: 'Ten Years Later' })
+  })
+
+  it('name an intermission once', () => {
+    expect(partName(undefined, '', 'words')).toBe('Intermission')
+    expect(partName(undefined, ' INTERMISSION', 'words')).toBe('INTERMISSION')
+    expect(partName(undefined, 'Snow', 'none')).toBe('Snow')
+  })
+
   it('are read from an imported draft when a chapter follows the heading', () => {
     const r = htmlToBook(fromText('# Part One: The Body\n\n# Raid\n\nHawk ran.\n\n# PART II\n\nA quote.\n\n# Autopsy\n\nCold.\n\n# Part of the Problem\n\nNo.\n\n# Part Three\n\nThe end.'))
     expect(r.chapters.map((c) => [c.matter ?? '', c.title])).toEqual([['part', 'The Body'], ['', 'Raid'], ['part', ''], ['', 'Autopsy'], ['', 'Part of the Problem'], ['', 'Part Three']])

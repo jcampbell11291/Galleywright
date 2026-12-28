@@ -135,6 +135,12 @@ describe('MCP book tools', () => {
     await expect(B.createScene({ chapter: 'P1', text: 'x' })).rejects.toThrow(/takes no scenes/)
     await expect(B.moveScene({ scene: '1.1', chapter: 'P1' })).rejects.toThrow(/takes no scenes/)
     await expect(B.moveScene({ scene: 'p1.1', chapter: '1' })).rejects.toThrow(/stays with the part/)
+    // An intermission instead, and back.
+    expect(await B.updateChapter({ chapter: 'P1', intermission: true })).toContain('Intermission: The Body [I1]')
+    await expect(B.updateChapter({ chapter: '1', intermission: true })).rejects.toThrow(/not a part/)
+    expect(await B.updateChapter({ chapter: 'I1', intermission: false })).toContain('Part 1: The Body [P1]')
+    expect(await B.addPart({ before: '1', intermission: true })).toContain('Added Intermission as I1. It has no number')
+    expect(await B.outline()).toMatch(/## I1\. Intermission · 0 words[^]*## 1\. [^]*## P1\. Part 1: The Body/)
     // Put the book back for the tests that follow.
     await writeFile(path.join(dir, 'project.json'), before)
   })

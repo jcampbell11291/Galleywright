@@ -71,6 +71,11 @@ Version 0.4.2, with a made-up sample book. Click a picture to see it full size.
   number, and whether chapter numbers start again in each part. The File panel
   can export one part. Headings like "Part Two" in a draft you import become
   parts when a chapter follows them.
+- **Intermission**: tick *Intermission* on a part's page to make it a break in
+  the book instead. It prints a right-hand page that says "Intermission", with
+  a name and a quotation if you type them, and is listed in the contents. It
+  has no part number and starts no part: the chapters after it stay in the part
+  before it, and chapters keep counting. It prints even with part pages off.
 - **Box sets** (File panel): several books as one ebook, PDF or Word file, in
   the order you choose. Each keeps its text and chapter numbers and its own
   name in the running heads; the set gets one title page, one contents page
@@ -203,7 +208,7 @@ Version 0.4.2, with a made-up sample book. Click a picture to see it full size.
   put them back; it can't delete scenes or chapters, or anything for good.
   Claude calls scenes by chapter and scene number: 8.4 is Chapter 8, scene 4,
   however many parts or front matter pages come before it. Parts are P1, P2…,
-  front matter F1…, back matter B1… and other unnumbered sections U1….
+  intermissions I1…, front matter F1…, back matter B1… and other unnumbered sections U1….
 - **Numbered chapters**: if a chapter's title is a number typed by hand
   ("Chapter 8"), ticking *Numbered* takes it out of the title so it doesn't
   print twice. A numbered chapter with no title is called "Chapter 8" in the
