@@ -12,7 +12,8 @@
 .flow blockquote.cont{margin-top:0}
 .flow blockquote.split{margin-bottom:0}
 .flow p.epi{margin:0 2.2em;font-style:italic;text-indent:0;text-align:left}
-.flow p.attr{text-indent:0;text-align:right;margin:0 2.2em var(--lh);font-variant:small-caps}
+.flow p.attr{text-indent:0;text-align:right;margin:0 2.2em var(--lh)}
+.tcaps .flow p.attr{font-variant:small-caps}
 .flow p.attr::before{content:"— "}
 .flow .orn{text-align:center;margin:calc(var(--lh) * .5) 0;text-indent:0}
 
@@ -59,7 +60,8 @@
 .page.m-title .flow{text-align:center}
 .page.m-title .titlepage{padding-top:calc((var(--h) - var(--mt) - var(--mb)) * 1in * .22);margin-bottom:calc(var(--lh) * 3)}
 .page.m-title .titlepage .tt{font-size:2.2em;line-height:1.15;margin-bottom:calc(var(--lh) * 1.5)}
-.page.m-title .titlepage .ta{font-variant:small-caps;letter-spacing:.14em;font-size:1.1em}
+.page.m-title .titlepage .ta{font-size:1.1em}
+.tcaps .page.m-title .titlepage .ta{font-variant:small-caps;letter-spacing:.14em}
 .page.m-title .flow p{text-align:center;text-indent:0}
 .page.m-copyright .flow{font-size:.8em;line-height:1.45}
 .page.m-copyright .flow p{text-indent:0;text-align:left;margin-bottom:.9em}
@@ -71,7 +73,8 @@
 .flow p.toce::after{content:"";order:1;flex:1 1 auto;border-bottom:1px dotted currentColor;opacity:.5;min-width:1em}
 .flow p.toce .tp{order:2;flex:none;font-variant-numeric:oldstyle-nums}
 
-.flow p.toce.part{margin-top:calc(var(--lh) * .5);font-variant:small-caps;letter-spacing:.04em}
+.flow p.toce.part{margin-top:calc(var(--lh) * .5)}
+.tcaps .flow p.toce.part{font-variant:small-caps;letter-spacing:.04em}
 .flow p.toce.sub{padding-left:1.4em}
 /* A part's page: its number and name, with room under them for a quotation */
 .page.m-part .partpage{text-align:center;padding-top:calc((var(--h) - var(--mt) - var(--mb)) * 1in * .3);margin-bottom:calc(var(--lh) * 2)}

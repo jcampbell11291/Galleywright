@@ -267,14 +267,14 @@ h1.ch.classic .ct{font-size:1em}
 h1.ch.modern{text-align:left}
 h1.ch.modern .cn{font-size:2.2em;line-height:1}
 h1.ch.modern .ct{font-size:0.6em}
-p.slug{font-size:0.87em;margin-bottom:2em}${S.capsTitle ? '\nh1.ch .ct{letter-spacing:0.2em;text-transform:uppercase}\np.slug{font-variant:small-caps;letter-spacing:0.1em}' : ''}
+p.slug{font-size:0.87em;margin-bottom:2em}${S.capsTitle ? '\nh1.ch .ct{letter-spacing:0.2em;text-transform:uppercase}\np.slug,section.titlepage p{font-variant:small-caps;letter-spacing:0.1em}\np.attr{font-variant:small-caps}' : ''}
 h1.ch.classic + p.slug{text-align:center}
 h1.ch + p,h1.ch + p.slug + p{margin-top:2em}
 h2{font-size:1.1em;font-weight:normal;font-style:italic;text-align:center;margin:1.3em 0 0.65em}
 blockquote{margin:0.65em 1.6em}
 blockquote p{text-indent:0}
 p.epi{font-style:italic;margin:0 2em}
-p.attr{text-align:right;font-variant:small-caps;margin:0 2em 1.3em}
+p.attr{text-align:right;margin:0 2em 1.3em}
 p.orn{text-align:center;margin:0.65em 0}
 div.pb{page-break-after:always;break-after:page}
 p.dc::first-letter{float:left;font-size:3.2em;line-height:0.85;margin:0.05em 0.08em 0 0}
@@ -289,13 +289,13 @@ section.m-part p{text-indent:0}
 h1.part{font-weight:normal;font-size:1.8em;line-height:1.3;margin:0 0 1.5em}
 h1.part .pn{font-size:0.6em;font-variant:small-caps;letter-spacing:0.14em}
 section.titlepage{text-align:center;margin-top:30%}
-section.titlepage p.author{text-indent:0;text-align:center;font-variant:small-caps;letter-spacing:0.1em}
+section.titlepage p.author{text-indent:0;text-align:center}
 section.m-title p{text-indent:0;text-align:center}
 section.m-copyright p{text-indent:0;text-align:left;font-size:0.8em;margin-bottom:0.9em}
 section.m-dedication,section.m-epigraph{margin-top:25%}
 section.m-dedication p{text-indent:0;text-align:center;font-style:italic}
 section.titlepage h1{font-weight:normal;font-size:2em;margin:0 0 1em}
-section.titlepage p{text-indent:0;text-align:center;font-variant:small-caps;letter-spacing:0.1em}
+section.titlepage p{text-indent:0;text-align:center}
 figure.img{margin:1em auto;text-align:center;page-break-inside:avoid;break-inside:avoid}
 figure.img img{max-width:100%;max-height:90vh}
 figure.img.page{page-break-before:always;break-before:page;page-break-after:always;break-after:page}

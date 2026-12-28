@@ -96,8 +96,11 @@ button.goal:hover{background:var(--paper);border-color:var(--mute)}
 .partp .srow{display:none}
 #cnumw[hidden]{display:none}
 .badd button{padding-left:6px;padding-right:6px;white-space:nowrap}
-.row.part{margin-top:6px}
-.row.part .nm{font-variant:small-caps;letter-spacing:.03em}
+/* Names show as typed everywhere: a part stands out by its size and the line above it. */
+.row.part{position:relative;margin-top:10px}
+.row.part::before{content:"";position:absolute;left:8px;right:6px;top:-6px;border-top:1px solid var(--line)}
+#tree>li:first-child .row.part::before{display:none}
+.row.part .nm{font-size:17px;font-weight:700}
 .inpart .row.ch{padding-left:20px}
 .inpart .row.scn{padding-left:42px}
 .row.scn{padding-left:30px;font-size:14px}
@@ -157,8 +160,8 @@ button.goal:hover{background:var(--paper);border-color:var(--mute)}
 .sline.sch .snum{color:var(--ink);font-weight:600}
 .sline.spart{margin-top:18px;align-items:center}
 .sline.spart .snum{padding-top:0;font-weight:600;color:var(--ink)}
-.sline.spart input.stitle{flex:1;font-size:16px;font-weight:600;font-variant:small-caps;letter-spacing:.03em}
-.ppart{margin:18px 0 4px;font-size:17px;font-variant:small-caps;letter-spacing:.03em}
+.sline.spart input.stitle{flex:1;font-size:17px;font-weight:700}
+.ppart{margin:18px 0 4px;font-size:18px}
 .gtab{width:auto;min-width:100%;border-collapse:separate;border-spacing:0}
 .gtab thead th{z-index:2;min-width:190px;border-top:3px solid var(--lab,transparent);vertical-align:bottom}
 .gtab thead th:first-child,.gtab tbody th{position:sticky;left:-16px;min-width:150px;max-width:200px;background:var(--paper);z-index:1}
@@ -176,7 +179,7 @@ button.goal:hover{background:var(--paper);border-color:var(--mute)}
 .gtab .gadd{min-width:0}
 .gempty{max-width:560px;margin:40px auto;text-align:center;line-height:1.5}
 .gempty button{margin:0 4px}
-.otab tr.opart td{font-size:16px;font-weight:600;font-variant:small-caps;padding-top:16px}
+.otab tr.opart td{font-size:17px;font-weight:700;padding-top:16px}
 .sline.ssc{padding-left:40px}
 .sline.ssc .snum{width:52px}
 .sline textarea{flex:1;min-width:0;box-sizing:border-box;resize:none;overflow:hidden;font:15px/1.45 var(--ui);border:1px solid transparent;background:none;border-radius:6px;padding:5px 7px;color:var(--ink)}
@@ -254,7 +257,7 @@ body.cplanon .app,body.cplanon .foot,body.cplanon .plan{margin-right:min(420px,1
 :is(#ed,#ed2,#chv) .ProseMirror h2{font-size:1.1em;font-weight:400;font-style:italic;text-align:center;margin:1.2em 0 .6em}
 :is(#ed,#ed2,#chv) .ProseMirror blockquote{margin:.6em 1.6em;font-size:.94em;text-align:var(--align)}
 :is(#ed,#ed2,#chv) .ProseMirror .epi{font-style:italic;margin:0 2.2em 0 0;text-indent:0;text-align:left}
-:is(#ed,#ed2,#chv) .ProseMirror .attr{text-align:right;margin:0 2.2em var(--lh);text-indent:0;font-variant:small-caps}
+:is(#ed,#ed2,#chv) .ProseMirror .attr{text-align:right;margin:0 2.2em var(--lh);text-indent:0}
 :is(#ed,#ed2,#chv) .ProseMirror .attr::before{content:"— "}
 :is(#ed,#ed2,#chv) .ProseMirror hr.pb{border:0;border-top:1px dashed var(--acc);height:0;margin:1.4em 0;overflow:visible;text-align:center}
 :is(#ed,#ed2,#chv) .ProseMirror hr.pb::before{content:"Page break";font:12px var(--ui);color:var(--acc);background:var(--paper);padding:0 6px;position:relative;top:-.8em}
@@ -561,7 +564,7 @@ body.refpin #refp{box-shadow:none;transition:none;z-index:14;top:var(--barh,46px
 .app.chview .tools>:not(#bundo,#bredo,#iglo,.sep){opacity:.4;pointer-events:none}
 .chnote{font-size:13px;color:var(--mute)}
 #chv .ProseMirror{cursor:default}
-#chv .chv-sc{display:block;margin:1.4em 0 .5em;padding:0;border:0;background:none;min-height:0;font:12px var(--ui);color:var(--mute);letter-spacing:.04em;text-transform:uppercase;cursor:pointer}
+#chv .chv-sc{display:block;margin:1.4em 0 .5em;padding:0;border:0;background:none;min-height:0;font:600 13px var(--ui);color:var(--mute);cursor:pointer}
 #chv .chv-sc:first-child{margin-top:0}
 #chv .chv-sc:hover,#chv .chv-sc:focus-visible{color:var(--acc)}
 #chv p.chv-orn{text-align:center;text-indent:0;margin:calc(var(--lh) * .5) 0 0}
